@@ -1,0 +1,3025 @@
+{
+ "version": 1,
+ "说明": "check_points 由人工补写；grade.py 用它对照模型读题产出",
+ "n_total": 30,
+ "items": [
+  {
+   "task_id": "Prob018_mux256to1",
+   "effort": "low",
+   "primary": "combinational",
+   "subtypes": [
+    "mux",
+    "wide_vector"
+   ],
+   "ports": [
+    {
+     "name": "in",
+     "direction": "input",
+     "width": 256
+    },
+    {
+     "name": "sel",
+     "direction": "input",
+     "width": 8
+    },
+    {
+     "name": "out",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "combinational",
+    "primitives": [
+     "mux"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a 1-bit wide, 256-to-1 multiplexer."
+    },
+    {
+     "id": 4,
+     "text": "The 256 inputs are all packed into a single 256-bit input vector."
+    },
+    {
+     "id": 5,
+     "text": "sel=0 should select in[0], sel=1 selects bits in[1], sel=2 selects bits in[2], etc."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "out": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob028_m2014_q4a",
+   "effort": "low",
+   "primary": "combinational",
+   "subtypes": [
+    "latch"
+   ],
+   "ports": [
+    {
+     "name": "d",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "ena",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "q",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "combinational",
+    "primitives": [
+     "latch"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [
+     "always_block"
+    ],
+    "timing": [],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should impement a D latch using an always block."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "q": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob030_popcount255",
+   "effort": "medium",
+   "primary": "combinational",
+   "subtypes": [
+    "counter",
+    "popcount",
+    "wide_vector"
+   ],
+   "ports": [
+    {
+     "name": "in",
+     "direction": "input",
+     "width": 255
+    },
+    {
+     "name": "out",
+     "direction": "output",
+     "width": 8
+    }
+   ],
+   "tags": {
+    "circuit_type": "combinational",
+    "primitives": [
+     "reduction"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "A \"population count\" circuit counts the number of '1's in an input vector."
+    },
+    {
+     "id": 4,
+     "text": "The module should implement a population count circuit for a 255-bit input vector."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "out": 8
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob034_dff8",
+   "effort": "low",
+   "primary": "sequential",
+   "subtypes": [],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "d",
+     "direction": "input",
+     "width": 8
+    },
+    {
+     "name": "q",
+     "direction": "output",
+     "width": 8
+    }
+   ],
+   "tags": {
+    "circuit_type": "sequential",
+    "primitives": [
+     "register"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should include 8 D flip-flops."
+    },
+    {
+     "id": 4,
+     "text": "All DFFs should be triggered by the positive edge of clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "q": 8
+     },
+     "initial": "q = 8'h0"
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实",
+    "diagnosis_notes": [
+     "ref 无复位端口，靠 initial q = 8'h0 初始化 —— 曾失配 1/41（time 5 前期望 q=00，产物未初始化）",
+     "反例 FIRST_MISMATCH: d=xx, expected q=00, actual q=xx；核对点：initial 初始化值"
+    ]
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob038_count15",
+   "effort": "low",
+   "primary": "sequential",
+   "subtypes": [
+    "counter"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "reset",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "q",
+     "direction": "output",
+     "width": 4
+    }
+   ],
+   "tags": {
+    "circuit_type": "sequential",
+    "primitives": [
+     "counter"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_sync"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a 4-bit binary counter that counts from 0 through 15, inclusive, with a period of 16."
+    },
+    {
+     "id": 4,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    },
+    {
+     "id": 5,
+     "text": "The reset input is active high synchronous, and should reset the counter to 0."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "reset",
+     "reset_style": "sync-or-absent",
+     "outputs": {
+      "q": 4
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob043_vector5",
+   "effort": "medium",
+   "primary": "combinational",
+   "subtypes": [],
+   "ports": [
+    {
+     "name": "a",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "b",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "c",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "d",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "e",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "out",
+     "direction": "output",
+     "width": 25
+    }
+   ],
+   "tags": {
+    "circuit_type": "combinational",
+    "primitives": [],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "Implement a module that given five 1-bit signals (a, b, c, d, and e), compute all 25 pairwise one-bit comparisons in the 25-bit output vector."
+    },
+    {
+     "id": 4,
+     "text": "The output should be 1 if the two bits being compared are equal."
+    },
+    {
+     "id": 5,
+     "text": "Example: out[24] = ~a ^ a;"
+    },
+    {
+     "id": 6,
+     "text": "out[23] = ~a ^ b;"
+    },
+    {
+     "id": 7,
+     "text": "out[22] = ~a ^ c;"
+    },
+    {
+     "id": 8,
+     "text": "..."
+    },
+    {
+     "id": 9,
+     "text": "out[ 1] = ~e ^ d;"
+    },
+    {
+     "id": 10,
+     "text": "out[ 0] = ~e ^ e."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "out": 25
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob044_vectorgates",
+   "effort": "low",
+   "primary": "combinational",
+   "subtypes": [],
+   "ports": [
+    {
+     "name": "a",
+     "direction": "input",
+     "width": 3
+    },
+    {
+     "name": "b",
+     "direction": "input",
+     "width": 3
+    },
+    {
+     "name": "out_or_bitwise",
+     "direction": "output",
+     "width": 3
+    },
+    {
+     "name": "out_or_logical",
+     "direction": "output",
+     "width": 1
+    },
+    {
+     "name": "out_not",
+     "direction": "output",
+     "width": 6
+    }
+   ],
+   "tags": {
+    "circuit_type": "combinational",
+    "primitives": [
+     "bitwise"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "Implement a module with two 3-bit inputs that computes the bitwise-OR of the two vectors, the logical-OR of the two vectors, and the inverse (NOT) of both vectors."
+    },
+    {
+     "id": 4,
+     "text": "Place the inverse of b in the upper half of out_not (i.e., bits [5:3]), and the inverse of a in the lower half."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "out_or_bitwise": 3,
+      "out_or_logical": 1,
+      "out_not": 6
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob048_m2014_q4c",
+   "effort": "low",
+   "primary": "sequential",
+   "subtypes": [],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "d",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "r",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "q",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "sequential",
+    "primitives": [],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "reset_sync"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a simple D flip flop with active high synchronous reset (reset output to 0)."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "q": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob054_edgedetect",
+   "effort": "low",
+   "primary": "sequential",
+   "subtypes": [
+    "edge_detect"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "in",
+     "direction": "input",
+     "width": 8
+    },
+    {
+     "name": "pedge",
+     "direction": "output",
+     "width": 8
+    }
+   ],
+   "tags": {
+    "circuit_type": "sequential",
+    "primitives": [
+     "edge_detect"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should examine each bit in an 8-bit vector and detect when the input signal changes from 0 in one clock cycle to 1 the next (similar to positive edge detection)."
+    },
+    {
+     "id": 4,
+     "text": "The output bit should be set the cycle after a 0 to 1 transition occurs."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "pedge": 8
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob060_m2014_q4k",
+   "effort": "low",
+   "primary": "sequential",
+   "subtypes": [
+    "shift"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "resetn",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "in",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "out",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "sequential",
+    "primitives": [
+     "shift",
+     "register"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_sync"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a shift register with four D flops."
+    },
+    {
+     "id": 4,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    },
+    {
+     "id": 5,
+     "text": "Reset is active-low synchronous resettable."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "resetn",
+     "reset_style": "sync-or-absent",
+     "outputs": {
+      "out": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob064_vector3",
+   "effort": "low",
+   "primary": "combinational",
+   "subtypes": [],
+   "ports": [
+    {
+     "name": "a",
+     "direction": "input",
+     "width": 5
+    },
+    {
+     "name": "b",
+     "direction": "input",
+     "width": 5
+    },
+    {
+     "name": "c",
+     "direction": "input",
+     "width": 5
+    },
+    {
+     "name": "d",
+     "direction": "input",
+     "width": 5
+    },
+    {
+     "name": "e",
+     "direction": "input",
+     "width": 5
+    },
+    {
+     "name": "f",
+     "direction": "input",
+     "width": 5
+    },
+    {
+     "name": "w",
+     "direction": "output",
+     "width": 8
+    },
+    {
+     "name": "x",
+     "direction": "output",
+     "width": 8
+    },
+    {
+     "name": "y",
+     "direction": "output",
+     "width": 8
+    },
+    {
+     "name": "z",
+     "direction": "output",
+     "width": 8
+    }
+   ],
+   "tags": {
+    "circuit_type": "combinational",
+    "primitives": [],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should concatenate the input vectors together then split them up into several output vectors."
+    },
+    {
+     "id": 4,
+     "text": "There are six 5-bit input vectors: a, b, c, d, e, and f, for a total of 30 bits of input."
+    },
+    {
+     "id": 5,
+     "text": "There are four 8-bit output vectors: w, x, y, and z, for 32 bits of output."
+    },
+    {
+     "id": 6,
+     "text": "The output should be a concatenation of the input vectors followed by two 1 bits (the two 1 bits should be in the LSB positions)."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "w": 8,
+      "x": 8,
+      "y": 8,
+      "z": 8
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实",
+    "diagnosis_notes": [
+     "曾 125/126 全错：多输出拼接拆分语义丢失（四个输出赋了同一个全拼接）",
+     "已由 prose_direct 拼接拆分家族修复，契约与 ref 逐位一致"
+    ]
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob068_countbcd",
+   "effort": "medium",
+   "primary": "sequential",
+   "subtypes": [
+    "counter"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "reset",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "ena",
+     "direction": "output",
+     "width": 3
+    },
+    {
+     "name": "q",
+     "direction": "output",
+     "width": 16
+    }
+   ],
+   "tags": {
+    "circuit_type": "sequential",
+    "primitives": [
+     "counter"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_sync",
+     "enable"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a 4-digit BCD (binary-coded decimal) counter."
+    },
+    {
+     "id": 4,
+     "text": "Each decimal digit is encoded using 4 bits: q[3:0] is the ones digit, q[7:4] is the tens digit, etc."
+    },
+    {
+     "id": 5,
+     "text": "For digits [3:1], also output an enable signal indicating when each of the upper three digits should be incremented."
+    },
+    {
+     "id": 6,
+     "text": "Include a synchronous active-high reset."
+    },
+    {
+     "id": 7,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "reset",
+     "reset_style": "sync-or-absent",
+     "outputs": {
+      "q": 16
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob075_counter_2bc",
+   "effort": "medium",
+   "primary": "sequential",
+   "subtypes": [
+    "counter"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "areset",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "train_valid",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "train_taken",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "state",
+     "direction": "output",
+     "width": 2
+    }
+   ],
+   "tags": {
+    "circuit_type": "sequential",
+    "primitives": [
+     "comparator",
+     "counter"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_async"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a two-bit saturating counter."
+    },
+    {
+     "id": 4,
+     "text": "The counter increments (up to a maximum of 3) when train_valid = 1 and train_taken = 1."
+    },
+    {
+     "id": 5,
+     "text": "It decrements (down to a minimum of 0) when train_valid = 1 and train_taken = 0."
+    },
+    {
+     "id": 6,
+     "text": "When not training (train_valid = 0), the counter keeps its value unchanged."
+    },
+    {
+     "id": 7,
+     "text": "areset is a positive edge triggered asynchronous reset that resets the counter to weakly not-taken (2'b01)."
+    },
+    {
+     "id": 8,
+     "text": "Output state[1:0] is the two-bit counter value."
+    },
+    {
+     "id": 9,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "areset",
+     "reset_style": "async",
+     "outputs": {
+      "state": 2
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob078_dualedge",
+   "effort": "low",
+   "primary": "sequential",
+   "subtypes": [],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "d",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "q",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "sequential",
+    "primitives": [
+     "register"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "edge_neg"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "A dual-edge triggered flip-flop is triggered on both edges of the clock."
+    },
+    {
+     "id": 4,
+     "text": "However, FPGAs don't have dual-edge triggered flip-flops, and using an always @(posedge clk or negedge clk) is not accepted as a legal sensitivity list."
+    },
+    {
+     "id": 5,
+     "text": "Build a circuit that functionally behaves like a dual-edge triggered flip-flop."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "q": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob080_timer",
+   "effort": "high",
+   "primary": "sequential",
+   "subtypes": [
+    "counter",
+    "boundary"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "load",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "data",
+     "direction": "input",
+     "width": 10
+    },
+    {
+     "name": "tc",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "sequential",
+    "primitives": [
+     "counter",
+     "register"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "load"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a timer that counts down for a given number of clock cycles, then asserts a signal to indicate that the given duration has elapsed."
+    },
+    {
+     "id": 4,
+     "text": "A good way to implement this is with a down-counter that asserts an output signal when the count becomes 0."
+    },
+    {
+     "id": 5,
+     "text": "At each clock cycle:"
+    },
+    {
+     "id": 6,
+     "text": "(1) If load = 1, load the internal counter with the 10-bit data, the number of clock cycles the timer should count before timing out."
+    },
+    {
+     "id": 7,
+     "text": "The counter can be loaded at any time, including when it is still counting and has not yet reached 0."
+    },
+    {
+     "id": 8,
+     "text": "(2) If load = 0, the internal counter should decrement by 1."
+    },
+    {
+     "id": 9,
+     "text": "The output signal tc (\"terminal count\") indicates whether the internal counter has reached 0."
+    },
+    {
+     "id": 10,
+     "text": "Once the internal counter has reached 0, it should stay 0 (stop counting) until the counter is loaded again."
+    },
+    {
+     "id": 11,
+     "text": "The module should implement a single D flip-flop."
+    },
+    {
+     "id": 12,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "tc": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob084_ece241_2013_q12",
+   "effort": "medium",
+   "primary": "sequential",
+   "subtypes": [
+    "shift",
+    "memory"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "enable",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "S",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "A",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "B",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "C",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "Z",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "sequential",
+    "primitives": [
+     "shift",
+     "register",
+     "memory"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "enable"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a circuit for an 8x1 memory, where writing to the memory is accomplished by shifting-in bits, and reading is \"random access\", as in a typical RAM."
+    },
+    {
+     "id": 4,
+     "text": "You will then use the circuit to realize a 3-input logic function."
+    },
+    {
+     "id": 5,
+     "text": "First, create an 8-bit shift register with 8 D-type flip-flops."
+    },
+    {
+     "id": 6,
+     "text": "Label the flip-flop outputs from Q[0]...Q[7]."
+    },
+    {
+     "id": 7,
+     "text": "The shift register input should be called S, which feeds the input of Q[0] (MSB is shifted in first)."
+    },
+    {
+     "id": 8,
+     "text": "The enable input is synchronous active high and controls whether to shift."
+    },
+    {
+     "id": 9,
+     "text": "Extend the circuit to have 3 additional inputs A,B,C and an output Z."
+    },
+    {
+     "id": 10,
+     "text": "The circuit's behaviour should be as follows: when ABC is 000, Z=Q[0], when ABC is 001, Z=Q[1], and so on."
+    },
+    {
+     "id": 11,
+     "text": "Your circuit should contain ONLY the 8-bit shift register, and multiplexers."
+    },
+    {
+     "id": 12,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "Z": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob086_lfsr5",
+   "effort": "medium",
+   "primary": "sequential",
+   "subtypes": [
+    "shift",
+    "lfsr"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "reset",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "q",
+     "direction": "output",
+     "width": 5
+    }
+   ],
+   "tags": {
+    "circuit_type": "sequential",
+    "primitives": [
+     "comparator",
+     "shift",
+     "register",
+     "lfsr"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_sync"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "A linear feedback shift register is a shift register usually with a few XOR gates to produce the next state of the shift register."
+    },
+    {
+     "id": 4,
+     "text": "A Galois LFSR is one particular arrangement that shifts right, where a bit position with a \"tap\" is XORed with the LSB output bit (q[0]) to produce its next value, while bit positions without a tap shift right unchanged."
+    },
+    {
+     "id": 5,
+     "text": "If the taps positions are carefully chosen, the LFSR can be made to be \"maximum-length\"."
+    },
+    {
+     "id": 6,
+     "text": "A maximum-length LFSR of n bits cycles through 2**n-1 states before repeating (the all-zero state is never reached)."
+    },
+    {
+     "id": 7,
+     "text": "The module should implement a 5-bit maximal-length Galois LFSR with taps at bit positions 5 and 3."
+    },
+    {
+     "id": 8,
+     "text": "The active-high synchronous reset should reset the LFSR output to 1."
+    },
+    {
+     "id": 9,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "reset",
+     "reset_style": "sync-or-absent",
+     "outputs": {
+      "q": 5
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob089_ece241_2014_q5a",
+   "effort": "medium",
+   "primary": "fsm",
+   "subtypes": [
+    "protocol"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "areset",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "x",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "z",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "fsm",
+    "primitives": [
+     "fsm"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_async"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a one-input one-output serial 2's complementer Moore state machine."
+    },
+    {
+     "id": 4,
+     "text": "The input (x) is a series of bits (one per clock cycle) beginning with the least-significant bit of the number, and the output (Z) is the 2's complement of the input."
+    },
+    {
+     "id": 5,
+     "text": "The machine will accept input numbers of arbitrary length."
+    },
+    {
+     "id": 6,
+     "text": "The circuit requires a positive edge triggered asynchronous reset."
+    },
+    {
+     "id": 7,
+     "text": "The conversion begins when Reset is released and stops when Reset is asserted."
+    },
+    {
+     "id": 8,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "areset",
+     "reset_style": "async",
+     "outputs": {
+      "z": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob092_gatesv100",
+   "effort": "high",
+   "primary": "combinational",
+   "subtypes": [
+    "wide_vector"
+   ],
+   "ports": [
+    {
+     "name": "in",
+     "direction": "input",
+     "width": 100
+    },
+    {
+     "name": "out_both",
+     "direction": "output",
+     "width": 100
+    },
+    {
+     "name": "out_any",
+     "direction": "output",
+     "width": 100
+    },
+    {
+     "name": "out_different",
+     "direction": "output",
+     "width": 100
+    }
+   ],
+   "tags": {
+    "circuit_type": "combinational",
+    "primitives": [
+     "bitwise"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module takes as input a 100-bit input vector in[99:0] and should produce the following three outputs:"
+    },
+    {
+     "id": 4,
+     "text": "(1) out_both: Each bit of this output vector should indicate whether both the corresponding input bit and its neighbour to the left are '1'."
+    },
+    {
+     "id": 5,
+     "text": "For example, out_both[98] should indicate if in[98] and in[99] are both 1."
+    },
+    {
+     "id": 6,
+     "text": "Since in[99] has no neighbour to the left, the answer is obvious so simply set out_both[99] to be zero."
+    },
+    {
+     "id": 7,
+     "text": "(2) out_any: Each bit of this output vector should indicate whether any of the corresponding input bit and its neighbour to the right are '1'."
+    },
+    {
+     "id": 8,
+     "text": "For example, out_any[2] should indicate if either in[2] or in[1] are 1."
+    },
+    {
+     "id": 9,
+     "text": "Since in[0] has no neighbour to the right, the answer is obvious so simply set out_any[0] to be zero."
+    },
+    {
+     "id": 10,
+     "text": "(3) out_different: Each bit of this output vector should indicate whether the corresponding input bit is different from its neighbour to the left."
+    },
+    {
+     "id": 11,
+     "text": "For example, out_different[98] should indicate if in[98] is different from in[99]."
+    },
+    {
+     "id": 12,
+     "text": "For this part, treat the vector as wrapping around, so in[99]'s neighbour to the left is in[0]."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "out_both": 100,
+      "out_any": 100,
+      "out_different": 100
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob105_rotate100",
+   "effort": "medium",
+   "primary": "combinational",
+   "subtypes": [
+    "shift",
+    "wide_vector"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "load",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "ena",
+     "direction": "input",
+     "width": 2
+    },
+    {
+     "name": "data",
+     "direction": "input",
+     "width": 100
+    },
+    {
+     "name": "q",
+     "direction": "output",
+     "width": 100
+    }
+   ],
+   "tags": {
+    "circuit_type": "combinational",
+    "primitives": [
+     "shift",
+     "register"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "enable",
+     "load"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a 100-bit left/right rotator, with synchronous load and left/right enable."
+    },
+    {
+     "id": 4,
+     "text": "A rotator shifts-in the shifted-out bit from the other end of the register, unlike a shifter that discards the shifted-out bit and shifts in a zero."
+    },
+    {
+     "id": 5,
+     "text": "If enabled, a rotator rotates the bits around and does not modify/discard them."
+    },
+    {
+     "id": 6,
+     "text": "(1) load: Loads shift register with data[99:0] instead of rotating."
+    },
+    {
+     "id": 7,
+     "text": "Synchronous active high."
+    },
+    {
+     "id": 8,
+     "text": "(2) ena[1:0]: Synchronous."
+    },
+    {
+     "id": 9,
+     "text": "Chooses whether and which direction to rotate: (a) 2'b01 rotates right by one bit, (b) 2'b10 rotates left by one bit, (c) 2'b00 and 2'b11 do not rotate."
+    },
+    {
+     "id": 10,
+     "text": "(3) q: The contents of the rotator."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "q": 100
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob115_shift18",
+   "effort": "high",
+   "primary": "combinational",
+   "subtypes": [
+    "shift",
+    "arith"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "load",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "ena",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "amount",
+     "direction": "input",
+     "width": 2
+    },
+    {
+     "name": "data",
+     "direction": "input",
+     "width": 64
+    },
+    {
+     "name": "q",
+     "direction": "output",
+     "width": 64
+    }
+   ],
+   "tags": {
+    "circuit_type": "combinational",
+    "primitives": [
+     "shift",
+     "register"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "load"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a 64-bit arithmetic shift register, with synchronous load."
+    },
+    {
+     "id": 4,
+     "text": "The shifter can shift both left and right, and by 1 or 8 bit positions, selected by \"amount.\" Assume the right shit is an arithmetic right shift."
+    },
+    {
+     "id": 5,
+     "text": "Signals are defined as below:"
+    },
+    {
+     "id": 6,
+     "text": "(1) load: Loads shift register with data[63:0] instead of shifting."
+    },
+    {
+     "id": 7,
+     "text": "Active high."
+    },
+    {
+     "id": 8,
+     "text": "(2) ena: Chooses whether to shift."
+    },
+    {
+     "id": 9,
+     "text": "Active high."
+    },
+    {
+     "id": 10,
+     "text": "(3) amount: Chooses which direction and how much to shift."
+    },
+    {
+     "id": 11,
+     "text": "(a) 2'b00: shift left by 1 bit."
+    },
+    {
+     "id": 12,
+     "text": "(b) 2'b01: shift left by 8 bits."
+    },
+    {
+     "id": 13,
+     "text": "(c) 2'b10: shift right by 1 bit."
+    },
+    {
+     "id": 14,
+     "text": "(d) 2'b11: shift right by 8 bits."
+    },
+    {
+     "id": 15,
+     "text": "(4) q: The contents of the shifter."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "outputs": {
+      "q": 64
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob127_lemmings1",
+   "effort": "high",
+   "primary": "fsm",
+   "subtypes": [],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "areset",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "bump_left",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "bump_right",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "walk_left",
+     "direction": "output",
+     "width": 1
+    },
+    {
+     "name": "walk_right",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "fsm",
+    "primitives": [
+     "fsm"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_async"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a simple game called Lemmings which involves critters with fairly simple brains."
+    },
+    {
+     "id": 4,
+     "text": "So simple that we are going to model it using a finite state machine."
+    },
+    {
+     "id": 5,
+     "text": "In the Lemmings' 2D world, Lemmings can be in one of two states: walking left (walk_left is 1) or walking right (walk_right is 1)."
+    },
+    {
+     "id": 6,
+     "text": "It will switch directions if it hits an obstacle."
+    },
+    {
+     "id": 7,
+     "text": "In particular, if a Lemming is bumped on the left (by receiving a 1 on bump_left), it will walk right."
+    },
+    {
+     "id": 8,
+     "text": "If it's bumped on the right (by receiving a 1 on bump_right), it will walk left."
+    },
+    {
+     "id": 9,
+     "text": "If it's bumped on both sides at the same time, it will still switch directions."
+    },
+    {
+     "id": 10,
+     "text": "The module should implement a Moore state machine with two states, two inputs, and one output (internal to the module) that models this behaviour."
+    },
+    {
+     "id": 11,
+     "text": "areset is positive edge triggered asynchronous resetting the Lemming machine to walk left."
+    },
+    {
+     "id": 12,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "areset",
+     "reset_style": "async",
+     "outputs": {
+      "walk_left": 1,
+      "walk_right": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实",
+    "diagnosis_notes": [
+     "曾 134/229：契约复位动作写错（areset -> walk_left=0，应复位到左走状态）",
+     "读题提示词补复位语义规则后收敛到 9/229 —— 剩余失配看 g/b/c 逐位语义"
+    ]
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob129_ece241_2013_q8",
+   "effort": "medium",
+   "primary": "fsm",
+   "subtypes": [],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "aresetn",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "x",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "z",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "fsm",
+    "primitives": [
+     "fsm"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "edge_neg",
+     "reset_async"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a Mealy-type finite state machine that recognizes the sequence \"101\" on an input signal named x."
+    },
+    {
+     "id": 4,
+     "text": "Your FSM should have an output signal, z, that is asserted to logic-1 when the \"101\" sequence is detected."
+    },
+    {
+     "id": 5,
+     "text": "Your FSM should also have a negative edge triggered asynchronous reset."
+    },
+    {
+     "id": 6,
+     "text": "You may only have 3 states in your state machine."
+    },
+    {
+     "id": 7,
+     "text": "Your FSM should recognize overlapping sequences."
+    },
+    {
+     "id": 8,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "aresetn",
+     "reset_style": "sync-or-absent",
+     "outputs": {
+      "z": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob133_2014_q3fsm",
+   "effort": "medium",
+   "primary": "fsm",
+   "subtypes": [],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "reset",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "s",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "w",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "z",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "fsm",
+    "primitives": [
+     "fsm"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_sync"
+    ],
+    "pitfalls": [
+     "default_case"
+    ]
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The module should implement a finite state machine with inputs s and w."
+    },
+    {
+     "id": 4,
+     "text": "Assume that the FSM begins in a reset state called A, as depicted below."
+    },
+    {
+     "id": 5,
+     "text": "The FSM remains in state A as long as s = 0, and it moves to state B when s = 1."
+    },
+    {
+     "id": 6,
+     "text": "Once in state B the FSM examines the value of the input w in the next three clock cycles."
+    },
+    {
+     "id": 7,
+     "text": "If w = 1 in exactly two of these clock cycles, then the FSM has to set an output z to 1 in the following clock cycle."
+    },
+    {
+     "id": 8,
+     "text": "Otherwise z has to be 0."
+    },
+    {
+     "id": 9,
+     "text": "The FSM continues checking w for the next three clock cycles, and so on."
+    },
+    {
+     "id": 10,
+     "text": "Use as few states as possible."
+    },
+    {
+     "id": 11,
+     "text": "Note that the s input is used only in state A, so you need to consider just the w input."
+    },
+    {
+     "id": 12,
+     "text": "Assume reset is active high synchronous."
+    },
+    {
+     "id": 13,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "reset",
+     "reset_style": "sync-or-absent",
+     "outputs": {
+      "z": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实",
+    "diagnosis_notes": [
+     "曾 380/1414：复杂 Moore FSM，模型读题整段实现，属 decompose 目标"
+    ]
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob137_fsm_serial",
+   "effort": "high",
+   "primary": "fsm",
+   "subtypes": [
+    "protocol"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "reset",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "in",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "done",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "fsm",
+    "primitives": [
+     "fsm"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_sync"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "In many (older) serial communications protocols, each data byte is sent along with a start bit and a stop bit, to help the receiver delimit bytes from the stream of bits."
+    },
+    {
+     "id": 4,
+     "text": "One common scheme is to use one start bit (0), 8 data bits, and 1 stop bit (1)."
+    },
+    {
+     "id": 5,
+     "text": "The line is also at logic 1 when nothing is being transmitted (idle)."
+    },
+    {
+     "id": 6,
+     "text": "Implement a finite state machine that will identify when bytes have been correctly received when given a stream of bits."
+    },
+    {
+     "id": 7,
+     "text": "It needs to identify the start bit, wait for all 8 data bits, then verify that the stop bit was correct."
+    },
+    {
+     "id": 8,
+     "text": "If the stop bit does not appear when expected, the FSM must wait until it finds a stop bit before attempting to receive the next byte."
+    },
+    {
+     "id": 9,
+     "text": "Include a active-high synchronous reset."
+    },
+    {
+     "id": 10,
+     "text": "Note that the serial protocol sends the least significant bit first."
+    },
+    {
+     "id": 11,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "reset",
+     "reset_style": "sync-or-absent",
+     "outputs": {
+      "done": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob140_fsm_hdlc",
+   "effort": "high",
+   "primary": "fsm",
+   "subtypes": [
+    "protocol"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "reset",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "in",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "disc",
+     "direction": "output",
+     "width": 1
+    },
+    {
+     "name": "flag",
+     "direction": "output",
+     "width": 1
+    },
+    {
+     "name": "err",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "fsm",
+    "primitives": [
+     "fsm"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_sync"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "Synchronous HDLC framing involves decoding a continuous bit stream of data to look for bit patterns that indicate the beginning and end of frames (packets)."
+    },
+    {
+     "id": 4,
+     "text": "Seeing exactly 6 consecutive 1s (i.e., 01111110) is a \"flag\" that indicate frame boundaries."
+    },
+    {
+     "id": 5,
+     "text": "To avoid the data stream from accidentally containing \"flags\", the sender inserts a zero after every 5 consecutive 1s which the receiver must detect and discard."
+    },
+    {
+     "id": 6,
+     "text": "We also need to signal an error if there are 7 or more consecutive 1s."
+    },
+    {
+     "id": 7,
+     "text": "Create a Moore-type finite state machine to recognize these three sequences:"
+    },
+    {
+     "id": 8,
+     "text": "(1) 0111110: Signal a bit needs to be discarded (disc)."
+    },
+    {
+     "id": 9,
+     "text": "(2) 01111110: Flag the beginning/end of a frame (flag)."
+    },
+    {
+     "id": 10,
+     "text": "(3) 01111111...: Error (7 or more 1s) (err)."
+    },
+    {
+     "id": 11,
+     "text": "When the FSM is reset, it should be in a state that behaves as though the previous input were 0."
+    },
+    {
+     "id": 12,
+     "text": "The reset signal is active high synchronous."
+    },
+    {
+     "id": 13,
+     "text": "The output signals should be asserted for a complete cycle beginning on the clock cycle after the condition occurs."
+    },
+    {
+     "id": 14,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "reset",
+     "reset_style": "sync-or-absent",
+     "outputs": {
+      "disc": 1,
+      "flag": 1,
+      "err": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob142_lemmings2",
+   "effort": "high",
+   "primary": "fsm",
+   "subtypes": [
+    "arith"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "areset",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "bump_left",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "bump_right",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "ground",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "walk_left",
+     "direction": "output",
+     "width": 1
+    },
+    {
+     "name": "walk_right",
+     "direction": "output",
+     "width": 1
+    },
+    {
+     "name": "aaah",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "fsm",
+    "primitives": [
+     "fsm"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_async"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The game Lemmings involves critters with fairly simple brains."
+    },
+    {
+     "id": 4,
+     "text": "So simple that we are going to model it using a finite state machine."
+    },
+    {
+     "id": 5,
+     "text": "In the Lemmings' 2D world, Lemmings can be in one of two states: walking left (walk_left is 1) or walking right (walk_right is 1)."
+    },
+    {
+     "id": 6,
+     "text": "It will switch directions if it hits an obstacle."
+    },
+    {
+     "id": 7,
+     "text": "In particular, if a Lemming is bumped on the left (by receiving a 1 on bump_left), it will walk right."
+    },
+    {
+     "id": 8,
+     "text": "If it's bumped on the right (by receiving a 1 on bump_right), it will walk left."
+    },
+    {
+     "id": 9,
+     "text": "If it's bumped on both sides at the same time, it will still switch directions."
+    },
+    {
+     "id": 10,
+     "text": "In addition to walking left and right and changing direction when bumped, when ground=0, the Lemming will fall and say \"aaah!\"."
+    },
+    {
+     "id": 11,
+     "text": "When the ground reappears (ground=1), the Lemming will resume walking in the same direction as before the fall."
+    },
+    {
+     "id": 12,
+     "text": "Being bumped while falling does not affect the walking direction, and being bumped in the same cycle as ground disappears (but not yet falling), or when the ground reappears while still falling, also does not affect the walking direction."
+    },
+    {
+     "id": 13,
+     "text": "Implement a Moore state machine that models this behaviour."
+    },
+    {
+     "id": 14,
+     "text": "areset is positive edge triggered asynchronous reseting the Lemming machine to walk left."
+    },
+    {
+     "id": 15,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "areset",
+     "reset_style": "async",
+     "outputs": {
+      "walk_left": 1,
+      "walk_right": 1,
+      "aaah": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实",
+    "diagnosis_notes": [
+     "曾 259/441：lemmings 系列，跳墙分支与落地行为，属 decompose 目标"
+    ]
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob146_fsm_serialdata",
+   "effort": "high",
+   "primary": "fsm",
+   "subtypes": [
+    "protocol"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "in",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "reset",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "out_byte",
+     "direction": "output",
+     "width": 8
+    },
+    {
+     "name": "done",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "fsm",
+    "primitives": [
+     "fsm"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_sync"
+    ],
+    "pitfalls": [
+     "default_case"
+    ]
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "In many (older) serial communications protocols, each data byte is sent along with a start bit and a stop bit, to help the receiver delimit bytes from the stream of bits."
+    },
+    {
+     "id": 4,
+     "text": "One common scheme is to use one start bit (0), 8 data bits, and 1 stop bit (1)."
+    },
+    {
+     "id": 5,
+     "text": "The line is also at logic 1 when nothing is being transmitted (idle)."
+    },
+    {
+     "id": 6,
+     "text": "Design a finite state machine that will identify when bytes have been correctly received when given a stream of bits."
+    },
+    {
+     "id": 7,
+     "text": "It needs to identify the start bit, wait for all 8 data bits, then verify that the stop bit was correct."
+    },
+    {
+     "id": 8,
+     "text": "The module will also output the correctly-received data byte."
+    },
+    {
+     "id": 9,
+     "text": "`out_byte` needs to be valid when `done` is 1, and is don't-care otherwise."
+    },
+    {
+     "id": 10,
+     "text": "If the stop bit does not appear when expected, the FSM must wait until it finds a stop bit before attempting to receive the next byte."
+    },
+    {
+     "id": 11,
+     "text": "Include a active-high synchronous reset."
+    },
+    {
+     "id": 12,
+     "text": "Note that the serial protocol sends the least significant bit first."
+    },
+    {
+     "id": 13,
+     "text": "It should assert done each time it finds a stop bit."
+    },
+    {
+     "id": 14,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "reset",
+     "reset_style": "sync-or-absent",
+     "outputs": {
+      "out_byte": 8,
+      "done": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob152_lemmings3",
+   "effort": "high",
+   "primary": "fsm",
+   "subtypes": [
+    "arith"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "areset",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "bump_left",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "bump_right",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "ground",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "dig",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "walk_left",
+     "direction": "output",
+     "width": 1
+    },
+    {
+     "name": "walk_right",
+     "direction": "output",
+     "width": 1
+    },
+    {
+     "name": "aaah",
+     "direction": "output",
+     "width": 1
+    },
+    {
+     "name": "digging",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "fsm",
+    "primitives": [
+     "fsm"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_async"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The game Lemmings involves critters with fairly simple brains."
+    },
+    {
+     "id": 4,
+     "text": "So simple that we are going to model it using a finite state machine."
+    },
+    {
+     "id": 5,
+     "text": "In the Lemmings' 2D world, Lemmings can be in one of two states: walking left (walk_left is 1) or walking right (walk_right is 1)."
+    },
+    {
+     "id": 6,
+     "text": "It will switch directions if it hits an obstacle."
+    },
+    {
+     "id": 7,
+     "text": "In particular, if a Lemming is bumped on the left (by receiving a 1 on bump_left), it will walk right."
+    },
+    {
+     "id": 8,
+     "text": "If it's bumped on the right (by receiving a 1 on bump_right), it will walk left."
+    },
+    {
+     "id": 9,
+     "text": "If it's bumped on both sides at the same time, it will still switch directions."
+    },
+    {
+     "id": 10,
+     "text": "In addition to walking left and right and changing direction when bumped, when ground=0, the Lemming will fall and say \"aaah!\"."
+    },
+    {
+     "id": 11,
+     "text": "When the ground reappears (ground=1), the Lemming will resume walking in the same direction as before the fall."
+    },
+    {
+     "id": 12,
+     "text": "Being bumped while falling does not affect the walking direction, and being bumped in the same cycle as ground disappears (but not yet falling), or when the ground reappears while still falling, also does not affect the walking direction."
+    },
+    {
+     "id": 13,
+     "text": "In addition to walking and falling, Lemmings can sometimes be told to do useful things, like dig (it starts digging when dig=1)."
+    },
+    {
+     "id": 14,
+     "text": "A Lemming can dig if it is currently walking on ground (ground=1 and not falling), and will continue digging until it reaches the other side (ground=0)."
+    },
+    {
+     "id": 15,
+     "text": "At that point, since there is no ground, it will fall (aaah!), then continue walking in its original direction once it hits ground again."
+    },
+    {
+     "id": 16,
+     "text": "As with falling, being bumped while digging has no effect, and being told to dig when falling or when there is no ground is ignored."
+    },
+    {
+     "id": 17,
+     "text": "(In other words, a walking Lemming can fall, dig, or switch directions."
+    },
+    {
+     "id": 18,
+     "text": "If more than one of these conditions are satisfied, fall has higher precedence than dig, which has higher precedence than switching directions.)"
+    },
+    {
+     "id": 19,
+     "text": "Implement a Moore state machine that models this behaviour."
+    },
+    {
+     "id": 20,
+     "text": "areset is positive edge triggered asynchronous reseting the Lemming machine to walk left."
+    },
+    {
+     "id": 21,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "areset",
+     "reset_style": "async",
+     "outputs": {
+      "walk_left": 1,
+      "walk_right": 1,
+      "aaah": 1,
+      "digging": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  },
+  {
+   "task_id": "Prob155_lemmings4",
+   "effort": "high",
+   "primary": "fsm",
+   "subtypes": [
+    "arith"
+   ],
+   "ports": [
+    {
+     "name": "clk",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "areset",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "bump_left",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "bump_right",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "ground",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "dig",
+     "direction": "input",
+     "width": 1
+    },
+    {
+     "name": "walk_left",
+     "direction": "output",
+     "width": 1
+    },
+    {
+     "name": "walk_right",
+     "direction": "output",
+     "width": 1
+    },
+    {
+     "name": "aaah",
+     "direction": "output",
+     "width": 1
+    },
+    {
+     "name": "digging",
+     "direction": "output",
+     "width": 1
+    }
+   ],
+   "tags": {
+    "circuit_type": "fsm",
+    "primitives": [
+     "fsm"
+    ],
+    "spec_forms": [
+     "prose"
+    ],
+    "constraints": [],
+    "timing": [
+     "edge_pos",
+     "reset_async"
+    ],
+    "pitfalls": []
+   },
+   "behavior_sentences": [
+    {
+     "id": 0,
+     "text": "I would like you to implement a module named TopModule with the following interface."
+    },
+    {
+     "id": 1,
+     "text": "All input and output ports are one bit unless otherwise specified."
+    },
+    {
+     "id": 3,
+     "text": "The game Lemmings involves critters with fairly simple brains."
+    },
+    {
+     "id": 4,
+     "text": "So simple that we are going to model it using a finite state machine."
+    },
+    {
+     "id": 5,
+     "text": "In the Lemmings' 2D world, Lemmings can be in one of two states: walking left (walk_left is 1) or walking right (walk_right is 1)."
+    },
+    {
+     "id": 6,
+     "text": "It will switch directions if it hits an obstacle."
+    },
+    {
+     "id": 7,
+     "text": "In particular, if a Lemming is bumped on the left (by receiving a 1 on bump_left), it will walk right."
+    },
+    {
+     "id": 8,
+     "text": "If it's bumped on the right (by receiving a 1 on bump_right), it will walk left."
+    },
+    {
+     "id": 9,
+     "text": "If it's bumped on both sides at the same time, it will still switch directions."
+    },
+    {
+     "id": 10,
+     "text": "In addition to walking left and right and changing direction when bumped, when ground=0, the Lemming will fall and say \"\"aaah!\"\"."
+    },
+    {
+     "id": 11,
+     "text": "When the ground reappears (ground=1), the Lemming will resume walking in the same direction as before the fall."
+    },
+    {
+     "id": 12,
+     "text": "Being bumped while falling does not affect the walking direction, and being bumped in the same cycle as ground disappears (but not yet falling), or when the ground reappears while still falling, also does not affect the walking direction."
+    },
+    {
+     "id": 13,
+     "text": "In addition to walking and falling, Lemmings can sometimes be told to do useful things, like dig (it starts digging when dig=1)."
+    },
+    {
+     "id": 14,
+     "text": "A Lemming can dig if it is currently walking on ground (ground=1 and not falling), and will continue digging until it reaches the other side (ground=0)."
+    },
+    {
+     "id": 15,
+     "text": "At that point, since there is no ground, it will fall (aaah!), then continue walking in its original direction once it hits ground again."
+    },
+    {
+     "id": 16,
+     "text": "As with falling, being bumped while digging has no effect, and being told to dig when falling or when there is no ground is ignored."
+    },
+    {
+     "id": 17,
+     "text": "(In other words, a walking Lemming can fall, dig, or switch directions."
+    },
+    {
+     "id": 18,
+     "text": "If more than one of these conditions are satisfied, fall has higher precedence than dig, which has higher precedence than switching directions.)"
+    },
+    {
+     "id": 19,
+     "text": "Although Lemmings can walk, fall, and dig, Lemmings aren't invulnerable."
+    },
+    {
+     "id": 20,
+     "text": "If a Lemming falls for too long then hits the ground, it can splatter."
+    },
+    {
+     "id": 21,
+     "text": "In particular, if a Lemming falls for more than 20 clock cycles then hits the ground, it will splatter and cease walking, falling, or digging (all 4 outputs become 0), forever (Or until the FSM gets reset)."
+    },
+    {
+     "id": 22,
+     "text": "There is no upper limit on how far a Lemming can fall before hitting the ground."
+    },
+    {
+     "id": 23,
+     "text": "Lemmings only splatter when hitting the ground;"
+    },
+    {
+     "id": 24,
+     "text": "they do not splatter in mid-air."
+    },
+    {
+     "id": 25,
+     "text": "Implement a Moore state machine that models this behaviour."
+    },
+    {
+     "id": 26,
+     "text": "areset is positive edge triggered asynchronous reseting the Lemming machine to walk left."
+    },
+    {
+     "id": 27,
+     "text": "Assume all sequential logic is triggered on the positive edge of the clock."
+    }
+   ],
+   "check_points": {
+    "ref_facts": {
+     "reset_port": "areset",
+     "reset_style": "async",
+     "outputs": {
+      "walk_left": 1,
+      "walk_right": 1,
+      "aaah": 1,
+      "digging": 1
+     }
+    },
+    "ref_facts_note": "机器从 ref.sv 提取，人工核对 ref_facts 后再补行为事实"
+   },
+   "reviewed": false
+  }
+ ],
+ "seed_note": "check_points 由 eval/seed_checkpoints.py 机器预填（ref_facts + 诊断笔记），全部 reviewed=false。人工核对流程见 docs/读题评测基准.md。"
+}

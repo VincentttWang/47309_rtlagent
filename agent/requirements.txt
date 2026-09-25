@@ -1,0 +1,12 @@
+# 最简 agent 运行依赖（云端 API 阶段）
+openai>=1.40.0        # OpenAI 兼容协议客户端；换厂商只改 base_url，将来本地 vLLM 同样兼容
+python-dotenv>=1.0.0  # 从 .env 读取 API Key 等敏感配置
+tenacity>=8.3.0       # 调用失败重试与指数退避
+fastapi>=0.110.0      # 官方在线投题接口服务 (API_CONTRACT)
+uvicorn>=0.28.0       # ASGI 服务器
+
+# 说明：
+# - 标准库已覆盖其余需求：re（代码块提取）、logging（轨迹落盘）、
+#   concurrent.futures（批量并发）、json / pathlib / argparse。
+# - 后续接入本地推理（vLLM / Ollama）时，本文件只需删掉云端相关项，
+#   推理栈依赖写入 serve/ 下对应子目录的 requirements。

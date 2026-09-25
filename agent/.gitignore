@@ -1,0 +1,13 @@
+.env
+*.env
+outputs/
+runs/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.log
+*.jou
+*.pb
+.Xil/
+xsim.dir/
