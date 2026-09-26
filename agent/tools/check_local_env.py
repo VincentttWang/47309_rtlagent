@@ -153,7 +153,7 @@ def check_dataset() -> bool:
 
 def main():
     print("============================================================")
-    print("   FPGA/RTL Agent 本地环境自检工具 (Local Environment Check)")
+    print("  FPGA_SocChina_2026 (AMD RTL Track) 本地环境自检工具")
     print("============================================================")
     
     p_ok = check_python_packages()

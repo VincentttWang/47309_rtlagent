@@ -1,4 +1,4 @@
-# RTL-Agent-2026
+# FPGA_SocChina_2026
 
 <div align="center">
 
@@ -17,7 +17,7 @@
 
 ## 📖 项目简介
 
-**RTL-Agent-2026** 是一套面向 **硬件数字电路（RTL）自动生成、仿真验证与逻辑综合** 的全自主端到端智能体系统。
+**FPGA_SocChina_2026** 是一套面向 **硬件描述语言（RTL）自动生成、仿真验证与逻辑综合** 的全自主端到端智能体系统，专为 **2026 全国大学生嵌入式芯片与系统设计竞赛 · FPGA 赛道（AMD 赛题 3.1 RTL Track）** 设计与实现。
 
 针对大语言模型在硬件描述语言（HDL）中普遍存在的**语法混淆、时序幻觉（如异步/同步复位先验偏差）、锁存器误推断**等痛点，本项目创新性地引入了 **“自然语言预解析 → 硬件契约提取与守卫审计 → 现代 SystemVerilog 生成 → 工业级 EDA 实时编译/仿真/综合闭环 → 错误引导自适应修复 (Self-Repair)”** 的全链路架构，在 Verilog-Eval 等 156 道标准赛题集上实现了高精度、高可综合率的 RTL 自动化产出。
 
@@ -61,13 +61,16 @@ flowchart TD
 * **Level 2（逐拍仿真匹配）**：调用 `xsim` 与官方 Golden Model 在测试台上逐时钟周期比对，确保输出样本 0 失配（`Mismatches: 0`）；
 * **Level 3（逻辑综合与时序收敛）**：针对赛题指定目标芯片 **`xczu3eg-sbva484-1-e`** 执行 Vivado `synth_design`，施加 5ns（200MHz）时钟约束，确保无不期望的 Latch 推断且时序收敛。
 
-### 3. 云端大脑 + 本地验证（双端协同混合架构）
-* **云端（AMD Radeon Cloud 32GB 单卡）**：充当专用算力池，基于 ROCm vLLM 托管 `Qwen2.5-Coder-32B-Instruct-AWQ` 模型（显存稳态占用 91.9%，留足安全余量给 KV Cache），通过 `rc-tunnel` 暴露推理接口；
-* **本地（Windows 工程师站）**：直接调用本地已安装好的 Vivado 2026.1 进行毫秒级编译与综合，免去了在云端安装 100GB Vivado 引起的爆盘风险与昂贵 GPU 计费，测试结果实时回显。
+### 3. 云端大脑 + 本地验证（两阶段高效解耦架构）
+* **云端（AMD Radeon Cloud 32GB 单卡）**：充当专用算力池，基于 ROCm vLLM 托管 `Qwen2.5-Coder-32B-Instruct-AWQ` 模型，通过原生安全的 **SSH 端口隧道**（`ssh -L 8000:localhost:8000`）点对点直连本地；
+* **本地（Windows 工程师站）**：
+  - **阶段 1（高并发代码生成）**：通过并发脚本 2~3 分钟内完成全量 156 题的代码推演与落盘，随后云端即可关机停止计费；
+  - **阶段 2（离线批量综合评测）**：直接调用本地已安装好的 Vivado 2026.1 进行逐拍仿真与真实芯片综合打分，零云端算力消耗，彻底避免 GPU 空转浪费。
 
-### 4. 赛事官方协议 100% 对齐
-* **离线评测**：单题模式输出符合赛题规范的 `solution.v` 与 `trace.jsonl`（记录每次工具调用的 token 与耗时）；
-* **在线评测**：内置 FastAPI 服务，完整实现 `GET /v1/health` 健康检查与 `POST /v1/solve` 自动接题接口。
+### 4. 完整的基线与智能体消融对比体系
+* **Baseline 直出**：提供标准大模型纯 Zero-shot 代码生成作为实验对照组；
+* **+Agent 增强**：提供形式化契约与现代 SystemVerilog 守卫约束作为实验组；
+* **自动化评测报告**：支持离线全自动输出编译通过率、功能仿真（Pass@1）及综合通过率的消融对比分析。
 
 ---
 
@@ -85,11 +88,12 @@ FPGA_SocChina_2026/
 │   ├── serve/                # 服务接入层 (vllm.sh, serve_api.py, start_all.sh)
 │   ├── eval/                 # 契约自评与评分工具
 │   └── tools/                # 环境自检与上云打包工具 (check_local_env.py, pack_cloud.py)
-├── docs/                     # 完整工程文档中心 (见 docs/README.md)
-│   ├── README.md             # 文档索引与快速指引
-│   ├── LOCAL_CLOUD_WORKFLOW.md   # 本地-云端联动一页纸实操手册
-│   ├── CLOUD_DEPLOYMENT_MANUAL.md# AMD 云端 32GB 单卡部署与避坑指南
-│   └── FPGA_Contest_Guide_AMD.pdf# 官方初选赛题指南
+├── docs/                     # 完整工程技术规范中心 (见 docs/README.md)
+│   ├── README.md             # 规范总索引与速查导航
+│   ├── 01_QUICK_START_WORKFLOW.md          # 本地-云端两阶段实操与提速流水线
+│   ├── 02_AMD_CLOUD_DEPLOYMENT.md          # AMD 32GB 单卡云端配置与 SSH 隧道
+│   ├── 03_MODEL_AND_AGENT_CUSTOMIZATION.md # 模型更换、智能体修改与即时装载指南
+│   └── FPGA_Contest_Guide_AMD.pdf          # 官方初选赛题指南规范
 └── standard_data/            # 竞赛题集 (Verilog-Eval 156 题，不入库)
 ```
 
@@ -123,39 +127,59 @@ run_local_vivado.bat --check
 
 ### 3. 配置模型端点 (`agent/.env`)
 
-在 `agent/.env` 中配置你的大模型地址（支持商业 API 或云端 AMD 实例）：
+在 `agent/.env` 中配置大模型连接信息（通过 SSH 隧道直连云端 AMD 32GB/48GB GPU）：
 
 ```ini
-# 方式 A：连接 AMD Radeon Cloud 云端 32B 模型 (通过 rc-tunnel)
-LLM_BASE_URL=https://xxxx.radeoncloud.com/v1
-LLM_API_KEY=EMPTY
+# 连接通过 SSH 本地端口转发映射的云端 vLLM 服务
+LLM_BASE_URL=http://127.0.0.1:8000/v1
+LLM_API_KEY=none
 LLM_MODEL=/workspace/models/Qwen2.5-Coder-32B-Instruct-AWQ
+LLM_DISABLE_PROXY=1
 
-# 方式 B：连接 DeepSeek / SiliconFlow 等商业端点
-# LLM_BASE_URL=https://api.deepseek.com
-# LLM_API_KEY=sk-xxxxxx
-# LLM_MODEL=deepseek-chat
-
-# 本地 Vivado 验证后端 (已自动配置)
+# 本地 Vivado 2026.1 验证后端 (已自动配置)
 VERIFY_BACKEND=vivado
 VIVADO_BIN_DIR=D:/Application/Xilinx/2026.1/Vivado/bin
 ```
 
 ---
 
-## 💻 运行与日常评测
+## 💻 两阶段极速开发与全量评测
 
-### 1. 单题测试（实时编译 + 仿真 + 综合 + 2 轮自修复）
-```cmd
-run_local_vivado.bat Prob001_zero
+### 阶段一：云端极速高并发批量生成（2~3 分钟搞定 156 题）
+在本地终端中运行一键脚本（自动 8 路并发榨干 GPU 算力）：
+```powershell
+# 1. 一键全量并发生成 Baseline（纯大模型直出对照组）
+.\generate_baseline.ps1
+
+# 2. 一键全量并发生成 +Agent 模式（形式化契约实验组）
+.\generate_agent.ps1
+```
+> **省钱提示**：生成完毕后，所有 Verilog 源码已妥善保存在本地 `agent/outputs/`，此时可直接在 AMD 控制台停止/删除云端实例，后续不再消耗一分钱算力！
+
+### 阶段二：本地离线 Vivado 自动化仿真与综合打分
+完全脱离网络和云端，在本地电脑上让 Vivado 2026.1 自动批量执行 `xvlog`、`xsim` 逐拍仿真与 `synth_design` 芯片综合：
+```powershell
+# 1. 离线评测全量 Baseline 产物 (单线程模式)
+.\evaluate_all.ps1 -Mode baseline
+
+# 2. 离线评测全量 Agent 产物 (支持多线程并发加速，如 4 线程)
+.\evaluate_all.ps1 -Mode agent -Workers 4
+```
+评测引擎支持**独立沙盒并发、实时落盘与断点续跑**，完成后自动在 `outputs/` 下生成结构化指标 JSON 及科研消融对比分析报告！
+
+
+### 附：单题快速调试与自修复开发
+```powershell
+.\run_local_vivado.ps1 Prob001_zero
 ```
 终端将实时输出求解日志与分级验证状态：
 ```text
-02:01:31 INFO    [Prob001_zero] 契约提取成功
-02:01:32 INFO    [code] 代码生成完成 tokens=1286 耗时=1.57s
-02:03:49 INFO    [Prob001_zero] 完成 阶段=pass (L1编译通过 + L2波形0失配 + L3综合成功)
+20:06:27 INFO    HTTP Request: POST http://127.0.0.1:8000/v1/chat/completions "HTTP/1.1 200 OK"
+20:06:27 INFO    [code] tokens=1355 耗时=4.43s
+20:09:02 INFO    [Prob001_zero] 完成 阶段=pass (L1编译通过 + L2波形0失配 + L3综合成功)
 [agent] Prob001_zero -> agent\outputs\agent\Prob001_zero\top_module.sv  阶段=pass
 ```
+
 
 ### 2. 批量刷题与通过率统计
 ```cmd
@@ -169,11 +193,12 @@ run_local_vivado.bat --all
 
 ---
 
-## ☁️ 云端部署指引 (AMD Radeon Cloud)
+## 📚 团队工程文档导航 (Documentation Hub)
 
-当需要将模型或完整服务部署至 AMD Radeon Cloud（ROCm 32GB 单卡）时：
-1. **云端部署详尽步骤**：请查阅 [docs/CLOUD_DEPLOYMENT_MANUAL.md](docs/CLOUD_DEPLOYMENT_MANUAL.md)；
-2. **极简协同工作流**：请查阅 [docs/LOCAL_CLOUD_WORKFLOW.md](docs/LOCAL_CLOUD_WORKFLOW.md)。
+请查阅 `docs/` 目录下的 3 份核心技术规范手册：
+1. **[01. 本地-云端两阶段实操与提速流水线](docs/01_QUICK_START_WORKFLOW.md)**：包含并发生成、SSH 隧道打通、关机省钱与 Vivado 4 进程并发综合；
+2. **[02. AMD 云端 32GB 单卡部署手册](docs/02_AMD_CLOUD_DEPLOYMENT.md)**：包含 ROCm vLLM 32B 推理部署、ModelScope 国内极速下载、显存精算与 PVC 存储挂载；
+3. **[03. 模型更换与智能体定制指南](docs/03_MODEL_AND_AGENT_CUSTOMIZATION.md)**：专为算法调优打造，包含更换不同模型（14B/DeepSeek/Ollama）、修改契约规则与即改即生效机制。
 
 ---
 
@@ -186,5 +211,5 @@ run_local_vivado.bat --all
 ---
 
 <div align="center">
-<b>RTL-Agent-2026 · 助力自动化芯片设计与敏捷 EDA 验证</b>
+<b>FPGA_SocChina_2026 · 助力自动化芯片设计与敏捷 EDA 验证</b>
 </div>

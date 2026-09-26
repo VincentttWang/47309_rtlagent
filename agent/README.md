@@ -1,6 +1,6 @@
-# RTL Agent 核心引擎与评测流水线
+# FPGA_SocChina_2026 · RTL Agent 核心引擎与评测流水线
 
-本项目为 2026 全国大学生嵌入式芯片与系统设计竞赛 FPGA 赛道（AMD）—— 赛题 3.1 RTL Track 的核心算法与运行载体。
+本项目为 **FPGA_SocChina_2026** 项目在 2026 全国大学生嵌入式芯片与系统设计竞赛 FPGA 赛道（AMD）—— 赛题 3.1 RTL Track 的核心算法与运行载体。
 
 ---
 

@@ -23,12 +23,19 @@ models/
 agent_cloud_deploy.zip
 
 # ============================================================
-# 3. 评测数据集与实验生成物（动态生成/评测产物，不入库）
+# 3. 评测数据集、实验报告与动态生成物（不入库，只保留流程与链路源码）
 # ============================================================
 standard_data/
 outputs/
 agent/outputs/
 runs/
+docs/*REPORT*.md
+docs/*report*.md
+*eval_report*.json
+*checkpoint*.json
+eval_report_*.json
+checkpoint_*.json
+
 
 # ============================================================
 # 4. 参考实现与外部工程（含独立 .git，防止 submodule/gitlink 污染）
