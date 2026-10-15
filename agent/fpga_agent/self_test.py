@@ -1062,56 +1062,49 @@ def _arithmetic_shift_testbench(contract: DesignContract, prompt: str) -> str | 
     return "\n".join(lines) + "\n"
 
 
-def _deterministic_public_testbench(task: PublicRTLTask) -> tuple[str, str] | None:
-    """Build only tests whose expected values are mechanically proven from public text."""
-
+def _deterministic_public_tests(task: PublicRTLTask) -> tuple[list[tuple[str, str]], list[dict]]:
+    """Retain each builder's applicability gate; inspect all, not first-match."""
     contract = extract_design_contract(task.prompt, design_top=task.design_top)
-    for builder, reason in ((sticky_bit_event_testbench, "per_bit_sticky_event_public_contract"),
+    if any(not p.canonical_indexing or p.signed for p in contract.ports):
+        return [], [{"status": "unsupported", "reason": "built-in tests require known unsigned zero-based descending port indices"}]
+    checks, inventory = [], []
+    builders = ((sticky_bit_event_testbench, "per_bit_sticky_event_public_contract"),
                             (independently_enabled_slices_testbench, "independent_slices_public_contract"),
                             (explicit_rotation_testbench, "explicit_rotation_modes_public_contract"),
                             (_neighbor_vectors_testbench, "neighbor_vectors_public_contract"),
-                            (_arithmetic_shift_testbench, "arithmetic_shift_public_contract")):
+                            (_arithmetic_shift_testbench, "arithmetic_shift_public_contract"),
+                            (_plain_dff_testbench, "direct_dff_public_sampling_contract"),
+                            (lambda c, p: _popcount_testbench(c), "population_count_public_contract"),
+                            (_bit_reverse_testbench, "bit_reverse_public_contract"),
+                            (_priority_encoder_testbench, "priority_encoder_public_contract"),
+                            (_karnaugh_map_testbench, "complete_public_karnaugh_map"),
+                            (_registered_edge_testbench, "registered_edge_public_contract"),
+                            (_serial_shift_mux_testbench, "serial_shift_mux_public_contract"),
+                            (_galois_lfsr_testbench, "galois_lfsr_public_contract"),
+                            (_cellular_testbench, "cellular_public_truth_table"))
+    for builder, reason in builders:
         source = builder(contract, task.prompt)
+        inventory.append({"check": reason, "status": "applicable" if source else "not_applicable",
+                          "coverage": "builder_contract_only_not_whole_spec_proof"})
         if source:
-            return source, reason
-    source = _plain_dff_testbench(contract, task.prompt)
-    if source:
-        return source, "direct_dff_public_sampling_contract"
-    source = _popcount_testbench(contract)
-    if source:
-        return source, "population_count_public_contract"
-    source = _bit_reverse_testbench(contract, task.prompt)
-    if source:
-        return source, "bit_reverse_public_contract"
-    source = _priority_encoder_testbench(contract, task.prompt)
-    if source:
-        return source, "priority_encoder_public_contract"
-    source = _karnaugh_map_testbench(contract, task.prompt)
-    if source:
-        return source, "complete_public_karnaugh_map"
-    source = _registered_edge_testbench(contract, task.prompt)
-    if source:
-        return source, "registered_edge_public_contract"
-    source = _serial_shift_mux_testbench(contract, task.prompt)
-    if source:
-        return source, "serial_shift_mux_public_contract"
-    source = _galois_lfsr_testbench(contract, task.prompt)
-    if source:
-        return source, "galois_lfsr_public_contract"
-    source = _cellular_testbench(contract, task.prompt)
-    if source:
-        return source, "cellular_public_truth_table"
+            checks.append((source, reason))
     table = extract_explicit_moore_table(task.prompt, contract)
     if table is not None:
-        source = _combinational_moore_testbench(
-            contract, table.rows, table.encoding_map
-        )
-        if source:
-            return source, "complete_combinational_moore_table"
-        source = _sequential_moore_testbench(contract, table.rows)
-        if source:
-            return source, "complete_reachable_sequential_moore_table"
-    return None
+        for source, reason in ((_combinational_moore_testbench(contract, table.rows, table.encoding_map), "complete_combinational_moore_table"),
+                               (_sequential_moore_testbench(contract, table.rows), "complete_reachable_sequential_moore_table")):
+            inventory.append({"check": reason, "status": "applicable" if source else "not_applicable",
+                              "coverage": "builder_contract_only_not_whole_spec_proof"})
+            if source:
+                checks.append((source, reason))
+    return checks, inventory
+
+
+def _deterministic_public_testbench(task: PublicRTLTask) -> tuple[str, str] | None:
+    from fpga_agent.behavior_coverage import combine_deterministic_tests
+    checks, _ = _deterministic_public_tests(task)
+    if not checks:
+        return None
+    return combine_deterministic_tests(checks), checks[0][1] if len(checks) == 1 else "composed_public_contracts"
 
 
 def _validate_self_test(source: str, design_top: str) -> str | None:
@@ -1168,7 +1161,17 @@ def generate_public_self_test(
     (run_dir / "public_boundary_review.json").write_text(
         json.dumps(boundary_review, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    deterministic = _deterministic_public_testbench(task)
+    from fpga_agent.behavior_coverage import combine_deterministic_tests, CHECK_CAPABILITIES
+    checks, inventory = _deterministic_public_tests(task)
+    for item in inventory:
+        item["capabilities"] = CHECK_CAPABILITIES.get(item.get("check"), [])
+    (run_dir / "coverage_inventory.json").write_text(json.dumps({
+        "schema_version": 1, "checks": inventory, "requested_scenarios": coverage_scenarios or [],
+        "selected_checks": [reason for _, reason in checks],
+        "requirement_coverage": "not_proven", "uncovered_action": "public cues available to model checks when invoked; deterministic success policy unchanged",
+        "candidate_supplied": False, "private_assets_supplied": False,
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+    deterministic = (combine_deterministic_tests(checks), checks[0][1] if len(checks) == 1 else "composed_public_contracts") if checks else None
     if deterministic is not None:
         source, reason = deterministic
         path = run_dir / "self_test.sv"

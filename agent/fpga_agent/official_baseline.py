@@ -26,13 +26,13 @@ from fpga_agent.process import run_command
 
 ROOT = Path(__file__).resolve().parents[2]
 VENDOR = ROOT / "tools" / "official_baseline"
-COMMIT = "afd135e7ba5f6ec4c6d77e7c927c894327537801"
+COMMIT = "9df176717fec16751d02f4fb5c67dbd40a22fc15"
 OFFICIAL_HASHES = {
-    "baseline.py": "5ce8ea355ee9743b8c0280c8cece5ccd4da8fe52e987a49ec5f01980f65c6416",
-    "run_baseline.sh": "f3fdfd218a55c337cf7b585729886d209f09e46c2c9b5b33c04e8e4b490bb089",
-    "veval-judge": "19e4931e0868839cab01f2f24e4630fc4edb45e431a56c50a45f9acdc33ce00e",
-    "l3_synth.tcl": "b7edd8705afd0c4c17701bd3cfd5178ed68c8fce3ada24d957cb3ef7548d7248",
-    "score.py": "d23bc650261c39ea311cd26ef12e6cbbe52d83ef72aec844bcca007547d3b8cd",
+    "baseline.py": "f2247cf375036af23d7ad2c2f485ff6d9c7fddee3fdedcd856bf4efc9d213d3f",
+    "run_baseline.sh": "5c46c40d32c0cf4c4e1dc52ae12e60f8396a0deccafaa4e6f69d7316a3482e75",
+    "veval-judge": "320089d096fa161921644feb205cc4e11a9a7da52f9669a78cf719fff000747c",
+    "l3_synth.tcl": "3d9c9aa4d975f75af2d3189fd407c6452b293bff19c3aef13acb8db202951cb3",
+    "score.py": "74dadf07df62db6d46689530d634de1cde903a99bcef3f76242f2300f162ff19",
 }
 COEFFICIENTS = {0: 0.0, 1: 0.2, 2: 0.7, 3: 1.0}
 

@@ -19,7 +19,7 @@ from fpga_agent.plan_quality import PlanIssue, evaluate_plan
 from fpga_agent.plan_revision import revise_rejected_plan
 from fpga_agent.plan_review import review_plan_consistency
 from fpga_agent.review_evidence import packed_repair_observations, index_witness_conflicts, index_witness_audit
-from fpga_agent.reasoning import decide_repair_reasoning
+from fpga_agent.reasoning import decide_repair_reasoning, select_planning_effort
 from fpga_agent.semantic_contract import (
     SemanticContract,
     extract_semantic_contract,
@@ -269,6 +269,7 @@ class LLMRepairProvider:
             reasoning_request_policy(self.config.model, "none")["mode"]
             == "native_r1_reasoning"
         )
+        gpt_oss = reasoning_request_policy(self.config.model, "none")["mode"] == "gpt_oss_reasoning_levels"
         # R1 cannot disable native reasoning. Its thoughts consume this same
         # token budget; retain the configured headroom rather than the short
         # non-thinking planning cap used by other backends.
@@ -276,8 +277,11 @@ class LLMRepairProvider:
             and request.force_reasoning and request.failure.get("category") == "functional_mismatch")
         planning_token_limit = (
             self.config.planning_max_tokens
-            if native_r1 or qwen_causal_review else min(self.config.planning_max_tokens, 1024)
+            if native_r1 or qwen_causal_review or gpt_oss else min(self.config.planning_max_tokens, 1024)
         )
+        planning_effort = (select_planning_effort(decision,
+            configured_effort=self.config.planning_effort, semantic_contract=semantic_contract).selected
+            if gpt_oss else "low" if qwen_causal_review else "none")
         planning_timeout_limit = (
             self.config.planning_timeout_seconds
             if native_r1 else min(self.config.planning_timeout_seconds, 180.0)
@@ -297,10 +301,10 @@ class LLMRepairProvider:
                     top_p=self.config.top_p,
                     max_tokens=planning_token_limit,
                     seed=request_seed,
-                    reasoning_effort="low" if qwen_causal_review else "none",
+                    reasoning_effort=planning_effort,
                     timeout_seconds=min(
                         planning_timeout_limit,
-                        request_timeout * 0.6 if qwen_causal_review else request_timeout,
+                        request_timeout * 0.6 if qwen_causal_review or gpt_oss else request_timeout,
                     ),
                 )
                 (round_dir / "planning_content.txt").write_text(
@@ -479,7 +483,7 @@ class LLMRepairProvider:
                     if planning_response.text.strip()
                     else None,
                     "plan_characters": len(proposed_plan or ""),
-                    "reasoning_effort": "low" if qwen_causal_review else "none",
+                    "reasoning_effort": planning_effort,
                     "causal_thinking_enabled": qwen_causal_review,
                     "planning_max_tokens": planning_token_limit,
                     "quality_gate": plan_gate,
@@ -533,7 +537,7 @@ class LLMRepairProvider:
         (round_dir / "expression_observations.json").write_text(
             json.dumps(proposal_observations, ensure_ascii=False, indent=2), encoding="utf-8")
         (round_dir / "code_generation_request.txt").write_text(final_prompt, encoding="utf-8")
-        final_reasoning_effort = "none"
+        final_reasoning_effort = reasoning_request_policy(self.config.model, "none")["sent_effort"]
         elapsed_before_final = time.monotonic() - request_started
         final_timeout = request_timeout
         if request.remaining_seconds is not None:

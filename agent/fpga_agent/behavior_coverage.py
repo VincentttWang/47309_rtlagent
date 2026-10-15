@@ -1,0 +1,111 @@
+"""Public-spec coverage hints; never an answer oracle or a correctness gate."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+
+
+KINDS = {"state_update", "hold", "reset", "output_relation", "priority", "boundary", "handshake"}
+
+# A capability is a review aid, not a promise that every requirement of that
+# kind is covered. Applicability is still established by each public parser.
+CHECK_CAPABILITIES = {
+    "per_bit_sticky_event_public_contract": ["state_update", "hold", "reset"],
+    "independent_slices_public_contract": ["state_update", "hold", "reset", "priority"],
+    "explicit_rotation_modes_public_contract": ["state_update", "hold", "priority", "boundary"],
+    "neighbor_vectors_public_contract": ["output_relation", "boundary"],
+    "arithmetic_shift_public_contract": ["state_update", "hold", "priority", "boundary"],
+    "direct_dff_public_sampling_contract": ["state_update", "hold"],
+    "population_count_public_contract": ["output_relation"],
+    "bit_reverse_public_contract": ["output_relation"],
+    "priority_encoder_public_contract": ["output_relation", "priority"],
+    "complete_public_karnaugh_map": ["output_relation"],
+    "registered_edge_public_contract": ["state_update", "hold"],
+    "serial_shift_mux_public_contract": ["state_update", "hold", "output_relation"],
+    "galois_lfsr_public_contract": ["state_update", "reset"],
+    "cellular_public_truth_table": ["state_update", "boundary"],
+    "complete_combinational_moore_table": ["output_relation"],
+    "complete_reachable_sequential_moore_table": ["state_update", "reset", "output_relation"],
+}
+
+
+def coverage_from_reading(reading: dict, prompt: str, output_names: set[str]) -> dict:
+    accepted, rejected = [], []
+    rows = reading.get("requirements", [])
+    if not isinstance(rows, list):
+        rows = []
+        rejected.append("requirements must be a list")
+    for index, row in enumerate(rows[:8]):
+        if not isinstance(row, dict):
+            rejected.append(f"requirement {index}: not an object")
+            continue
+        quote, targets, kind = row.get("quote"), row.get("outputs"), row.get("kind")
+        timing = row.get("timing")
+        if (not isinstance(quote, str) or not quote.strip() or len(quote) > 400 or quote not in prompt
+                or not isinstance(targets, list) or not targets
+                or any(not isinstance(x, str) or x not in output_names for x in targets)
+                or not isinstance(kind, str) or kind not in KINDS
+                or not isinstance(timing, str) or timing not in {"combinational", "clocked", "asynchronous", "uncertain"}):
+            rejected.append(f"requirement {index}: unsupported shape, output or public quote")
+            continue
+        item = {"kind": kind, "outputs": sorted(set(targets)), "timing": timing, "quote": quote}
+        if item not in [{k: r[k] for k in item} for r in accepted]:
+            item["id"] = "req_" + hashlib.sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()[:12]
+            accepted.append(item)
+    if len(rows) > 8:
+        rejected.append("additional requirements omitted by bounded coverage budget")
+    # Shared observable output is only a reason to consider an interaction,
+    # never proof of priority, shared storage, or expected values.
+    interactions = []
+    for i, left in enumerate(accepted):
+        for right in accepted[i+1:]:
+            shared = sorted(set(left["outputs"]) & set(right["outputs"]))
+            if shared and left["kind"] != right["kind"]:
+                interactions.append({"requirements": [left["id"], right["id"]],
+                                     "outputs": shared, "status": "interaction_to_consider_not_proven"})
+    return {"schema_version": 1, "source": "model_public_reading",
+            "status": "hints_available" if accepted else "unavailable",
+            "requirements": accepted, "interactions": interactions[:8],
+            "rejected": rejected, "completeness": "not_proven", "affects_pass_verdict": False}
+
+
+def coverage_cues(coverage: dict | None) -> list[dict]:
+    """Send exact public quotes, not model-invented conditions or expected values."""
+    if not isinstance(coverage, dict):
+        return []
+    rows = coverage.get("requirements", [])
+    cues = [{"requirement_id": row["id"], "public_quote": row["quote"],
+             "outputs": row["outputs"], "instruction": "Independently check the public requirement and related simultaneous controls/timing boundaries; do not assume a priority."}
+            for row in rows]
+    by_id = {r["id"]: r for r in rows}
+    for pair in coverage.get("interactions", []):
+        cues.append({"public_quotes": [by_id[i]["quote"] for i in pair["requirements"]],
+                     "outputs": pair["outputs"], "instruction": "Check whether these public clauses interact through timing or simultaneous controls; if they do not, omit this interaction. Do not invent priority."})
+    return cues
+
+
+def combine_deterministic_tests(checks: list[tuple[str, str]]) -> str:
+    """Compose trusted built-in TBs, each with its own DUT, into one simulation.
+
+    A failed component retains its original failure/finish. A successful one
+    signals completion and parks; only the coordinator emits global success.
+    This adapter is deliberately unavailable to model-generated test code.
+    """
+    if len(checks) == 1:
+        return checks[0][0]
+    modules = []
+    for index, (source, reason) in enumerate(checks):
+        header = r"\bmodule\s+fpga_agent_selftest\s*;"
+        marker = r'\$display\(\s*"SELFTEST_PASS"\s*\)\s*;'
+        if len(re.findall(header, source)) != 1 or len(re.findall(marker, source)) != 1:
+            raise ValueError("Unsupported built-in test shape for composition")
+        source = re.sub(header, f"module coverage_check_{index}(output reg completed);\ninitial completed=0;", source)
+        source = re.sub(marker, "completed = 1'b1; wait (1'b0);", source)
+        source = source.replace('"SELFTEST_FAIL', f'"SELFTEST_FAIL [{reason}]')
+        modules.append(source)
+    count = len(modules)
+    coordinator = ["module fpga_agent_selftest;", f"wire [{count-1}:0] completed;"]
+    coordinator += [f"coverage_check_{i} check_{i}(.completed(completed[{i}]));" for i in range(count)]
+    coordinator += ["initial begin", "wait (&completed);", '$display("SELFTEST_PASS");', "$finish;", "end", "endmodule"]
+    return "\n".join(modules + coordinator) + "\n"

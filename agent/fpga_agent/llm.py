@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import uuid
 import socket
 import time
 import urllib.error
@@ -8,6 +10,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Callable
+from fpga_agent.trace import record
 
 
 def reasoning_request_policy(model: str, requested: str | None, *, qwen_template_control: bool = False) -> dict:
@@ -18,6 +21,12 @@ def reasoning_request_policy(model: str, requested: str | None, *, qwen_template
     """
     name = model.lower().replace("_", "-")
     native_r1 = "deepseek-r1" in name or name.startswith("ds-r1-")
+    if "gpt-oss" in name:
+        if requested not in {None, "none", "low", "medium", "high"}:
+            raise ValueError("GPT-OSS supports low, medium or high reasoning effort")
+        return {"requested_effort": requested,
+                "sent_effort": "low" if requested == "none" else requested,
+                "mode": "gpt_oss_reasoning_levels", "effort_control_supported": True}
     if qwen_template_control and "qwen3" in name and not native_r1:
         return {
             "requested_effort": requested,
@@ -123,6 +132,18 @@ class OpenAICompatibleClient:
         request_timeout = (
             self.timeout_seconds if timeout_seconds is None else timeout_seconds
         )
+        request_id = uuid.uuid4().hex
+        record("llm_request", request_id=request_id, model=model,
+               request_sha256=hashlib.sha256(body).hexdigest(),
+               temperature=temperature, top_p=top_p, max_tokens=max_tokens, seed=seed,
+               timeout_seconds=request_timeout, request_policy=policy,
+               response_format=response_format, stream=stream)
+
+        def recorded_response(value):
+            record("llm_response", request_id=request_id, model=value.model,
+                   finish_reason=value.finish_reason, elapsed_seconds=value.elapsed_seconds,
+                   usage=value.usage, content_sha256=hashlib.sha256(value.text.encode()).hexdigest())
+            return value
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
         streamed_model = model
@@ -209,9 +230,10 @@ class OpenAICompatibleClient:
                             "Model stream ended without a completion marker; partial output is not complete",
                             partial_response("interrupted"),
                         )
-                    return partial_response("stop")
+                    return recorded_response(partial_response("stop"))
                 result = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as error:
+            record("llm_error", request_id=request_id, error="HTTPError", http_status=error.code)
             detail = error.read().decode("utf-8", errors="replace")
             # Some OpenAI-compatible servers (notably vLLM's GPT-OSS
             # endpoint) reject reasoning_effort="none" because their schema
@@ -246,8 +268,10 @@ class OpenAICompatibleClient:
                 f"Local model server returned HTTP {error.code}: {detail[:1000]}"
             ) from error
         except GenerationTimeoutError:
+            record("llm_error", request_id=request_id, error="GenerationTimeoutError")
             raise
         except urllib.error.URLError as error:
+            record("llm_error", request_id=request_id, error="URLError")
             if isinstance(error.reason, (TimeoutError, socket.timeout)):
                 raise GenerationTimeoutError(
                     "Local model generation timed out", partial_response("timeout")
@@ -256,6 +280,7 @@ class OpenAICompatibleClient:
                 f"Cannot reach local model server at {self.endpoint}: {error.reason}"
             ) from error
         except (TimeoutError, socket.timeout) as error:
+            record("llm_error", request_id=request_id, error="TimeoutError")
             raise GenerationTimeoutError(
                 "Local model generation timed out", partial_response("timeout")
             ) from error
@@ -272,7 +297,7 @@ class OpenAICompatibleClient:
             for key, value in result.get("usage", {}).items()
             if isinstance(value, (int, float))
         }
-        return GenerationResponse(
+        return recorded_response(GenerationResponse(
             text=text,
             model=str(result.get("model", model)),
             elapsed_seconds=round(time.monotonic() - started, 3),
@@ -280,4 +305,4 @@ class OpenAICompatibleClient:
             usage=usage,
             reasoning=str(reasoning) if reasoning else None,
             request_policy=policy,
-        )
+        ))

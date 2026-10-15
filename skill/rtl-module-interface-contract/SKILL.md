@@ -19,6 +19,8 @@ description: Check a generated RTL module against the public module and port con
 3. Check directions and widths only when the public interface is authoritative. A broken implementation embedded in a bug-fix prompt is not authoritative for its own direction or width.
 4. If the public port contract cannot be parsed reliably, issue a warning and defer to the compiler. Do not invent port shapes.
 5. Do not change behavioral RTL or infer a hidden expected output from module names, task IDs, or dataset labels.
+6. Preserve explicit packed bounds and signedness: equal widths do not make `[0:7]`, `[15:8]`, and `[7:0]` interchangeable. Report reliable differences; do not silently reindex candidate ports.
+7. Unresolved parameterized widths are unknown, not scalar. Checks or test builders requiring canonical indexing must decline unsupported interfaces rather than manufacture an interpretation.
 
 ## Steps
 

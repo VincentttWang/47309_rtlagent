@@ -2,9 +2,9 @@
   "schema_version": 1,
   "track": "rtl",
   "model": {
-    "name": "openai/gpt-oss-20b",
+    "name": "gpt-oss-20b",
     "source": "https://huggingface.co/openai/gpt-oss-20b",
-    "revision": null,
+    "revision": "6cee5e81ee83917806bbde320786a8fb61efebee",
     "quantization": "MXFP4",
     "measured_vram_gb": null,
     "finetuned": false,
@@ -17,7 +17,7 @@
   },
   "serving": {
     "backend": "vllm",
-    "version": "0.16.1.dev0+g89a77b108.d20260317.rocm721",
+    "version": null,
     "start_command": "./serve/vllm.sh",
     "port": 8000
   },
@@ -32,12 +32,18 @@
     "skills": ["rtl-module-interface-contract", "rtl-public-verification-repair", "vivado-diagnostic-retrieval", "rtl-semantic-planning"]
   },
   "submission_status": "development_not_ready",
+  "official_revision": "9df176717fec16751d02f4fb5c67dbd40a22fc15",
+  "http_contract": "async_jobs_nonce_deduplication",
+  "scoring": {"gain": "normalized_gap", "gain_full_mark": 0.6, "samples_per_task": 5, "scored_metric": "pass@1"},
+  "runtime_profiles": "model/runtime_profiles.json",
+  "official_budget_profile": "official_legacy_budget",
+  "development_budget_profile": "development_gptoss",
   "eda_development": {
     "version": "2026.1",
     "status": "adapter_unit_tested_live_regression_pending",
     "final_environment": "verify_latest_official_rules"
   },
-  "pending_evidence": ["pin_model_revision", "measure_total_vram_under_32gb", "pin_announced_base_image", "offline_linux_regression", "same_run_agent_baseline_comparison"],
+  "pending_evidence": ["verify_loaded_weight_revision", "measure_total_vram_under_32gb", "pin_announced_base_image", "offline_linux_regression", "same_run_agent_baseline_comparison"],
   "ross": {
     "skills": "workflow_structure_adapted_not_runtime_injected",
     "mcp": "not_integrated",

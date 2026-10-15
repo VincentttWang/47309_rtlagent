@@ -20,6 +20,8 @@ from fpga_agent.plan_quality import PlanIssue, PlanQualityResult, evaluate_plan
 from fpga_agent.plan_revision import revise_rejected_plan
 from fpga_agent.reasoning import decide_initial_reasoning, select_planning_effort
 from fpga_agent.read_router import route_public_reading
+from fpga_agent.provenance import recorded_agent
+from fpga_agent.behavior_coverage import coverage_cues
 from fpga_agent.repair import LLMRepairProvider, RepairModelConfig
 from fpga_agent.verilog_eval import PublicRTLTask
 from fpga_agent.semantic_contract import (
@@ -564,6 +566,7 @@ def _build_compact_semantic_card(
     )
     return implementation_plan, accepted_ir, metadata, None
 
+@recorded_agent
 def run_agent(
     *,
     task: PublicRTLTask,
@@ -623,6 +626,7 @@ def run_agent(
 
     initial_dir = run_dir / "initial_generation"
     initial_dir.mkdir(parents=True, exist_ok=True)
+    (initial_dir / "reading_coverage.json").unlink(missing_ok=True)
     decision = decide_initial_reasoning(
         task.prompt,
         mode=generation_config.reasoning_mode,
@@ -1395,7 +1399,7 @@ def run_agent(
             + "\nThe rejected plan is deliberately omitted. Do not reproduce the rejected pattern. "
             "Generate RTL directly from the public specification, derived contract, and these corrections."
         )
-    final_reasoning_effort = "none"
+    final_reasoning_effort = reasoning_request_policy(generation_config.model, "none")["sent_effort"]
 
     def persist_code_stream(snapshot: GenerationResponse) -> None:
         _write_semantic_card_response(initial_dir / "code_generation_partial.txt", snapshot)
@@ -1526,6 +1530,9 @@ def run_agent(
     self_test_repair_eligible = False
     review_scenarios = behavior_scenarios(
         (planning_metadata or {}).get('final_semantic_review', {}).get('behavior_checks', []))
+    coverage_file = initial_dir / "reading_coverage.json"
+    if coverage_file.is_file():
+        review_scenarios += coverage_cues(json.loads(coverage_file.read_text(encoding="utf-8")))
     elapsed_before_self_test = time.monotonic() - started
     remaining_before_self_test = (
         controller_config.total_timeout_seconds - elapsed_before_self_test

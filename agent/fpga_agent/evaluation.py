@@ -205,6 +205,26 @@ def evaluate_public_candidate(
         else "unverified"
     )
     evaluation["validation_scope"] = "public_self_test" if test_status == "passed" else "structural_only"
+    if self_testbench_file:
+        inventory_file = self_testbench_file.parent / "coverage_inventory.json"
+        if inventory_file.is_file():
+            inventory = json.loads(inventory_file.read_text(encoding="utf-8"))
+            evaluation["coverage_evidence"] = {"inventory_file": str(inventory_file),
+                "checks": [{"check": check, "status": "passed_in_suite" if test_status == "passed" else "not_confirmed"}
+                           for check in inventory.get("selected_checks", [])],
+                "whole_spec_coverage": "not_proven"}
+    def fingerprint(value):
+        return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+    structural_basis = {"schema": 1, "prompt_sha256": hashlib.sha256(task.prompt.encode()).hexdigest(),
+                        "top": task.design_top, "part": part, "clock_period_ns": clock_period_ns,
+                        "tools": asdict(tools) if tools is not None else None,
+                        "toolchain": (evaluation.get("verification") or {}).get("toolchain"),
+                        "compile_timeout": compile_timeout, "synthesis_timeout": synthesis_timeout}
+    evaluation["structural_key"] = fingerprint(structural_basis)
+    evaluation["verification_key"] = fingerprint({**structural_basis,
+        "test_sha256": hashlib.sha256(self_testbench_file.read_bytes()).hexdigest() if self_testbench_file else None,
+        "test_repair_eligible": self_test_repair_eligible,
+        "simulation_timeout": simulation_timeout, "semantic_ir": semantic_ir, "accepted_plan": accepted_plan})
     evaluation["wall_time_seconds"] = round(time.monotonic() - started, 3)
     (run_dir / "evaluation.json").write_text(
         json.dumps(evaluation, ensure_ascii=False, indent=2),

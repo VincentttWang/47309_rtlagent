@@ -45,7 +45,9 @@ class DesignContract:
 
     def to_prompt(self) -> str:
         port_lines = [
-            f"- {port.direction} {port.name}: {port.width} bit(s)"
+            f"- {port.direction} {port.name}: {port.width if port.width_known else 'unresolved'} bit(s)"
+            + (f", public range {port.packed_range}" if port.packed_range else "")
+            + (f", signed={port.signed}" if port.signed is not None else "")
             for port in self.ports
         ]
         fields = [
@@ -640,7 +642,7 @@ def extract_design_contract(
     elif design_type == "combinational":
         latency_cycles = 0
 
-    fixed_width = bool(ports) and all(port.width >= 1 for port in ports)
+    fixed_width = bool(ports) and all(port.width_known and port.width >= 1 for port in ports)
     reasons: list[str] = []
     reasons.extend(f"public behavior supports {item['feature']} (not inferred from a family name)"
                    for item in behavior_evidence)

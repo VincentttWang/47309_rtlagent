@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from fpga_agent.trace import record
+from fpga_agent.behavior_coverage import coverage_from_reading
 
 
 ROUTER_PROMPT = """Read the public RTL specification before selecting an execution path.
@@ -27,6 +28,13 @@ expected answers, or testbenches. Do not invent clocks, resets or initialization
 Python port facts identify the interface; Python classification is only a hint
 and may be corrected when your interpretation is supported by the public text.
 Quotes establish provenance, not proof that your interpretation is correct.
+Also return optional "requirements": up to eight short entries
+{"kind":"state_update|hold|reset|output_relation|priority|boundary|handshake",
+"outputs":["affected public output"], "timing":"combinational|clocked|asynchronous|uncertain",
+"quote":"short exact public excerpt"}. Include distinct interacting behaviors
+when present, not just one task label. Do not invent internal signal names,
+equations, expected values or priorities. Complete routing fields first; keep
+requirements short enough to finish within the same response budget.
 """
 
 
@@ -93,6 +101,8 @@ def apply_reading(decision, reading, *, card_supported):
 
 def route_public_reading(*, prompt, contract, decision, card_supported, client,
                          config, run_dir: Path, timeout_seconds):
+    # A failed retry must not inherit coverage from an earlier reading.
+    (run_dir / "reading_coverage.json").unlink(missing_ok=True)
     metadata = {"script_decision": decision.to_dict(), "status": "unavailable",
                 "selected_route": "script", "semantic_correctness": "not_proven"}
     if timeout_seconds <= 0:
@@ -104,7 +114,9 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
                 messages=[{"role": "system", "content": ROUTER_PROMPT},
                           {"role": "user", "content": "PUBLIC SPECIFICATION:\n" + prompt
                            + "\nINTERFACE FACTS:\n" + json.dumps([{"name": p.name, "direction": p.direction,
-                               "width": p.width} for p in contract.ports])
+                               "width": p.width if p.width_known else None,
+                               "packed_range": p.packed_range, "signed": p.signed}
+                               for p in contract.ports])
                            + "\nPROVISIONAL SCRIPT HINTS:\n" + json.dumps(decision.to_dict())}],
                 temperature=0.0, top_p=1.0, max_tokens=2048, seed=config.seed,
                 reasoning_effort="none", response_format={"type": "json_object"},
@@ -120,6 +132,12 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
                 errors.append("truncated reading")
             metadata.update(reading=reading, validation_errors=errors)
             if not errors:
+                coverage = coverage_from_reading(reading, prompt, {p.name for p in contract.ports if p.direction == "output"})
+                (run_dir / "reading_coverage.json").write_text(json.dumps(coverage, ensure_ascii=False, indent=2), encoding="utf-8")
+                # Invalid optional rows cannot poison established routing or be
+                # forwarded as if they were grounded interpretation.
+                reading = dict(reading, requirements=coverage["requirements"])
+                metadata["coverage_status"] = coverage["status"]
                 decision, route, adjustments = apply_reading(decision, reading, card_supported=card_supported)
                 metadata.update(status="selected", selected_route=route,
                                 adjustments=adjustments, final_decision=decision.to_dict())

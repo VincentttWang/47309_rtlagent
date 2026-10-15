@@ -10,15 +10,16 @@ import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE_HASHES = {
-    "baseline.py": "5ce8ea355ee9743b8c0280c8cece5ccd4da8fe52e987a49ec5f01980f65c6416",
-    "run_baseline.sh": "f3fdfd218a55c337cf7b585729886d209f09e46c2c9b5b33c04e8e4b490bb089",
+    "baseline.py": "f2247cf375036af23d7ad2c2f485ff6d9c7fddee3fdedcd856bf4efc9d213d3f",
+    "run_baseline.sh": "5c46c40d32c0cf4c4e1dc52ae12e60f8396a0deccafaa4e6f69d7316a3482e75",
 }
 
 
 def export_package(source: Path, destination: Path, *, team_name: str) -> Path:
-    if not re.fullmatch(r"[a-z0-9]+(?:[_-][a-z0-9]+)*", team_name):
+    if not (re.fullmatch(r"[a-z0-9]+(?:[_-][a-z0-9]+)*", team_name)
+            or re.fullmatch(r"T[0-9]+", team_name)):
         raise ValueError("team_name must contain lowercase English letters/digits, underscores or hyphens")
-    package = destination.resolve() / f"{team_name}-agent"
+    package = destination.resolve() / f"{team_name}_rtlagent"
     for name, digest in BASELINE_HASHES.items():
         if hashlib.sha256((source / name).read_bytes()).hexdigest() != digest:
             raise ValueError(f"Official baseline changed: {name}")
@@ -40,6 +41,7 @@ def export_package(source: Path, destination: Path, *, team_name: str) -> Path:
     # the official required layout.
     files["knowledge/vivado_errors.json"] = source / "knowledge/vivado_errors.json"
     files["knowledge/README.md"] = source / "knowledge/README.md"
+    files["model/runtime_profiles.json"] = source / "model/runtime_profiles.json"
     for name in ("Dockerfile", "manifest.json", "REPORT.md", "baseline.py", "run_baseline.sh", "run.sh"):
         files[name] = source / name
     for relative, path in files.items():
@@ -64,7 +66,7 @@ def export_package(source: Path, destination: Path, *, team_name: str) -> Path:
         if target.suffix == ".sh":
             target.chmod(0o755)
     provenance = {
-        "official_revision": "afd135e7ba5f6ec4c6d77e7c927c894327537801",
+        "official_revision": "9df176717fec16751d02f4fb5c67dbd40a22fc15",
         "status": "structural_export_not_offline_validation",
         "files": {name: hashlib.sha256((package / name).read_bytes()).hexdigest() for name in sorted(files)},
     }
@@ -74,7 +76,9 @@ def export_package(source: Path, destination: Path, *, team_name: str) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--team-name", required=True)
+    identity = parser.add_mutually_exclusive_group(required=True)
+    identity.add_argument("--team-number", dest="team_name", help="Official team identifier, e.g. T042")
+    identity.add_argument("--team-name", dest="team_name", help="Legacy lowercase development label")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     package = export_package(ROOT, args.out, team_name=args.team_name)

@@ -7,7 +7,7 @@
     产出   <out_dir>/solution.v   或  solution.cpp
            <out_dir>/trace.jsonl
 
-在无智能体、无技能包、单次直接生成的条件下解一道题，作为增益项的分母。
+在无智能体、无技能包、单次直接生成的条件下解一道题，作为增益项的基线。
 prompt 与采样参数由赛事方固定，队伍决定模型、量化、推理后端与服务配置。
 
 对队伍的要求：推理服务须暴露 OpenAI 兼容的 `/v1/chat/completions` 端点，
@@ -74,11 +74,29 @@ def served_model():
         return None
 
 
+def strip_think(text):
+    """去掉推理模型的思考段，只留正式回答。
+
+    推理服务未配置 reasoning parser 时，Qwen3 等模型会把 <think>…</think> 原样
+    放在正文里。不先去掉，思考过程会连同代码一起写进产物，编译必然失败；思考中
+    打过的代码草稿也可能被当成答案。三种形态：
+      <think>…</think>答案     完整的思考段
+      …</think>答案            对话模板已预填 <think>，回复里只有结束标记
+      <think>…（截断）         输出上限耗尽在思考中，没有答案
+    """
+    if "</think>" in text:
+        return text.rsplit("</think>", 1)[1]
+    if "<think>" in text:
+        return text.split("<think>", 1)[0]
+    return text
+
+
 def extract(text, track):
     """从回复中提取代码。模型常附加 markdown 围栏或说明文字。
 
-    与 agent.py 使用同一套抽取逻辑，以保证分子分母口径一致。
+    与 agent.py 使用同一套抽取逻辑，以保证方案与基线口径一致。
     """
+    text = strip_think(text)
     m = re.search(r"```(?:systemverilog|verilog|sv|cpp|c\+\+|c)?\s*(.*?)```",
                   text, re.S)
     if m:
@@ -125,14 +143,10 @@ def main():
         })
         choice = d["choices"][0]
         usage = d.get("usage", {})
-        # 推理模型（gpt-oss 一类）把思考过程放在 message.reasoning 里，思考 token
-        # 同样占 max_tokens。预算耗尽时 content 直接是 null，而不是空串。
-        # 实测：Prob057_kmap2 在 8192 与 16000 下都是 finish_reason=length、
-        # content=None —— 加大预算只会让它思考更久，不是配置问题。
+        # 推理模型的思考 token 同样计入 max_tokens。预算耗尽时 content 为 null
+        # 而非空串，此时按空产物处理。
         reply = choice["message"].get("content") or ""
-        # ★ 先落 trace 再解析。这行原本在 extract() 之后，而 extract(None) 会抛
-        #   TypeError，于是最需要诊断信息的那 23 个样本里，finish_reason 恰好没记下来，
-        #   失败原因被写成一个看不出所以然的 TypeError。
+        # 先记录 trace 再抽取代码，使 finish_reason 在任何情况下都有记录。
         trace.append({"ts": round(t0, 3), "tool": "llm", "round": 0,
                       "tokens_in": usage.get("prompt_tokens"),
                       "tokens_out": usage.get("completion_tokens"),

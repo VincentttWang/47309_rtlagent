@@ -13,6 +13,10 @@ from typing import Iterator
 _trace_file: ContextVar[Path | None] = ContextVar("fpga_agent_trace_file", default=None)
 
 
+def tracing_active() -> bool:
+    return _trace_file.get() is not None
+
+
 @contextmanager
 def trace_to(path: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -43,6 +43,15 @@ class PortContract:
     direction: str
     name: str
     width: int = 1
+    packed_range: str | None = None
+    signed: bool | None = None
+    width_known: bool = True
+
+    @property
+    def canonical_indexing(self) -> bool:
+        if not self.width_known:
+            return False
+        return self.packed_range is None or re.sub(r"\s+", "", self.packed_range) == f"[{self.width - 1}:0]"
 
 
 @dataclass(frozen=True)
@@ -107,11 +116,25 @@ def extract_port_contract(prompt: str) -> list[PortContract]:
     if not embedded_header:
         return ports
     embedded_contracts = _header_port_contracts(embedded_header.group("header"))
+    signedness = _header_signedness(embedded_header.group("header"))
     return [
-        PortContract(direction=direction, name=name, width=width or 1)
-        for name, (direction, width, _range_text) in embedded_contracts.items()
+        PortContract(direction=direction, name=name, width=width or 1,
+                     packed_range=range_text, signed=signedness.get(name),
+                     width_known=width is not None)
+        for name, (direction, width, range_text) in embedded_contracts.items()
         if direction is not None
     ]
+
+
+def _header_signedness(header: str) -> dict[str, bool]:
+    result = {}
+    current = False
+    for item in header.split(","):
+        if re.search(r"\b(input|output|inout)\b", item):
+            current = bool(re.search(r"\bsigned\b", item))
+        for name in _header_port_contracts(item):
+            result[name] = current
+    return result
 
 
 def _top_module_header(source: str, design_top: str) -> str | None:
@@ -1317,6 +1340,7 @@ def check_candidate(
                     )
                 elif (
                     not embedded_buggy_contract
+                    and expected.width_known
                     and width is not None
                     and width != expected.width
                 ):
@@ -1328,6 +1352,20 @@ def check_candidate(
                             f"contract requires {expected.width}.",
                         )
                     )
+                if not embedded_buggy_contract and expected.packed_range:
+                    expected_bounds = re.fullmatch(r"\[\s*(-?\d+)\s*:\s*(-?\d+)\s*\]", expected.packed_range)
+                    actual_bounds = re.fullmatch(r"\[\s*(-?\d+)\s*:\s*(-?\d+)\s*\]", range_text or "")
+                    if expected_bounds and actual_bounds and tuple(map(int, expected_bounds.groups())) != tuple(map(int, actual_bounds.groups())):
+                        result.issues.append(CheckIssue("error", "port_index_range_mismatch",
+                            f"Port {expected.name!r} must preserve public indices {expected.packed_range}, not {range_text}; equal width does not preserve bit indices."))
+                    elif not expected.width_known:
+                        result.issues.append(CheckIssue("warning", "port_range_unresolved",
+                            f"Port {expected.name!r} has public range {expected.packed_range}; width and equivalence are unresolved, not assumed scalar."))
+                if (not embedded_buggy_contract and expected.signed is not None
+                        and expected.name in _header_signedness(header)
+                        and _header_signedness(header)[expected.name] != expected.signed):
+                    result.issues.append(CheckIssue("error", "port_signedness_mismatch",
+                        f"Port {expected.name!r} must preserve public signedness ({expected.signed})."))
         else:
             result.issues.append(
                 CheckIssue(
@@ -1401,9 +1439,8 @@ def check_candidate(
     _check_ansi_port_redeclarations(
         clean_source, result, design_top, declared_contracts
     )
-    _check_required_nonidentity_mapping(
-        clean_source, prompt, result, expected_ports
-    )
+    if all(p.canonical_indexing for p in expected_ports):
+        _check_required_nonidentity_mapping(clean_source, prompt, result, expected_ports)
     _check_semantic_ir_conformance(clean_source, semantic_ir, result)
     if accepted_plan:
         # Reuse the conservative ownership check; no equation interpretation or

@@ -29,7 +29,26 @@ def _terminate_process_tree(process: subprocess.Popen) -> None:
             check=False,
         )
     else:
-        os.killpg(process.pid, signal.SIGKILL)
+        if os.getpgid(process.pid) == process.pid:
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            # Official task children share run.sh's group. End only this tool's
+            # subtree on its local timeout; the API owns the whole task group.
+            pending, descendants = [process.pid], []
+            while pending:
+                parent = pending.pop()
+                try:
+                    children = [int(x) for x in Path(f"/proc/{parent}/task/{parent}/children").read_text().split()]
+                except OSError:
+                    children = []
+                descendants.extend(children)
+                pending.extend(children)
+            for pid in reversed(descendants):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            process.kill()
 
 
 def run_command(command: list[str], cwd: Path, timeout_seconds: float) -> ProcessResult:
@@ -42,7 +61,7 @@ def run_command(command: list[str], cwd: Path, timeout_seconds: float) -> Proces
     if os.name == "nt":
         popen_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
-        popen_options["start_new_session"] = True
+        popen_options["start_new_session"] = os.getenv("FPGA_TASK_PROCESS_GROUP") != "1"
     tool = Path(str(command[0])).stem.lower()
     if tool in {"xvlog", "xelab", "xsim", "vivado"}:
         tool_path = Path(str(command[0])).resolve()

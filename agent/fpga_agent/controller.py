@@ -347,6 +347,8 @@ def run_controller(
             "failure": failure,
             "static_issues": evaluation["static_check"].get("issues", []),
             "knowledge": [asdict(entry) for entry in knowledge],
+            "verification_key": record.verification_key,
+            "candidate_comparison": record.comparison_reason,
         }
         became_best = ledger.best_round == round_index
         attempt["became_best"] = became_best
@@ -448,7 +450,8 @@ def run_controller(
                 "static_issues": current_static_issues,
                 "knowledge": knowledge,
             }
-            if current_structural_failure or current_direct_failure
+            if (current_structural_failure or current_direct_failure
+                or record.comparison_reason in {"incomparable_preserve_incumbent", "same_suite_equal_evidence_newer"})
             else best_context
         )
         repair_base_round = int(selected_context["round_index"])
@@ -495,12 +498,10 @@ def run_controller(
             if (previous.get("failure") or {}).get("category")
             == "functional_mismatch"
             and (
-                (record.mismatch_count is not None
-                 and previous.get("mismatch_count") == record.mismatch_count
-                 and previous.get("mismatch_total") == record.mismatch_total)
-                or (bool(_public_behavior_signature(failure))
+                bool(_public_behavior_signature(failure))
+                    and previous.get("verification_key") == record.verification_key
                     and _public_behavior_signature(previous["failure"])
-                    == _public_behavior_signature(failure))
+                    == _public_behavior_signature(failure)
             )
         )
         repeated_functional_plateau = bool(
@@ -511,11 +512,13 @@ def run_controller(
             str(line)[:512]
             for previous in attempts
             if (previous.get("failure") or {}).get("category") == "functional_mismatch"
+            and previous.get("verification_key") == record.verification_key
             for line in previous["failure"].get("diagnostics", [])
             if str(line).startswith("SELFTEST_FAIL")
         ))[-8:]
         public_failure_count = sum(bool(_public_behavior_signature(previous.get("failure") or {}))
-                                   for previous in attempts)
+                                   for previous in attempts
+                                   if previous.get("verification_key") == record.verification_key)
         repeated_public_failure = bool(_public_behavior_signature(failure) and public_failure_count >= 2)
 
         deterministic = apply_deterministic_repairs(

@@ -624,6 +624,7 @@ def main(argv: list[str] | None = None) -> int:
             "seed": args.seed,
             "reasoning_effort": args.reasoning_effort,
             "reasoning_mode": args.reasoning_mode,
+            "read_routing": args.read_routing,
             "planning_effort": args.planning_effort,
             "planning_max_tokens": args.planning_max_tokens,
             "planning_timeout": args.planning_timeout,

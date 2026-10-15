@@ -143,8 +143,9 @@ def validate_compact_plan(text: str, contract: DesignContract) -> tuple[dict | N
         "width": (_positive_integer, "a positive integer (not a boolean)"),
     }, issues) for index, p in enumerate(ports)]
     if all(port_validity):
-        actual = [(p["name"], p["direction"], p["width"]) for p in ports]
-        expected = [(p.name, p.direction, p.width) for p in contract.ports]
+        known_width = {p.name: p.width_known for p in contract.ports}
+        actual = [(p["name"], p["direction"], p["width"] if known_width.get(p["name"], True) else None) for p in ports]
+        expected = [(p.name, p.direction, p.width if p.width_known else None) for p in contract.ports]
         if sorted(actual) != sorted(expected):
             issues.append("compact_plan_interface_mismatch: ports/widths must exactly match public interface")
     cr = card.get("clock_reset")

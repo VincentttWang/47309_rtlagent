@@ -4,14 +4,10 @@ import hashlib
 import json
 import re
 import shutil
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from fpga_agent.generation import extract_rtl
-from fpga_agent.rtl_checks import (
-    extract_port_contract,
-    prompt_port_shape_is_authoritative,
-)
 
 
 PROGRESS_RANK = {
@@ -32,60 +28,6 @@ MISMATCH_PATTERN = re.compile(
 class CleanupResult:
     source: str
     transformations: list[str]
-
-
-def _normalize_public_port_widths(
-    source: str, prompt: str, design_top: str
-) -> tuple[str, list[str]]:
-    """Make ANSI-style top-level port widths match the public specification."""
-
-    if not prompt_port_shape_is_authoritative(prompt):
-        return source, []
-    contract = extract_port_contract(prompt)
-    if not contract:
-        return source, []
-    header_pattern = re.compile(
-        rf"\bmodule\s+{re.escape(design_top)}\b\s*(?:#\s*\(.*?\)\s*)?"
-        r"\((.*?)\)\s*;",
-        flags=re.DOTALL,
-    )
-    header_match = header_pattern.search(source)
-    if header_match is None:
-        return source, []
-
-    header = header_match.group(1)
-    transformations: list[str] = []
-    for port in contract:
-        declaration = re.compile(
-            rf"(?P<prefix>\b{re.escape(port.direction)}\b"
-            r"(?:\s+(?:wire|reg|logic|signed|unsigned|var))*\s*)"
-            r"(?P<range>\[[^\]]+\]\s*)?"
-            rf"(?P<name>\b{re.escape(port.name)}\b)",
-            flags=re.IGNORECASE,
-        )
-        expected_range = "" if port.width == 1 else f"[{port.width - 1}:0] "
-
-        def replace(match: re.Match[str]) -> str:
-            current_range = match.group("range") or ""
-            if re.sub(r"\s+", "", current_range) == re.sub(
-                r"\s+", "", expected_range
-            ):
-                return match.group(0)
-            transformations.append(
-                f"normalized public port {port.name} to {port.width} bit(s)"
-            )
-            return match.group("prefix") + expected_range + match.group("name")
-
-        header, count = declaration.subn(replace, header, count=1)
-        if count == 0:
-            continue
-
-    if not transformations:
-        return source, []
-    normalized = (
-        source[: header_match.start(1)] + header + source[header_match.end(1) :]
-    )
-    return normalized, transformations
 
 
 def deterministic_cleanup(
@@ -110,11 +52,8 @@ def deterministic_cleanup(
         transformations.append(
             f"renamed sole module {match.group(1)} to required top {design_top}"
         )
-    if prompt:
-        source, width_transformations = _normalize_public_port_widths(
-            source, prompt, design_top
-        )
-        transformations.extend(width_transformations)
+    # Interface mismatches belong to diagnostics/model repair. Rewriting a
+    # range from width alone can change indices and hence RTL behavior.
     return CleanupResult(source=source.rstrip() + "\n", transformations=transformations)
 
 
@@ -146,15 +85,8 @@ def mismatch_statistics(evaluation: dict) -> tuple[int | None, int | None, float
 def evaluation_quality(evaluation: dict) -> tuple[int, float, int | None, int | None, float | None]:
     rank = evaluation_rank(evaluation)
     mismatch_count, mismatch_total, mismatch_ratio = mismatch_statistics(evaluation)
-    if evaluation.get("passed"):
-        return rank, float(rank), mismatch_count, mismatch_total, mismatch_ratio
-    if mismatch_ratio is not None:
-        bonus = (1.0 - min(1.0, mismatch_ratio)) * 0.99
-    else:
-        failure = evaluation.get("failure") or {}
-        diagnostic_count = len(failure.get("diagnostics") or [])
-        bonus = max(0.0, 0.09 - min(diagnostic_count, 9) * 0.01)
-    return rank, rank + bonus, mismatch_count, mismatch_total, mismatch_ratio
+    # A scalar remains for old report readers, not for ordering different tests.
+    return rank, float(rank), mismatch_count, mismatch_total, mismatch_ratio
 
 
 @dataclass(frozen=True)
@@ -172,6 +104,33 @@ class CandidateRecord:
     stop_reason: str
     failure_category: str | None
     wall_time_seconds: float
+    verification_key: str | None = None
+    structural_key: str | None = None
+    structural_rank: int = 0
+    comparison_reason: str = ""
+
+
+def prefer_candidate(new: CandidateRecord, old: CandidateRecord) -> tuple[bool, str]:
+    if new.passed != old.passed:
+        return new.passed, "completed_public_verification"
+    same_suite = bool(new.verification_key and new.verification_key == old.verification_key)
+    if same_suite:
+        if new.rank != old.rank:
+            return new.rank > old.rank, "same_suite_stage_progress"
+        if (new.mismatch_count is not None and old.mismatch_count is not None
+                and new.mismatch_total == old.mismatch_total and new.mismatch_total):
+            return new.mismatch_count <= old.mismatch_count, "same_suite_same_sample_count"
+        if new.mismatch_count is not None or old.mismatch_count is not None:
+            return False, "incomparable_preserve_incumbent"
+        return True, "same_suite_equal_evidence_newer"
+    if new.structural_key and new.structural_key == old.structural_key:
+        if new.structural_rank != old.structural_rank:
+            return new.structural_rank > old.structural_rank, "comparable_dut_structure_only"
+    # Legacy records have no suite identity: stage advancement is retained, but
+    # diagnostic counts/ratios and recency cannot establish functional progress.
+    if not new.verification_key and not old.verification_key and new.rank != old.rank:
+        return new.rank > old.rank, "legacy_stage_only"
+    return False, "incomparable_preserve_incumbent"
 
 
 class CandidateLedger:
@@ -217,12 +176,16 @@ class CandidateLedger:
             stop_reason=str(evaluation.get("stop_reason", "unknown")),
             failure_category=failure.get("category"),
             wall_time_seconds=float(evaluation.get("wall_time_seconds", 0.0)),
+            verification_key=evaluation.get("verification_key"),
+            structural_key=evaluation.get("structural_key"),
+            structural_rank=sum((evaluation.get("verification") or {}).get("stages", {}).get(stage, {}).get("status") == "passed"
+                                for stage in ("compile", "elaborate", "synthesize")),
         )
+        preferred, reason = (True, "first_candidate") if self.best_round is None else prefer_candidate(
+            record, next(item for item in self.records if item.round_index == self.best_round))
+        record = replace(record, comparison_reason=reason)
         self.records.append(record)
-        # On an exact verification tie, keep the newer candidate. Repairing an
-        # older equal-scoring version can repeatedly rediscover an edit that the
-        # latest candidate already contains.
-        if record.quality_score >= self.best_score:
+        if preferred:
             self.best_rank = record.rank
             self.best_score = record.quality_score
             self.best_round = round_index

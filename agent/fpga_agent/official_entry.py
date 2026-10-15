@@ -13,9 +13,10 @@ from fpga_agent.config import resolve_vivado_tools
 from fpga_agent.controller import ControllerConfig
 from fpga_agent.generation import GenerationConfig, has_complete_top_module
 from fpga_agent.knowledge import VivadoKnowledgeBase
-from fpga_agent.llm import OpenAICompatibleClient
+from fpga_agent.llm import OpenAICompatibleClient, reasoning_request_policy
 from fpga_agent.trace import record, trace_to
 from fpga_agent.verilog_eval import PublicRTLTask
+from fpga_agent.provenance import runtime_profiles
 
 
 class TracedClient(OpenAICompatibleClient):
@@ -54,11 +55,13 @@ class TracedClient(OpenAICompatibleClient):
 
 
 def _integer(name: str, default: int) -> int:
-    return int(os.getenv(name, str(default)))
+    return int(os.getenv(name, str(runtime_profiles()["official_legacy_budget"].get(name, default))))
 
 
 def _seconds(name: str, default: float) -> float:
-    return float(os.getenv(name, str(default)))
+    if name == "FPGA_DEADLINE_S" and name not in os.environ and "AGENT_DEADLINE_S" in os.environ:
+        return float(os.environ["AGENT_DEADLINE_S"])
+    return float(os.getenv(name, str(runtime_profiles()["official_legacy_budget"].get(name, default))))
 
 
 def solve(input_dir: Path, output_dir: Path) -> None:
@@ -107,11 +110,11 @@ def solve(input_dir: Path, output_dir: Path) -> None:
             )
             generation = GenerationConfig(
                 model=model,
-                temperature=0.0,
-                top_p=0.01,
+                temperature=runtime_profiles()["official_legacy_budget"]["temperature"],
+                top_p=runtime_profiles()["official_legacy_budget"]["top_p"],
                 max_tokens=_integer("AGENT_MAX_TOKENS", 4096),
                 seed=0,
-                reasoning_effort="none",
+                reasoning_effort=reasoning_request_policy(model, "none")["sent_effort"],
                 reasoning_mode="adaptive",
                 read_routing="hybrid",
                 planning_effort="high",

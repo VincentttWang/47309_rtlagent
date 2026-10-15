@@ -2,23 +2,24 @@
 
 本文件记录当前可核实的信息与正式提交前必须补齐的证据。以下「待验证」不是已满足赛事要求的声明；最终模型、推理后端或量化配置变更时，须同步更新本文件、`manifest.json` 和 `REPORT.md`。
 
-## 1. 当前开发模型（2026-10-09）
+## 1. 当前默认模型（2026-10-15）
 
-当前主要开发链路为云端Linux vLLM/ROCm上的Qwen3-14B AWQ，服务ID
-`qwen3-14b-awq`，权重目录`/workspace/models/qwen3-14b-awq`；Windows通过
-SSH转发访问`http://127.0.0.1:8000/v1`。精确下载仓库、许可证、revision、
-文件SHA-256以及实际量化配置仍须锁定，不能从AWQ名称推定最终来源。
+选用`openai/gpt-oss-20b`，公开来源`https://huggingface.co/openai/gpt-oss-20b`，
+选定revision为`6cee5e81ee83917806bbde320786a8fb61efebee`。已通过仓库API核对
+该commit存在且声明MXFP4；许可证为Apache-2.0。尚未证明当前云实例加载了该版本。
+服务ID为`gpt-oss-20b`，默认本地权重目录`/workspace/models/gpt-oss-20b`。
 
-开发启动使用`--dtype half --quantization awq --reasoning-parser qwen3`，
-`--max-model-len 16384 --max-num-seqs 1 --gpu-memory-utilization 0.85 --enforce-eager`。
-默认聊天模板开启思考，请求可单独关闭；Qwen3是二值开关，不是真正高/中/低档位。
-当前AWQ Agent脚本设置代码/规划/自测输出上限各8192，六轮、总3600秒；
-具体阶段可能采用更短预算。单卡32GB服务峰值显存与Linux离线复现尚未验证。
-当前EDA为Windows Vivado 2026.1，历史2025.2数据不改标版本。
+启动配置为dtype auto、MXFP4、`openai_gptoss`解析器、16384上下文、单并发、
+eager模式。按照实际卡容量计算默认30 GiB分配预算；它不等于总峰值显存实测。
+常规Agent调用为low，普通规划medium、复杂规划high；旧none请求显式映射到low，
+不能称为关闭思考。官方原版baseline不添加该请求级覆盖，使用同一推理服务默认行为。
 
-**配置差异待处理**：`manifest.json`仍记录历史GPT-OSS/MXFP4及旧预算。
-本次只更新Markdown，未改变清单、推理启动脚本或正式入口；不能直接据此声明
-AWQ正式提交配置已对齐。导出前须核验`serve/vllm.sh`和入口默认值。
+两份Harmony词表随`serve/tiktoken/`打包，来源及SHA-256见`sources.json`；启动先校验，
+再设置词表变量与离线模式。权重仍须在启动前准备好，不在做题时下载。
+开发为六轮/3600秒/8192输出，正式入口历史默认四轮/360秒/4096输出，环境覆盖仍有效。
+EDA为Vivado 2026.1。历史AWQ及2025.2结果保留原标识，不改成新模型成绩。
+AWQ可通过`MODEL_PROFILE=awq`选择，原PowerShell测试脚本保留。
+详见`docs/gptoss_switch_20261015.md`；新目标镜像、实际权重和32GB总峰值仍待实测。
 
 ### 历史GPT-OSS/Ollama信息，不代表当前默认
 
@@ -33,7 +34,7 @@ AWQ正式提交配置已对齐。导出前须核验`serve/vllm.sh`和入口默�
 `manifest.json` 中 revision 和实测显存留为 null，明确不是最终声明。
 下载日志中的 revision 尚未以本地文件清单/校验和核实，故不直接填为最终版本。
 当前权重采用 MXFP4 路径；须保留最终 config、文件校验和及实际加载证据。
-以下Ollama及GPT-OSS信息均为历史开发记录，不代表当前AWQ推理服务。
+以下Ollama及GPT-OSS信息均为历史开发记录，不代表当前已部署服务；当前选择配置见上文。
 
 | 项目 | 当前信息 |
 | --- | --- |
@@ -53,10 +54,10 @@ AWQ正式提交配置已对齐。导出前须核验`serve/vllm.sh`和入口默�
 | --- | --- |
 | 单卡显存 | 在赛事指定 AMD GPU 上加载最终模型后，用 `rocm-smi --showmemuse` 实测稳态占用；必须不超过 32 GB |
 | 量化 | 记录最终权重文件格式、量化工具及版本，不能直接把 Windows Ollama 的 MXFP4 信息当作 ROCm 实测 |
-| 上下文 | 当前AWQ云端开发值16384；历史Ollama为8192；最终须实测锁定 |
-| 单次输出上限 | 当前AWQ开发脚本输出8192；正式入口历史默认4096尚须对齐；规划/自测各有独立上限 |
+| 上下文 | 当前GPT配置16384；历史Ollama为8192；最终须实测锁定 |
+| 单次输出上限 | 当前GPT开发脚本输出8192；正式入口历史默认4096；规划/自测各有独立上限 |
 | RoPE 配置 | 待核对最终推理服务的实际参数 |
-| 推理后端与版本 | 当前为云端vLLM/ROCm；历史GPT-OSS构建记录不能代替当前AWQ镜像核验 |
+| 推理后端与版本 | 目标为本地vLLM/ROCm；旧构建记录不能代替新目标镜像核验 |
 | 启动命令 | `serve/vllm.sh` 已提供离线加载脚本；尚未在目标 GPU 上验证 |
 | 权重可用性 | 模型文件必须在断网前进入容器或已挂载的本地路径，启动时不得下载 |
 
@@ -73,3 +74,11 @@ AWQ正式提交配置已对齐。导出前须核验`serve/vllm.sh`和入口默�
 - [ ] 将上述值与 `manifest.json`、`REPORT.md` 完全对齐。
 
 本地PyYAML仅用于技能文档格式检查，不是模型推理依赖。
+
+## 2026-10-15 官方口径对齐
+
+基线已原样同步官方`9df1767`，固定输出上限8192；
+Agent和基线共用推理服务与16384上下文。启动器按检测到的卡容量，将vLLM分配预算
+默认限制为30 GiB；超过该预算的显式利用率会被拒绝。总峰值显存仍须实测。
+当前模型来源与选定revision已填写，实例实际文件仍须核验，不以服务别名替代。
+这次改动未证明GPT-OSS在新官方镜像上的算子兼容性。

@@ -44,6 +44,7 @@ def revise_rejected_plan(
     )
     revision_seed = None if seed is None else seed + 7919
     native_r1 = reasoning_request_policy(model, "none")["mode"] == "native_r1_reasoning"
+    gpt_oss = reasoning_request_policy(model, "none")["mode"] == "gpt_oss_reasoning_levels"
     return client.generate(
         model=model,
         messages=[
@@ -52,8 +53,8 @@ def revise_rejected_plan(
         ],
         temperature=0.6 if native_r1 else 0.0,
         top_p=top_p,
-        max_tokens=max(256, max_tokens if native_r1 else min(max_tokens, 2048)),
+        max_tokens=max(256, max_tokens if native_r1 or gpt_oss else min(max_tokens, 2048)),
         seed=revision_seed,
-        reasoning_effort="none",
+        reasoning_effort=reasoning_request_policy(model, "none")["sent_effort"],
         timeout_seconds=max(1.0, timeout_seconds if native_r1 else min(timeout_seconds, 300.0)),
     )

@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import ctypes
+import hashlib
 import hmac
 import json
 import math
 import os
+import queue
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -63,7 +68,7 @@ def _vram_gb() -> float:
     """Read used AMD VRAM when ROCm tools are available."""
     try:
         result = subprocess.run(
-            ["rocm-smi", "--showmemuse", "--json"],
+            ["rocm-smi", "--showmeminfo", "vram", "--json"],
             capture_output=True, text=True, timeout=4, check=False,
         )
         data = json.loads(result.stdout)
@@ -143,12 +148,46 @@ def _terminate_tree(process: subprocess.Popen[bytes]) -> None:
         process.wait()
 
 
+def _become_subreaper() -> bool:
+    if os.name != "posix":
+        return False
+    try:
+        return ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def _cleanup_task_group(process) -> None:
+    """Sweep/reap only this task group, including after a normal parent exit."""
+    pid = getattr(process, "pid", None)
+    if os.name != "posix" or pid is None:
+        return
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            child, _ = os.waitpid(-pid, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if child == 0:
+            if time.monotonic() >= deadline:
+                return
+            time.sleep(0.02)
+
+
 def solve_request(request: dict[str, Any]) -> dict[str, Any]:
     """Execute one independent official request and return protocol fields."""
     task_id = request["task_id"]
     mode = request["mode"]
-    started = time.monotonic()
-    deadline = float(request["deadline_s"])
+    started = request.get("_submitted_monotonic", time.monotonic())
+    deadline = float(request["deadline_s"]) - (time.monotonic() - started)
+    if deadline <= 15:
+        return {"task_id": task_id, "solution": "",
+                "trace": json.dumps({"ts": time.time(), "tool": "queue_deadline", "rc": 1}) + "\n",
+                "elapsed_s": round(time.monotonic() - started, 3)}
     script = ROOT / ("run.sh" if mode == "agent" else "run_baseline.sh")
     scratch_root = Path(os.environ.get("EDA_TMP", tempfile.gettempdir()))
     scratch_root.mkdir(parents=True, exist_ok=True)
@@ -165,7 +204,11 @@ def solve_request(request: dict[str, Any]) -> dict[str, Any]:
         env = os.environ.copy()
         env["FPGA_TASK_ID"] = task_id
         env["FPGA_NONCE"] = request.get("nonce", "")
-        env["FPGA_DEADLINE_S"] = str(deadline)
+        # The Agent stops before the API's group watchdog, leaving time to
+        # write its retained candidate and trace before forced cleanup.
+        env["FPGA_DEADLINE_S"] = str(deadline - 10.0)
+        env["FPGA_TASK_PROCESS_GROUP"] = "1"
+        process = None
         try:
             options: dict[str, Any] = {}
             if os.name == "nt":
@@ -178,11 +221,14 @@ def solve_request(request: dict[str, Any]) -> dict[str, Any]:
                 stderr=subprocess.DEVNULL, **options,
             )
             try:
-                process.wait(timeout=max(0.1, deadline - 2.0))
+                process.wait(timeout=max(0.1, deadline - 10.0))
             except subprocess.TimeoutExpired:
                 _terminate_tree(process)
         except OSError:
             pass
+        finally:
+            if process is not None:
+                _cleanup_task_group(process)
         solution = _read_text(output_dir / "solution.v")
         trace = _read_text(output_dir / "trace.jsonl")
     return {
@@ -191,6 +237,90 @@ def solve_request(request: dict[str, Any]) -> dict[str, Any]:
         "trace": trace,
         "elapsed_s": round(time.monotonic() - started, 3),
     }
+
+
+class NonceConflict(ValueError):
+    pass
+
+
+class JobManager:
+    """One serial worker per server; deadlines begin when requests are accepted."""
+    def __init__(self):
+        self.jobs: dict[str, dict] = {}
+        self.by_nonce: dict[str, str] = {}
+        self.lock = threading.Lock()
+        self.pending = queue.Queue()
+        self.worker = threading.Thread(target=self._work, daemon=True)
+        self.worker.start()
+
+    @staticmethod
+    def _public(job):
+        result = {key: job[key] for key in ("job_id", "task_id", "status")}
+        if job["status"] == "done":
+            result.update(job["result"])
+        return result
+
+    def submit(self, request):
+        request = dict(request)
+        digest = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
+        nonce = request.get("nonce")
+        with self.lock:
+            if nonce and nonce in self.by_nonce:
+                job = self.jobs[self.by_nonce[nonce]]
+                if job["digest"] != digest:
+                    raise NonceConflict("nonce already belongs to a different request")
+                return self._public(job)
+            job_id = uuid.uuid4().hex
+            job = {"job_id": job_id, "task_id": request["task_id"], "status": "queued",
+                   "request": request, "digest": digest, "submitted": time.monotonic()}
+            self.jobs[job_id] = job
+            if nonce:
+                self.by_nonce[nonce] = job_id
+            response = self._public(job)
+            self.pending.put(job_id)
+            return response
+
+    def get(self, job_id):
+        with self.lock:
+            job = self.jobs.get(job_id)
+            return self._public(job) if job else None
+
+    def close(self):
+        self.pending.put(None)
+        self.worker.join(timeout=5)
+
+    def _work(self):
+        while True:
+            job_id = self.pending.get()
+            if job_id is None:
+                return
+            with self.lock:
+                job = self.jobs[job_id]
+                job["status"] = "running"
+                request = dict(job["request"], _submitted_monotonic=job["submitted"])
+            try:
+                result = solve_request(request)
+            except Exception as error:
+                result = {"task_id": job["task_id"], "solution": "",
+                          "trace": json.dumps({"ts": time.time(), "tool": "service_error",
+                                               "rc": 1, "error": type(error).__name__}) + "\n"}
+            result = {"task_id": job["task_id"], "solution": result.get("solution", ""),
+                      "trace": result.get("trace", ""),
+                      "elapsed_s": round(time.monotonic() - job["submitted"], 3)}
+            with self.lock:
+                job.update(status="done", result=result)
+                job.pop("request", None)
+
+
+def _jobs(server):
+    # Tests can use ordinary HTTPServer; initialize lazily without import effects.
+    with _MANAGER_LOCK:
+        if not hasattr(server, "job_manager"):
+            server.job_manager = JobManager()
+        return server.job_manager
+
+
+_MANAGER_LOCK = threading.Lock()
 
 
 class OfficialHandler(BaseHTTPRequestHandler):
@@ -214,10 +344,15 @@ class OfficialHandler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self) -> None:
-        if self.path != "/v1/health":
+        if self.path != "/v1/health" and not self.path.startswith("/v1/jobs/"):
             self._json(HTTPStatus.NOT_FOUND, {"detail": "not found"})
             return
         if not self._authorized():
+            return
+        if self.path.startswith("/v1/jobs/"):
+            job = _jobs(self.server).get(self.path[len("/v1/jobs/"):])
+            self._json(HTTPStatus.OK if job else HTTPStatus.NOT_FOUND,
+                       job or {"detail": "unknown job_id"})
             return
         ready, actual = _model_service()
         self._json(HTTPStatus.OK, {
@@ -255,16 +390,12 @@ class OfficialHandler(BaseHTTPRequestHandler):
         except (OSError, ValueError, json.JSONDecodeError) as error:
             self._json(HTTPStatus.BAD_REQUEST, {"detail": str(error)[:300]})
             return
-        started = time.monotonic()
         try:
-            response = solve_request(request)
-        except Exception as error:
-            response = {
-                "task_id": request["task_id"], "solution": "", "trace": "",
-                "elapsed_s": round(time.monotonic() - started, 3),
-            }
-            self.log_error("solve failed: %s: %s", type(error).__name__, error)
-        self._json(HTTPStatus.OK, response)
+            response = _jobs(self.server).submit(request)
+        except NonceConflict as error:
+            self._json(HTTPStatus.CONFLICT, {"detail": str(error)})
+            return
+        self._json(HTTPStatus.ACCEPTED, response)
 
 
 def main() -> None:
@@ -272,9 +403,16 @@ def main() -> None:
         raise SystemExit("FPGACHINA_TOKEN is required")
     if not os.environ.get("MODEL_NAME"):
         raise SystemExit("MODEL_NAME is required")
+    if os.name == "posix" and not _become_subreaper():
+        raise SystemExit("Cannot enable child subreaper; use an init wrapper with child reaping")
     port = int(os.environ.get("FPGA_API_PORT", "7860"))
     server = ThreadingHTTPServer(("127.0.0.1", port), OfficialHandler)
-    server.serve_forever(poll_interval=0.5)
+    try:
+        server.serve_forever(poll_interval=0.5)
+    finally:
+        server.server_close()
+        if hasattr(server, "job_manager"):
+            server.job_manager.close()
 
 
 if __name__ == "__main__":
