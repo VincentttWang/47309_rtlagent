@@ -2,9 +2,6 @@
 # FPGA_SocChina_2026 - 全局环境与契约配置
 # 严格遵守官方 rtlagent2026 最新技术契约与规范
 
-# 禁用 set -u，避免 AMD .settings64-Vitis.sh 中 MATLABPATH 未定义触发退出
-set -eo pipefail
-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ==============================================================================
@@ -12,16 +9,18 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # ==============================================================================
 export XILINX_ROOT="/tools/Xilinx"
 export XILINX_VIVADO="/tools/Xilinx/2026.1/Vivado"
-export XILINX_VITIS="/tools/Xilinx/2026.1/Vitis"
 
-if [ -f "$XILINX_VIVADO/settings64.sh" ]; then
-    # shellcheck disable=SC1090
-    source "$XILINX_VIVADO/settings64.sh"
-elif [ -f "$XILINX_ROOT/Vivado/2026.1/settings64.sh" ]; then
-    # shellcheck disable=SC1090
-    source "$XILINX_ROOT/Vivado/2026.1/settings64.sh"
-fi
+# 优先将 Vivado 2026.1 bin 直接加入 PATH（避免全局 settings 脚本扫描未安装的 PDM 报错）
 export PATH="$XILINX_VIVADO/bin:$PATH"
+
+# 如果存在 Vivado 专属的 settings 脚本，单独加载并忽略未安装组件的非致命警告
+if [ -f "$XILINX_VIVADO/.settings64-Vivado.sh" ]; then
+    # shellcheck disable=SC1090
+    source "$XILINX_VIVADO/.settings64-Vivado.sh" 2>/dev/null || true
+elif [ -f "$XILINX_VIVADO/settings64.sh" ]; then
+    # shellcheck disable=SC1090
+    source "$XILINX_VIVADO/settings64.sh" 2>/dev/null || true
+fi
 
 # ==============================================================================
 # 2. 本地 Scratch 盘配置 (严禁在 /workspace NFS 盘上直接运行 Vivado)
