@@ -1,0 +1,832 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Callable, Protocol
+
+from fpga_agent.candidate import CandidateLedger, deterministic_cleanup
+from fpga_agent.deterministic_repair import apply_deterministic_repairs
+from fpga_agent.evaluation import evaluate_public_candidate
+from fpga_agent.knowledge import KnowledgeEntry, VivadoKnowledgeBase
+from fpga_agent.models import VivadoTools
+from fpga_agent.rtl_checks import check_candidate
+from fpga_agent.verilog_eval import PublicRTLTask
+from fpga_agent.vivado_lint import lint_repair_guidance
+
+
+@dataclass(frozen=True)
+class RepairRequest:
+    task: PublicRTLTask
+    round_index: int
+    candidate: str
+    failure: dict
+    static_issues: list[dict]
+    knowledge: list[KnowledgeEntry]
+    retry_index: int = 0
+    remaining_seconds: float | None = None
+    regenerate_from_spec: bool = False
+    failure_repetition: int = 1
+    force_reasoning: bool = False
+    regeneration_reason: str | None = None
+    retry_reason: str | None = None
+    repair_scope: str = "local"
+    public_counterexamples: tuple[str, ...] = ()
+    initial_plan_invalidated: bool = False
+    public_test_source: str | None = None
+
+
+class RepairProvider(Protocol):
+    def repair(self, request: RepairRequest) -> str | None: ...
+
+
+Evaluator = Callable[..., dict]
+
+
+@dataclass(frozen=True)
+class ControllerConfig:
+    max_rounds: int = 3
+    total_timeout_seconds: float = 900.0
+    compile_timeout_seconds: float = 120.0
+    simulation_timeout_seconds: float = 120.0
+    synthesis_timeout_seconds: float = 600.0
+    part: str = "xczu3eg-sbva484-1-e"
+    clock_period_ns: float = 5.0
+    max_duplicate_retries: int = 2
+
+
+STRUCTURAL_STATIC_CODES = {
+    "mixed_assignment_drivers",
+    "multiple_continuous_drivers",
+    "generate_repeated_driver",
+    "loop_index_out_of_range",
+    "invalid_for_header",
+    "declaration_after_statement",
+    "ansi_port_redeclaration",
+    "multiple_procedural_drivers",
+    "procedural_net_output",
+}
+STRUCTURAL_DIAGNOSTIC_PATTERN = re.compile(
+    r"VRFC\s+10-(?:9171|3823)|mixed concurrent and procedural assignments|"
+    r"multiple concurrent drivers|might have multiple concurrent drivers|"
+    r"VRFC\s+10-1280|procedural assignment to a non-register",
+    flags=re.IGNORECASE,
+)
+
+DIRECT_REPAIR_CATEGORIES = {
+    "compile_error",
+    "elaboration_error",
+    "interface_mismatch",
+    "semantic_check_failed",
+    "static_check_failed",
+    "timescale_mismatch",
+}
+
+
+def _failure_signature(failure: dict, static_issues: list[dict]) -> tuple:
+    """Identify repeated actionable failures without using task or answer data."""
+
+    error_codes = tuple(
+        sorted(
+            str(issue.get("code", "unknown"))
+            for issue in static_issues
+            if issue.get("severity") == "error"
+        )
+    )
+    diagnostics = tuple(sorted({
+        re.sub(r"\s+", " ", re.sub(r"\s*\[[^\]]*\.(?:sv|v):\d+\]", "", str(line))).strip()
+        for line in failure.get("diagnostics", [])
+    })) if not error_codes else ()
+    return (str(failure.get("category", "unknown")), error_codes, diagnostics)
+
+
+def _is_direct_repair_failure(failure: dict) -> bool:
+    return str(failure.get("category", "unknown")) in DIRECT_REPAIR_CATEGORIES
+
+
+def _public_behavior_signature(failure: dict) -> tuple[str, ...]:
+    """Identify an executed public assertion, ignoring a changed DUT value."""
+    if failure.get("category") != "functional_mismatch":
+        return ()
+    return tuple(
+        re.sub(r"\bactual\s*=\s*\S+", "actual=<dut>", str(line)).strip()
+        for line in failure.get("diagnostics", [])
+        if str(line).startswith("SELFTEST_FAIL")
+    )
+
+
+def _requires_clean_regeneration(failure: dict, static_issues: list[dict]) -> bool:
+    if any(
+        issue.get("severity") == "error"
+        and issue.get("code") in STRUCTURAL_STATIC_CODES
+        for issue in static_issues
+    ):
+        return True
+    diagnostics = "\n".join(str(line) for line in failure.get("diagnostics", []))
+    return bool(STRUCTURAL_DIAGNOSTIC_PATTERN.search(diagnostics))
+
+
+def run_controller(
+    *,
+    task: PublicRTLTask,
+    initial_candidate_file: Path,
+    run_dir: Path,
+    tools: VivadoTools,
+    config: ControllerConfig,
+    knowledge_base: VivadoKnowledgeBase,
+    repair_provider: RepairProvider | None = None,
+    evaluator: Evaluator = evaluate_public_candidate,
+    semantic_ir: dict | None = None,
+    self_testbench_file: Path | None = None,
+    self_test_repair_eligible: bool = False,
+    accepted_plan: dict | None = None,
+    require_behavioral_verification: bool = False,
+    test_recovery_provider=None,
+    candidate_review_provider=None,
+) -> dict:
+    if config.max_rounds < 1:
+        raise ValueError("max_rounds must be at least 1")
+    if config.total_timeout_seconds <= 0:
+        raise ValueError("total_timeout_seconds must be positive")
+    if config.max_duplicate_retries < 0:
+        raise ValueError("max_duplicate_retries cannot be negative")
+
+    started = time.monotonic()
+    run_dir.mkdir(parents=True, exist_ok=True)
+    raw = initial_candidate_file.read_text(encoding="utf-8", errors="replace")
+    cleanup = deterministic_cleanup(
+        raw, task.design_top, prompt=task.prompt
+    )
+    (run_dir / "initial_cleanup.json").write_text(
+        json.dumps(
+            {"transformations": cleanup.transformations},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    ledger = CandidateLedger(run_dir)
+    current_source = cleanup.source
+    seen_hashes: set[str] = set()
+    attempts: list[dict] = []
+    termination_reason = "max_rounds_reached"
+    best_context: dict | None = None
+    test_recovery_attempted = False
+    verification_regeneration_attempted = False
+    initial_plan_invalidated = False
+
+    for round_index in range(config.max_rounds):
+        remaining = config.total_timeout_seconds - (time.monotonic() - started)
+        if remaining <= 0:
+            termination_reason = "total_timeout"
+            break
+
+        source_hash = hashlib.sha256(current_source.encode("utf-8")).hexdigest()
+        if source_hash in seen_hashes:
+            termination_reason = "duplicate_candidate"
+            break
+        seen_hashes.add(source_hash)
+
+        input_dir = run_dir / "controller_inputs"
+        input_dir.mkdir(parents=True, exist_ok=True)
+        candidate_path = input_dir / f"round_{round_index:02d}.sv"
+        candidate_path.write_text(current_source, encoding="utf-8")
+        round_dir = run_dir / "rounds" / f"round_{round_index:02d}"
+        evaluation_arguments = dict(
+            task=task,
+            candidate_file=candidate_path,
+            run_dir=round_dir,
+            tools=tools,
+            part=config.part,
+            clock_period_ns=config.clock_period_ns,
+            compile_timeout=config.compile_timeout_seconds,
+            simulation_timeout=config.simulation_timeout_seconds,
+            synthesis_timeout=config.synthesis_timeout_seconds,
+            total_timeout=remaining,
+            self_testbench_file=self_testbench_file,
+            self_test_repair_eligible=self_test_repair_eligible,
+        )
+        if semantic_ir is not None:
+            evaluation_arguments["semantic_ir"] = semantic_ir
+        if accepted_plan is not None:
+            evaluation_arguments["accepted_plan"] = accepted_plan
+        evaluation = evaluator(**evaluation_arguments)
+        if evaluation.get("feedback_scope") != "public_agent" or not evaluation.get(
+            "repair_eligible"
+        ):
+            raise RuntimeError(
+                "Controller rejected non-public evaluation feedback. Reference RTL, "
+                "official testbenches, mismatch counts, and private expected values "
+                "may only be used after the agent has finished."
+            )
+        # Same post-generation check for direct and planned candidates. A
+        # model objection is fallible public semantic feedback, not a simulator
+        # mismatch. Executed authoritative public passes are not overridden.
+        if (candidate_review_provider is not None
+                and evaluation.get("static_check", {}).get("passed")
+                and (evaluation.get("failure") or {}).get("rtl_repair_allowed") is not False
+                and evaluation.get("behavioral_verification") != "public_self_test_passed"
+                and evaluation.get("stop_reason") not in ("compile_failed", "elaborate_failed")):
+            review_budget = config.total_timeout_seconds - (time.monotonic() - started)
+            if review_budget > 5:
+                review = candidate_review_provider(current_source, accepted_plan,
+                    round_dir / "candidate_semantic_review", min(180.0, review_budget / 2))
+                evaluation["candidate_semantic_review"] = review
+                if review.get("status") == "grounded_model_conflict" and review.get("diagnostics"):
+                    # Preserve executed public failures when available; the
+                    # witness supplements them rather than replacing them.
+                    if evaluation.get("failure") and evaluation.get("stop_reason") != "behavior_unverified":
+                        evaluation["failure"] = dict(evaluation["failure"])
+                        evaluation["failure"]["diagnostics"] = list(evaluation["failure"].get("diagnostics", [])) + review["diagnostics"]
+                    else:
+                        evaluation.update(passed=False, stop_reason="semantic_review_conflict",
+                            failure={"stage": "public_model_review", "category": "semantic_check_failed",
+                                     "diagnostics": review["diagnostics"]})
+                    (round_dir / "evaluation.json").write_text(
+                        json.dumps(evaluation, ensure_ascii=False, indent=2), encoding="utf-8")
+        if ((evaluation.get("passed") or evaluation.get("stop_reason") == "behavior_unverified")
+                and require_behavioral_verification
+                and evaluation.get("behavioral_verification") != "public_self_test_passed"):
+            # Missing/invalid tests are not DUT defects. Recover the public test
+            # under the same deadline, without passing candidate/scorer data.
+            recovery = None
+            if test_recovery_provider is not None and not test_recovery_attempted:
+                test_recovery_attempted = True
+                recovery_records = []
+                for recovery_index in range(2):
+                    recovery_budget = config.total_timeout_seconds - (time.monotonic() - started)
+                    if recovery_budget <= 5:
+                        break
+                    recovery_dir = round_dir / "test_recovery" / f"attempt_{recovery_index+1:02d}"
+                    try:
+                        # Reserve time for execution/RTL repair rather than
+                        # letting repeated reviewer failures consume the run.
+                        recovery = test_recovery_provider(recovery_dir, min(180.0, recovery_budget / 2))
+                        recovery_records.append({"attempt": recovery_index+1,
+                                                 "accepted": bool(recovery and recovery[0]),
+                                                 "repair_eligible": bool(recovery and recovery[1])})
+                    except (TimeoutError, ValueError, OSError) as error:
+                        recovery_records.append({"attempt": recovery_index+1,
+                                                 "error": type(error).__name__, "message": str(error)})
+                    if recovery and recovery[0]:
+                        break
+                (round_dir / "test_recovery_attempts.json").write_text(
+                    json.dumps(recovery_records, ensure_ascii=False, indent=2), encoding="utf-8")
+            if recovery and recovery[0]:
+                self_testbench_file, self_test_repair_eligible = recovery
+                evaluation_arguments.update(
+                    self_testbench_file=self_testbench_file,
+                    self_test_repair_eligible=self_test_repair_eligible,
+                    run_dir=round_dir / "recovered_test_evaluation",
+                    total_timeout=max(0, config.total_timeout_seconds - (time.monotonic() - started)),
+                )
+                evaluation = evaluator(**evaluation_arguments)
+                if evaluation.get("feedback_scope") != "public_agent" or not evaluation.get("repair_eligible"):
+                    raise RuntimeError("Controller rejected non-public recovered test feedback")
+            if ((evaluation.get("passed") or evaluation.get("stop_reason") == "behavior_unverified")
+                    and evaluation.get("behavioral_verification") != "public_self_test_passed"):
+                evaluation = dict(evaluation, passed=False, stop_reason="behavior_unverified")
+                (round_dir / "evaluation.json").write_text(
+                    json.dumps(evaluation, ensure_ascii=False, indent=2), encoding="utf-8")
+        record = ledger.record(
+            round_index=round_index,
+            origin="initial" if round_index == 0 else "repair",
+            candidate_file=round_dir / "candidate.sv",
+            evaluation=evaluation,
+        )
+        if record.passed:
+            failure = None
+            knowledge: list[KnowledgeEntry] = []
+        else:
+            static_errors = [
+                issue
+                for issue in evaluation["static_check"].get("issues", [])
+                if issue.get("severity") == "error"
+            ]
+            static_category = (
+                "semantic_check_failed"
+                if any(
+                    str(issue.get("code", "")).startswith("semantic_")
+                    for issue in static_errors
+                )
+                else "static_check_failed"
+            )
+            failure = evaluation.get("failure") or {
+                "stage": "static",
+                "category": static_category,
+                "diagnostics": [
+                    issue["message"]
+                    for issue in static_errors
+                ],
+            }
+            if (evaluation.get("lint") or {}).get("status") == "completed":
+                failure = dict(failure, supplementary_lint=lint_repair_guidance(
+                    evaluation["lint"].get("findings", [])))
+            static_diagnostics = [
+                f"{issue['code']}: {issue['message']}"
+                for issue in evaluation["static_check"].get("issues", [])
+            ]
+            knowledge = knowledge_base.retrieve(
+                category=failure["category"],
+                diagnostics=failure.get("diagnostics", []) + static_diagnostics,
+            )
+        attempt = {
+            "round_index": round_index,
+            "rank": record.rank,
+            "quality_score": record.quality_score,
+            "mismatch_count": record.mismatch_count,
+            "mismatch_total": record.mismatch_total,
+            "mismatch_ratio": record.mismatch_ratio,
+            "passed": record.passed,
+            "behavioral_verification": evaluation.get("behavioral_verification", "unverified"),
+            "stop_reason": record.stop_reason,
+            "failure": failure,
+            "static_issues": evaluation["static_check"].get("issues", []),
+            "knowledge": [asdict(entry) for entry in knowledge],
+        }
+        became_best = ledger.best_round == round_index
+        attempt["became_best"] = became_best
+        if became_best:
+            best_context = {
+                "round_index": round_index,
+                "source": current_source,
+                "failure": failure,
+                "static_issues": evaluation["static_check"].get("issues", []),
+                "knowledge": knowledge,
+            }
+        attempts.append(attempt)
+
+        if evaluation.get("stop_reason") == "behavior_unverified":
+            remaining = config.total_timeout_seconds - (time.monotonic() - started)
+            if (not verification_regeneration_attempted and repair_provider is not None
+                    and round_index + 1 < config.max_rounds and remaining >= 120):
+                # Unknown verification is NOT a functional counterexample.
+                # Permit one independent public-spec derivation, not speculative
+                # edits driven by rejected reviewer/test expectations.
+                verification_regeneration_attempted = True
+                request = RepairRequest(task=task, round_index=round_index,
+                    candidate="", failure={"stage":"public_verification",
+                        "category":"verification_unavailable", "diagnostics":[
+                            "No reliable behavioral verdict is available. This does not establish a DUT defect. "
+                            "Independently re-derive the design from the original public specification; "
+                            "do not infer expected values from unavailable tests or reviews."]},
+                    static_issues=[], knowledge=[], remaining_seconds=min(600.0, remaining / 2),
+                    regenerate_from_spec=True, regeneration_reason="verification_unavailable",
+                    force_reasoning=True, repair_scope="design", initial_plan_invalidated=True)
+                try:
+                    alternative = repair_provider.repair(request)
+                except (TimeoutError, ValueError, OSError) as error:
+                    alternative = None
+                    attempt["verification_regeneration_error"] = type(error).__name__
+                if alternative:
+                    alternative = deterministic_cleanup(alternative, task.design_top, prompt=task.prompt).source
+                    if hashlib.sha256(alternative.encode("utf-8")).hexdigest() not in seen_hashes:
+                        accepted_plan, semantic_ir = None, None
+                        initial_plan_invalidated = True
+                        current_source = alternative
+                        attempt["next_action"] = "independent_spec_regeneration"
+                        attempt["verification_recovery"] = {"dut_defect_claimed":False,
+                            "old_candidate_supplied":False, "rejected_expected_values_supplied":False,
+                            "max_independent_regenerations":1}
+                        (round_dir / "repair_context.json").write_text(
+                            json.dumps(attempt, ensure_ascii=False, indent=2), encoding="utf-8")
+                        continue
+            termination_reason = "behavior_unverified"
+            attempt["next_action"] = "stop_behavior_unverified"
+            (round_dir / "repair_context.json").write_text(
+                json.dumps(attempt, ensure_ascii=False, indent=2), encoding="utf-8")
+            break
+        if record.passed:
+            termination_reason = "passed"
+            attempt["next_action"] = "stop_passed"
+            (round_dir / "repair_context.json").write_text(
+                json.dumps(attempt, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            break
+        if failure and failure.get("rtl_repair_allowed") is False:
+            # Preserve the candidate and exact public evidence. Never turn a
+            # license/crash/missing verdict into a speculative model RTL edit.
+            termination_reason = "non_rtl_failure"
+            attempt["next_action"] = "stop_non_rtl_failure"
+            (round_dir / "repair_context.json").write_text(
+                json.dumps(attempt, ensure_ascii=False, indent=2), encoding="utf-8")
+            break
+        if "timeout" in record.stop_reason:
+            termination_reason = "total_or_stage_timeout"
+            attempt["next_action"] = "stop_timeout"
+            (round_dir / "repair_context.json").write_text(
+                json.dumps(attempt, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            break
+        if round_index + 1 >= config.max_rounds:
+            termination_reason = "max_rounds_reached"
+            attempt["next_action"] = "stop_max_rounds"
+            (round_dir / "repair_context.json").write_text(
+                json.dumps(attempt, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            break
+
+        if best_context is None:
+            raise RuntimeError("Candidate ledger did not establish a best context")
+        current_static_issues = evaluation["static_check"].get("issues", [])
+        current_structural_failure = _requires_clean_regeneration(
+            failure, current_static_issues
+        )
+        current_direct_failure = _is_direct_repair_failure(failure)
+        selected_context = (
+            {
+                "round_index": round_index,
+                "source": current_source,
+                "failure": failure,
+                "static_issues": current_static_issues,
+                "knowledge": knowledge,
+            }
+            if current_structural_failure or current_direct_failure
+            else best_context
+        )
+        repair_base_round = int(selected_context["round_index"])
+        attempt["repair_base_round"] = repair_base_round
+        attempt["rolled_back"] = repair_base_round != round_index
+        repair_source = str(selected_context["source"])
+        repair_failure = dict(selected_context["failure"])
+        repair_static_issues = list(selected_context["static_issues"])
+        repair_knowledge = list(selected_context["knowledge"])
+
+        structural_failure = _requires_clean_regeneration(
+            repair_failure, repair_static_issues
+        )
+        structural_failure_count = sum(
+            1
+            for previous in attempts
+            if previous.get("failure")
+            and _requires_clean_regeneration(
+                dict(previous["failure"]),
+                list(previous.get("static_issues", [])),
+            )
+        )
+        clean_regeneration_requested = (
+            structural_failure and structural_failure_count >= 2
+        )
+        repair_signature = _failure_signature(
+            repair_failure, repair_static_issues
+        )
+        direct_failure = _is_direct_repair_failure(repair_failure)
+        direct_failure_count = sum(
+            1
+            for previous in attempts
+            if previous.get("failure")
+            and _failure_signature(
+                dict(previous["failure"]),
+                list(previous.get("static_issues", [])),
+            )
+            == repair_signature
+        )
+        repeated_direct_failure = direct_failure and direct_failure_count >= 2
+        functional_plateau_count = sum(
+            1
+            for previous in attempts
+            if (previous.get("failure") or {}).get("category")
+            == "functional_mismatch"
+            and (
+                (record.mismatch_count is not None
+                 and previous.get("mismatch_count") == record.mismatch_count
+                 and previous.get("mismatch_total") == record.mismatch_total)
+                or (bool(_public_behavior_signature(failure))
+                    and _public_behavior_signature(previous["failure"])
+                    == _public_behavior_signature(failure))
+            )
+        )
+        repeated_functional_plateau = bool(
+            failure.get("category") == "functional_mismatch"
+            and functional_plateau_count >= 2
+        )
+        public_counterexamples = tuple(dict.fromkeys(
+            str(line)[:512]
+            for previous in attempts
+            if (previous.get("failure") or {}).get("category") == "functional_mismatch"
+            for line in previous["failure"].get("diagnostics", [])
+            if str(line).startswith("SELFTEST_FAIL")
+        ))[-8:]
+        public_failure_count = sum(bool(_public_behavior_signature(previous.get("failure") or {}))
+                                   for previous in attempts)
+        repeated_public_failure = bool(_public_behavior_signature(failure) and public_failure_count >= 2)
+
+        deterministic = apply_deterministic_repairs(
+            repair_source,
+            failure=repair_failure,
+            static_issues=repair_static_issues,
+        )
+        deterministic_changed = bool(deterministic and deterministic.changed)
+        clean_regeneration = clean_regeneration_requested and not deterministic_changed
+        attempt["structural_failure"] = structural_failure
+        attempt["clean_regeneration_requested"] = clean_regeneration_requested
+        attempt["clean_regeneration"] = clean_regeneration
+        attempt["structural_failure_count"] = structural_failure_count
+        attempt["direct_repair_failure"] = direct_failure
+        attempt["direct_failure_count"] = direct_failure_count
+        attempt["planning_escalation_requested"] = repeated_direct_failure or repeated_functional_plateau or repeated_public_failure
+        attempt["public_counterexamples"] = list(public_counterexamples)
+        attempt["functional_plateau_count"] = functional_plateau_count
+        attempt["functional_plateau"] = repeated_functional_plateau
+        deterministic_metadata = {
+            "base_round": repair_base_round,
+            "changed": deterministic_changed,
+            "transformations": list(deterministic.transformations)
+            if deterministic
+            else [],
+            "clean_regeneration_deferred": (
+                clean_regeneration_requested and deterministic_changed
+            ),
+            "skipped_for_multiple_static_errors": False,
+        }
+        (round_dir / "deterministic_repair.json").write_text(
+            json.dumps(deterministic_metadata, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        if deterministic and deterministic.changed:
+            deterministic_hash = hashlib.sha256(
+                deterministic.source.encode("utf-8")
+            ).hexdigest()
+            if deterministic_hash not in seen_hashes:
+                (round_dir / "deterministic_repair.sv").write_text(
+                    deterministic.source, encoding="utf-8"
+                )
+                current_source = deterministic.source
+                attempt["next_action"] = "deterministic_repair"
+                (round_dir / "repair_context.json").write_text(
+                    json.dumps(attempt, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                continue
+            deterministic_metadata["changed_but_duplicate"] = True
+            (round_dir / "deterministic_repair.json").write_text(
+                json.dumps(deterministic_metadata, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+
+        if repair_provider is None:
+            termination_reason = "repair_provider_not_configured"
+            attempt["next_action"] = "stop_no_repair_provider"
+            (round_dir / "repair_context.json").write_text(
+                json.dumps(attempt, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            break
+
+        duplicate_retries: list[dict] = []
+        preflight_retries: list[dict] = []
+        next_source: str | None = None
+        retry_source = repair_source
+        retry_failure = repair_failure
+        retry_static_issues = repair_static_issues
+        retry_knowledge = repair_knowledge
+        retry_reason: str | None = None
+        for retry_index in range(config.max_duplicate_retries + 1):
+            remaining_for_repair = config.total_timeout_seconds - (
+                time.monotonic() - started
+            )
+            if remaining_for_repair <= 0:
+                termination_reason = "total_timeout"
+                break
+            try:
+                duplicate_recovery = (
+                    retry_index > 0
+                    and retry_reason != "preflight_static_failure"
+                )
+                # A repeated local diagnostic is not evidence that the whole
+                # architecture is wrong. Retain the source even on an exact
+                # duplicate retry; escalate the affected edit scope instead.
+                semantic_duplicate = (duplicate_recovery and retry_index >= 2
+                    and retry_failure.get("category") == "semantic_check_failed")
+                regenerate_from_spec = clean_regeneration or (duplicate_recovery and not direct_failure) or semantic_duplicate or (repeated_functional_plateau and bool(_public_behavior_signature(failure)))
+                if regenerate_from_spec and retry_failure.get("category") in {"functional_mismatch", "semantic_check_failed"}:
+                    initial_plan_invalidated = True
+                    # Do not omit stale context in the model prompt only to
+                    # enforce it again in subsequent candidate preflight.
+                    accepted_plan, semantic_ir = None, None
+                attempt["initial_plan_invalidated"] = initial_plan_invalidated
+                local_repetition = max(direct_failure_count, 1 + retry_index)
+                repair_scope = (
+                    "design" if regenerate_from_spec else
+                    "block" if direct_failure and local_repetition >= 3 else
+                    "targeted" if direct_failure and local_repetition >= 2 else "local"
+                )
+                attempt["repair_scope"] = repair_scope
+                regeneration_reason = (
+                    "preflight_static_failure"
+                    if retry_reason == "preflight_static_failure"
+                    else "structural_failure"
+                    if clean_regeneration
+                    else "duplicate_candidate"
+                    if duplicate_recovery
+                    else "repeated_direct_failure"
+                    if repeated_direct_failure
+                    else "repeated_functional_plateau"
+                    if repeated_functional_plateau
+                    else None
+                )
+                repaired = repair_provider.repair(
+                    RepairRequest(
+                        task=task,
+                        round_index=round_index,
+                        candidate=retry_source,
+                        failure=retry_failure,
+                        static_issues=retry_static_issues,
+                        knowledge=retry_knowledge,
+                        retry_index=retry_index,
+                        remaining_seconds=remaining_for_repair,
+                        regenerate_from_spec=regenerate_from_spec,
+                        failure_repetition=max(
+                            1, structural_failure_count, direct_failure_count
+                        ),
+                        force_reasoning=(
+                            retry_reason != "preflight_static_failure"
+                            and (
+                                duplicate_recovery
+                                or repeated_direct_failure
+                                or repeated_functional_plateau
+                                or repeated_public_failure
+                            )
+                        ),
+                        regeneration_reason=regeneration_reason,
+                        retry_reason=retry_reason,
+                        repair_scope=repair_scope,
+                        public_counterexamples=public_counterexamples,
+                        initial_plan_invalidated=initial_plan_invalidated,
+                        public_test_source=(self_testbench_file.read_text(encoding="utf-8", errors="replace")[:16000]
+                            if self_test_repair_eligible and self_testbench_file is not None
+                            and self_testbench_file.is_file()
+                            and retry_failure.get("category") == "functional_mismatch" else None),
+                    )
+                )
+            except TimeoutError as error:
+                elapsed_after_timeout = time.monotonic() - started
+                termination_reason = (
+                    "total_timeout"
+                    if elapsed_after_timeout >= config.total_timeout_seconds
+                    else "model_timeout"
+                )
+                attempt["model_timeout"] = {
+                    "retry_index": retry_index,
+                    "error_type": type(error).__name__,
+                    "error_message": str(error),
+                    "elapsed_seconds": round(elapsed_after_timeout, 3),
+                }
+                break
+            if repaired is None:
+                termination_reason = "repair_provider_declined"
+                break
+            cleaned = deterministic_cleanup(
+                repaired,
+                task.design_top,
+                prompt=task.prompt,
+            ).source
+            preflight = check_candidate(
+                cleaned,
+                task.prompt,
+                task.design_top,
+                semantic_ir=semantic_ir,
+                check_reset_contract=True,
+                accepted_plan=accepted_plan,
+            )
+            preflight_errors = [
+                issue
+                for issue in preflight.to_dict().get("issues", [])
+                if issue.get("severity") == "error"
+            ]
+            preflight_repair = apply_deterministic_repairs(
+                cleaned,
+                failure={
+                    "stage": "static",
+                    "category": "static_check_failed",
+                    "diagnostics": [],
+                },
+                static_issues=preflight_errors,
+            )
+            preflight_metadata = {
+                "before": preflight.to_dict(),
+                "changed": preflight_repair.changed,
+                "transformations": list(preflight_repair.transformations),
+            }
+            after_preflight = preflight
+            if preflight_repair.changed:
+                cleaned = preflight_repair.source
+                after_preflight = check_candidate(
+                    cleaned,
+                    task.prompt,
+                    task.design_top,
+                    semantic_ir=semantic_ir,
+                    check_reset_contract=True,
+                    accepted_plan=accepted_plan,
+                )
+                preflight_metadata["after"] = after_preflight.to_dict()
+                preflight_source_file = (
+                    round_dir
+                    / f"model_repair_preflight_retry_{retry_index:02d}.sv"
+                )
+                preflight_source_file.write_text(cleaned, encoding="utf-8")
+            unresolved_preflight_errors = [
+                issue
+                for issue in after_preflight.to_dict().get("issues", [])
+                if issue.get("severity") == "error"
+            ]
+            preflight_metadata["unresolved_errors"] = unresolved_preflight_errors
+            preflight_json = json.dumps(
+                preflight_metadata, ensure_ascii=False, indent=2
+            )
+            (
+                round_dir
+                / f"model_repair_preflight_retry_{retry_index:02d}.json"
+            ).write_text(preflight_json, encoding="utf-8")
+            (round_dir / "model_repair_preflight.json").write_text(
+                preflight_json, encoding="utf-8"
+            )
+            if unresolved_preflight_errors and retry_index < config.max_duplicate_retries:
+                preflight_retries.append(
+                    {
+                        "retry_index": retry_index,
+                        "issues": unresolved_preflight_errors,
+                    }
+                )
+                retry_source = cleaned
+                retry_failure = {
+                    "stage": "static",
+                    "category": "static_check_failed",
+                    "diagnostics": [
+                        issue["message"] for issue in unresolved_preflight_errors
+                    ],
+                }
+                retry_static_issues = unresolved_preflight_errors
+                retry_knowledge = knowledge_base.retrieve(
+                    category="static_check_failed",
+                    diagnostics=[
+                        f"{issue['code']}: {issue['message']}"
+                        for issue in unresolved_preflight_errors
+                    ],
+                )
+                retry_reason = "preflight_static_failure"
+                continue
+            repaired_hash = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
+            if repaired_hash not in seen_hashes:
+                next_source = cleaned
+                break
+            duplicate_retries.append(
+                {"retry_index": retry_index, "sha256": repaired_hash}
+            )
+            retry_reason = "duplicate_candidate"
+
+        attempt["duplicate_retries"] = duplicate_retries
+        attempt["preflight_retries"] = preflight_retries
+        if next_source is None:
+            if termination_reason not in {
+                "total_timeout",
+                "model_timeout",
+                "repair_provider_declined",
+            }:
+                termination_reason = "duplicate_candidate_retries_exhausted"
+            attempt["next_action"] = "stop_" + termination_reason
+            (round_dir / "repair_context.json").write_text(
+                json.dumps(attempt, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            break
+        current_source = next_source
+        attempt["next_action"] = "model_repair"
+        (round_dir / "repair_context.json").write_text(
+            json.dumps(attempt, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    result = {
+        "task_id": task.task_id,
+        "passed": any(attempt["passed"] for attempt in attempts),
+        "termination_reason": termination_reason,
+        "rounds_completed": len(attempts),
+        "max_rounds": config.max_rounds,
+        "total_timeout_seconds": config.total_timeout_seconds,
+        "wall_time_seconds": round(time.monotonic() - started, 3),
+        "best_round": ledger.best_round,
+        "best_rank": ledger.best_rank,
+        "best_score": ledger.best_score,
+        "best_candidate_file": str((run_dir / "best_candidate.sv").resolve())
+        if ledger.best_round is not None
+        else None,
+        "behavioral_verification": next(
+            (attempt.get("behavioral_verification", "unverified") for attempt in attempts
+             if attempt["round_index"] == ledger.best_round),
+            "unverified",
+        ),
+        "attempts": attempts,
+    }
+    (run_dir / "agent_result.json").write_text(
+        json.dumps(result, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return result

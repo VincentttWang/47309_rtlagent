@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "track": "rtl",
+  "model": {
+    "name": "openai/gpt-oss-20b",
+    "source": "https://huggingface.co/openai/gpt-oss-20b",
+    "revision": null,
+    "quantization": "MXFP4",
+    "measured_vram_gb": null,
+    "finetuned": false,
+    "finetune_weights_url": null
+  },
+  "context": {
+    "max_model_len": 16384,
+    "max_output_tokens": 4096,
+    "rope_scaling": null
+  },
+  "serving": {
+    "backend": "vllm",
+    "version": "0.16.1.dev0+g89a77b108.d20260317.rocm721",
+    "start_command": "./serve/vllm.sh",
+    "port": 8000
+  },
+  "endpoints": {
+    "solve": "./run.sh",
+    "baseline": "./run_baseline.sh",
+    "http_port": 7860
+  },
+  "agent": {
+    "max_rounds": 4,
+    "tools": ["check_interface", "compile", "elaborate", "simulate", "synthesize", "knowledge_retrieve"],
+    "skills": ["rtl-module-interface-contract", "rtl-public-verification-repair", "vivado-diagnostic-retrieval", "rtl-semantic-planning"]
+  },
+  "submission_status": "development_not_ready",
+  "eda_development": {
+    "version": "2026.1",
+    "status": "adapter_unit_tested_live_regression_pending",
+    "final_environment": "verify_latest_official_rules"
+  },
+  "pending_evidence": ["pin_model_revision", "measure_total_vram_under_32gb", "pin_announced_base_image", "offline_linux_regression", "same_run_agent_baseline_comparison"],
+  "ross": {
+    "skills": "workflow_structure_adapted_not_runtime_injected",
+    "mcp": "not_integrated",
+    "knowledge": "local_project_diagnostics_only"
+  }
+}

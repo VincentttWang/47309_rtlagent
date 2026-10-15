@@ -29,6 +29,7 @@ standard_data/
 outputs/
 agent/outputs/
 runs/
+docs/rtlagent2026_official/
 docs/*REPORT*.md
 docs/*report*.md
 *eval_report*.json
@@ -42,6 +43,7 @@ checkpoint_*.json
 # ============================================================
 example/
 examples/
+teamwork/
 
 # ============================================================
 # 5. EDA 仿真与综合中间件（Vivado / xsim / iverilog）

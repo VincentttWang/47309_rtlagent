@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# FPGA_SocChina_2026 - 全局环境与契约配置
+# 严格遵守官方 rtlagent2026 最新技术契约与规范
+
+# 禁用 set -u，避免 AMD .settings64-Vitis.sh 中 MATLABPATH 未定义触发退出
+set -eo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# ==============================================================================
+# 1. Vivado 2026.1 Linux 官方工具链配置 (2026.1 版本在前，工具在后)
+# ==============================================================================
+export XILINX_ROOT="/tools/Xilinx"
+export XILINX_VIVADO="/tools/Xilinx/2026.1/Vivado"
+export XILINX_VITIS="/tools/Xilinx/2026.1/Vitis"
+
+if [ -f "$XILINX_VIVADO/settings64.sh" ]; then
+    # shellcheck disable=SC1090
+    source "$XILINX_VIVADO/settings64.sh"
+elif [ -f "$XILINX_ROOT/Vivado/2026.1/settings64.sh" ]; then
+    # shellcheck disable=SC1090
+    source "$XILINX_ROOT/Vivado/2026.1/settings64.sh"
+fi
+export PATH="$XILINX_VIVADO/bin:$PATH"
+
+# ==============================================================================
+# 2. 本地 Scratch 盘配置 (严禁在 /workspace NFS 盘上直接运行 Vivado)
+# ==============================================================================
+export EDA_TMP="/tmp/eda"
+mkdir -p "$EDA_TMP"
+chmod 777 "$EDA_TMP" 2>/dev/null || true
+
+# ==============================================================================
+# 3. 内部推理服务契约 (绑定 127.0.0.1:8000，严禁通过 rc-tunnel 对外暴露)
+# ==============================================================================
+export LLM_BASE_URL="http://127.0.0.1:8000/v1"
+export MODEL_NAME="${MODEL_NAME:-qwen3-14b-awq}"
+export LOCAL_LLM_API_KEY="none"
+
+# 持久化存储上的模型主目录 (挂载于 /workspace/models，开机免重复下载)
+export PERSISTENT_MODEL_DIR="/workspace/models"
+
+# ==============================================================================
+# 4. 赛事评测与投题接口契约 (暴露 127.0.0.1:7860，经 rc-tunnel 对外)
+# ==============================================================================
+# 官方发放的 Token，自测时可设为默认值
+export FPGACHINA_TOKEN="${FPGACHINA_TOKEN:-test_token_2026}"
+export TRACK="rtl"
+export FPGA_DEADLINE_S="360"
+
+# ==============================================================================
+# 5. Agent 控制流与 Python 路径
+# ==============================================================================
+export PYTHONPATH="$ROOT/agent:${PYTHONPATH:-}"
+export AGENT_MAX_ROUNDS="4"
+export AGENT_MAX_TOKENS="4096"
+export PLANNING_MAX_TOKENS="4096"
+
+echo "[*] 环境加载完毕: Vivado=$(which vivado 2>/dev/null || echo '未检测到，请确认镜像路径'), 模型后端=$LLM_BASE_URL, 临时盘=$EDA_TMP"

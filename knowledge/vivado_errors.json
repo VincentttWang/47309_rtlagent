@@ -1,0 +1,285 @@
+[
+  {
+    "entry_id": "public-rotation-counterexample",
+    "category": "functional_mismatch",
+    "stage": "simulate",
+    "patterns": ["SELFTEST_FAIL rotation"],
+    "summary": "An executed public rotation table check found a control or bit-mapping discrepancy.",
+    "guidance": [
+      "Use the printed old state, mode, load and expected/actual values to identify the first conflicting public mode. Trace old endpoint bits to their destinations; preservation of width or popcount alone does not prove direction or wraparound.",
+      "Re-derive selector encodings, load priority, hold modes and rotation distances from the public clauses. Do not borrow an equation from the initial plan merely because its semantic review accepted it. A compiler range correction must retain behavior, not just make a slice legal."
+    ]
+  },
+  {
+    "entry_id": "public-selective-storage-counterexample",
+    "category": "functional_mismatch",
+    "stage": "simulate",
+    "patterns": ["SELFTEST_FAIL per_bit_capture", "SELFTEST_FAIL enabled_slices"],
+    "summary": "An executed public test found a discrepancy in independently affected bits or storage slices.",
+    "guidance": [
+      "Trace the printed input, previous sample or enable mask and expected/actual values against the public clause for each affected destination. Do not turn a vector of per-bit events into one scalar condition that updates all bits.",
+      "Separate independent enable effects from priority selection. Check source and destination slices independently, simultaneous enables and preservation of disabled slices. Re-derive the mapping from the public text; no fixed width, bit order, transition direction or reset-history convention is supplied.",
+      "Repair through model generation, not a stored DUT. A failed model-written advisory test is not equivalent to this executed specification-derived evidence."
+    ]
+  },
+  {
+    "entry_id": "sv-mixed-replication-concatenation",
+    "category": "static_check_failed",
+    "stage": "static",
+    "patterns": ["mixed_replication_concatenation", "Malformed replication/concatenation"],
+    "summary": "A replication expression and a sibling concatenation item share an invalid brace level.",
+    "guidance": [
+      "Use an independently braced replication item inside the enclosing concatenation: {{N{fill}}, payload}. This is a syntax pattern, not a prescribed data mapping.",
+      "Re-derive fill count, total width, shift direction and source slices from the public specification. Repair only through model generation; do not substitute a stored DUT."
+    ]
+  },
+  {
+    "entry_id": "public-datapath-neighbor-counterexample",
+    "category": "functional_mismatch",
+    "stage": "simulate",
+    "patterns": ["SELFTEST_FAIL neighbor"],
+    "summary": "An executed public neighbor assertion found an index or boundary discrepancy.",
+    "guidance": [
+      "Derive the source index for each destination bit from the public left/right examples, not from the visual order of a concatenation. Verify both endpoints separately.",
+      "Preserve each separately specified zero boundary or wrap boundary; do not apply one output's boundary policy to all outputs."
+    ]
+  },
+  {
+    "entry_id": "public-datapath-shift-counterexample",
+    "category": "functional_mismatch",
+    "stage": "simulate",
+    "patterns": ["SELFTEST_FAIL arithmetic_shift"],
+    "summary": "An executed public shifter assertion found a data or control mismatch.",
+    "guidance": [
+      "Derive every shift from the pre-edge register and specified selector distance. Left shift discards high bits; arithmetic right shift repeats the old sign bit and requires a signed operand.",
+      "Preserve the public load-over-shift priority and disabled hold. Use the printed load, enable, selector and expected value to check the first causal transition, not an invented reset."
+    ]
+  },
+  {
+    "entry_id": "compact-plan-completion-boundary",
+    "category": "semantic_check_failed",
+    "stage": "planning",
+    "patterns": ["compact_plan_invalid_json", "compact_plan_truncated", "compact_plan_overlong"],
+    "summary": "No complete bounded final planning object is available.",
+    "guidance": [
+      "Return a complete replacement using the shared JSON schema. Use symbolic vector ranges and compact register update equations instead of repeated per-bit explanations.",
+      "Reasoning text and a partially emitted object are diagnostic artifacts, not an implementation plan. Do not copy them into RTL generation or invent omitted behavior.",
+      "Keep interface, old-state updates, output timing and public priorities explicit. Compression must preserve specified behavior; changing a token limit is not a semantic fix."
+    ]
+  },
+  {
+    "entry_id": "semantic-reset-control-separation",
+    "category": "semantic_check_failed",
+    "stage": "planning",
+    "patterns": ["semantic_reset_destination_conflict"],
+    "summary": "A transition under active reset disagrees with the dedicated semantic reset field.",
+    "guidance": [
+      "Derive reset polarity, timing and destination from the public specification; keep them in the dedicated reset field. Normal transitions apply outside reset assertion.",
+      "Remove only redundant reset-only rows that exactly repeat the stated reset behavior. Do not remove conflicting reset effects or infer a reset destination from an existing model plan.",
+      "After correcting reset representation, independently check single-event, simultaneous-event and no-event behavior in every applicable state. Reset correction does not prove event semantics correct."
+    ]
+  },
+  {
+    "entry_id": "semantic-transition-overlap-witness",
+    "category": "semantic_check_failed",
+    "stage": "planning",
+    "patterns": ["Unresolved transition overlap"],
+    "summary": "Two normal transitions can match the same input valuation but have different destinations.",
+    "guidance": [
+      "Use the reported source state and input witness to identify the exact overlapping rows. Re-read the public single-event and simultaneous-event clauses before editing guards or destinations.",
+      "Use mutually exclusive guards or an explicitly supported priority. Do not invent input mutual exclusion, task-specific destinations or a global toggle rule.",
+      "A corrected replacement must change the diagnosed behavior, not merely reword updates. Re-check previously valid states and no-event behavior."
+    ]
+  },
+  {
+    "entry_id": "rtl-public-packed-port-shape",
+    "category": "interface_mismatch",
+    "stage": "static",
+    "patterns": ["unpacked_port_for_bit_vector"],
+    "summary": "A public multi-bit vector port was declared as an unpacked array.",
+    "guidance": [
+      "Move the diagnosed bit range before the port identifier to preserve the stated packed vector width. Retain the port name, direction, operator and indexing behavior.",
+      "This applies only to the public bit-vector contract identified by the diagnostic; do not flatten an explicitly specified array or change unrelated ports."
+    ]
+  },
+  {
+    "entry_id": "vivado-operand-type-packed-vector",
+    "category": "compile_error",
+    "stage": "compile",
+    "patterns": ["illegal operand for operator", "cannot be applied to an unpacked array"],
+    "summary": "An operator is applied to an incompatible operand type; verify packed-vector versus unpacked-array declarations before changing the operation.",
+    "guidance": [
+      "Check the diagnosed operand declaration against the public port widths. A packed vector places its range before the signal name; an unpacked array places its range after it.",
+      "Bitwise/reduction arithmetic on a packed vector is not interchangeable with an unpacked-array operation. Preserve the required operator and bit mapping when repairing a declaration.",
+      "Do not assume every illegal-operand diagnostic is an array issue: inspect the actual type and operator, and make only the correction justified by the compiler and public interface."
+    ]
+  },
+  {
+    "entry_id": "rtl-explicit-asynchronous-reset-event",
+    "category": "static_check_failed",
+    "stage": "static",
+    "patterns": ["explicit_async_reset_event_mismatch"],
+    "summary": "A recognizable clocked block directly uses a public asynchronous reset but omits its activation edge or uses the wrong edge.",
+    "guidance": [
+      "Use only the public reset signal, timing and polarity: add its activation edge to the affected register process and retain the reset branch priority.",
+      "Do not add reset to unrelated history/datapath registers or invent unspecified reset values. Check between-clock reset assertion and the first post-reset sampling edge.",
+      "Keep the repair focused on the diagnosed public reset obligation; do not change unrelated state transitions merely to chase a grade."
+    ]
+  },
+  {
+    "entry_id": "rtl-zero-delay-always-loop",
+    "category": "static_check_failed",
+    "stage": "static",
+    "patterns": ["zero_delay_always_loop", "lock simulation at time zero", "potential always loop"],
+    "summary": "An always loop without an event, delay, or wait control repeatedly executes at simulation time zero and prevents the testbench from advancing.",
+    "guidance": [
+      "Use assign for a constant or purely continuous expression.",
+      "For combinational procedural logic use always_comb or always @(*); for sequential logic use an explicit clock edge."
+    ]
+  },
+  {
+    "entry_id": "rtl-constant-only-always-star",
+    "category": "functional_mismatch",
+    "stage": "simulate",
+    "patterns": ["constant_only_event_block", "empty sensitivity set"],
+    "summary": "A constant-only always @(*) block may never execute because it reads no signals and therefore has an empty inferred sensitivity set.",
+    "guidance": [
+      "Drive a constant output with a continuous assign statement, or use always_comb when a procedural block is genuinely required.",
+      "When switching to a continuous assignment, declare the output as a net-compatible output rather than a procedurally assigned reg."
+    ]
+  },
+  {
+    "entry_id": "vivado-timescale-mixed-modules",
+    "category": "timescale_mismatch",
+    "stage": "elaborate",
+    "patterns": ["doesn't have a timescale", "XSIM 43-4099"],
+    "summary": "Vivado rejects a design when only some Verilog modules declare a timescale.",
+    "guidance": [
+      "Read the testbench timescale and pass it as xelab --timescale for modules without a declaration.",
+      "Do not change functional RTL to repair this harness-level issue."
+    ]
+  },
+  {
+    "entry_id": "vivado-use-before-declaration-dumpvars",
+    "category": "compile_error",
+    "stage": "compile",
+    "patterns": ["used before its declaration", "dumpvars", "VRFC 10-3380"],
+    "summary": "An Icarus-oriented waveform call may reference a signal before Vivado sees its declaration.",
+    "guidance": [
+      "For evaluator adaptation, remove only waveform-only $dumpfile/$dumpvars calls and record the transformation.",
+      "Keep stimulus, comparisons, counters, and reference logic unchanged."
+    ]
+  },
+  {
+    "entry_id": "vivado-syntax-near-end",
+    "category": "compile_error",
+    "stage": "compile",
+    "patterns": ["syntax error near", "VRFC 10-4982"],
+    "summary": "Vivado found malformed SystemVerilog near the reported token or the preceding statement.",
+    "guidance": [
+      "Inspect the preceding assignment/declaration for a missing semicolon, bracket, or begin/end.",
+      "Make the smallest local edit and re-run compilation before simulation."
+    ]
+  },
+  {
+    "entry_id": "vivado-procedural-output-needs-variable",
+    "category": "compile_error",
+    "stage": "compile",
+    "patterns": ["procedural assignment to a non-register", "VRFC 10-1280", "left-hand side should be reg"],
+    "summary": "Vivado requires a signal assigned in always_comb/always_ff/always blocks to be declared as a variable rather than an implicit output net.",
+    "guidance": [
+      "For an ANSI SystemVerilog port assigned procedurally, declare it as output logic (or output reg for Verilog-style code).",
+      "Use exactly one driver: do not drive the same output from both an always block and a continuous assign."
+    ]
+  },
+  {
+    "entry_id": "rtl-single-driver-structure",
+    "category": "static_check_failed",
+    "stage": "static_or_elaborate",
+    "patterns": [
+      "mixed_assignment_drivers",
+      "multiple_continuous_drivers",
+      "generate_repeated_driver",
+      "invalid_for_header",
+      "declaration_after_statement",
+      "VRFC 10-9171",
+      "VRFC 10-3823",
+      "mixed concurrent and procedural assignments",
+      "multiple concurrent drivers"
+    ],
+    "summary": "A synthesizable RTL signal must have one well-defined driver; mixing assign with procedural assignment or expanding writes to one shared signal through generate creates concurrent drivers.",
+    "guidance": [
+      "Choose exactly one driving mechanism for each signal: one continuous assignment or one procedural block, never both.",
+      "A generate-for creates parallel hardware instances; do not use its iterations to update one shared accumulator or state variable.",
+      "For a combinational reduction, initialize and update one accumulator with blocking assignments inside one combinational process and one procedural loop.",
+      "Declare loop variables and local accumulators before executable statements, and use a standard for (initialization; condition; update) header."
+    ]
+  },
+  {
+    "entry_id": "rtl-loop-index-bounds",
+    "category": "static_check_failed",
+    "stage": "static",
+    "patterns": ["loop_index_out_of_range", "outside declared range"],
+    "summary": "A constant-bound loop indexes beyond a declared packed vector range.",
+    "guidance": [
+      "Derive loop limits from the public port width and visit only declared indices.",
+      "Check inclusive versus exclusive bounds so each valid element is covered exactly once."
+    ]
+  },
+  {
+    "entry_id": "vivado-variable-range-part-select",
+    "category": "compile_error",
+    "stage": "compile",
+    "patterns": ["is not a constant", "range must be bounded by constant expressions", "VRFC 10-2951", "VRFC 10-1775"],
+    "summary": "A Verilog [msb:lsb] part-select requires constant bounds even when its width is constant.",
+    "guidance": [
+      "Use an indexed part-select with a constant width, for example vector[base +: WIDTH] or vector[base -: WIDTH].",
+      "Preserve the original bit order when converting the range."
+    ]
+  },
+  {
+    "entry_id": "vivado-functional-mismatch",
+    "category": "functional_mismatch",
+    "stage": "simulate",
+    "patterns": ["Mismatches:\\s*[1-9]", "TEST_FAIL", "expected=.*actual="],
+    "summary": "The candidate compiles and elaborates but differs from the reference behavior.",
+    "guidance": [
+      "Preserve the exact interface and reconsider reset polarity, cycle latency, widths, signedness, and priority.",
+      "Use the first mismatch and affected output, not the whole raw simulator log."
+    ]
+  },
+  {
+    "entry_id": "vivado-force-not-synthesizable",
+    "category": "synthesis_error",
+    "stage": "synthesize",
+    "patterns": ["force not supported", "Synth 8-27"],
+    "summary": "force/release constructs are simulation features and cannot implement synthesizable RTL.",
+    "guidance": [
+      "Replace force/release with ordinary combinational or sequential assignments.",
+      "Keep testbench-only constructs outside the synthesizable TopModule."
+    ]
+  },
+  {
+    "entry_id": "rtl-branch-local-nba-dependency",
+    "category": "static_check_failed",
+    "stage": "static",
+    "patterns": ["branch_local_nonblocking_read_before_commit"],
+    "summary": "A branch-local computed variable is read before its scheduled nonblocking assignment commits.",
+    "guidance": [
+      "Trace declaration scope and RHS dependencies: <= schedules an update and subsequent reads still see the previous value.",
+      "Compute same-cycle intermediate values with blocking assignments before one nonblocking register commit; retain <= for real state and intentional pipelines.",
+      "Do not initialize an intermediate arbitrarily to hide X propagation or convert every sequential assignment to blocking."
+    ]
+  },
+  {
+    "entry_id": "compact-predicate-scope-consistency",
+    "category": "semantic_check_failed",
+    "stage": "planning",
+    "patterns": ["compact_plan_predicate_scope_conflict"],
+    "summary": "Concrete state guards contradict the plan's declared scope for an input predicate.",
+    "guidance": [
+      "Resolve the conflicting guard against public clauses, separating transaction-start detection from payload acceptance.",
+      "Change the actual transition condition, not just the boundary-check explanation; test payload values that do not satisfy the start predicate when public text permits them."
+    ]
+  }
+]

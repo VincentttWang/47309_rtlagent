@@ -1,0 +1,176 @@
+"""Official RTL single-task adapter; it never opens evaluator reference assets."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import tempfile
+import time
+from pathlib import Path
+
+from fpga_agent.agent import run_agent
+from fpga_agent.config import resolve_vivado_tools
+from fpga_agent.controller import ControllerConfig
+from fpga_agent.generation import GenerationConfig, has_complete_top_module
+from fpga_agent.knowledge import VivadoKnowledgeBase
+from fpga_agent.llm import OpenAICompatibleClient
+from fpga_agent.trace import record, trace_to
+from fpga_agent.verilog_eval import PublicRTLTask
+
+
+class TracedClient(OpenAICompatibleClient):
+    def __init__(self, *, deadline: float, **kwargs: object) -> None:
+        super().__init__(**kwargs)
+        self.deadline = deadline
+
+    def generate(self, **kwargs: object):
+        remaining = self.deadline - time.monotonic() - 2.0
+        if remaining <= 0:
+            record("llm", rc=1, error="request_deadline_exhausted")
+            raise TimeoutError("Official request deadline exhausted before model call")
+        requested = kwargs.get("timeout_seconds")
+        kwargs["timeout_seconds"] = min(
+            float(requested) if requested is not None else self.timeout_seconds,
+            remaining,
+        )
+        started = time.monotonic()
+        try:
+            response = super().generate(**kwargs)
+        except Exception as error:
+            record(
+                "llm", rc=1, elapsed_s=round(time.monotonic() - started, 3),
+                error=type(error).__name__, excerpt=str(error)[:2048],
+            )
+            raise
+        usage = response.usage or {}
+        record(
+            "llm", rc=0, model=response.model,
+            elapsed_s=round(time.monotonic() - started, 3),
+            tokens_in=usage.get("prompt_tokens"),
+            tokens_out=usage.get("completion_tokens"),
+            finish_reason=response.finish_reason,
+        )
+        return response
+
+
+def _integer(name: str, default: int) -> int:
+    return int(os.getenv(name, str(default)))
+
+
+def _seconds(name: str, default: float) -> float:
+    return float(os.getenv(name, str(default)))
+
+
+def solve(input_dir: Path, output_dir: Path) -> None:
+    """Read only the public prompt; write the two official output artifacts."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    solution_file = output_dir / "solution.v"
+    trace_file = output_dir / "trace.jsonl"
+    solution_file.write_text("", encoding="utf-8")
+    trace_file.write_text("", encoding="utf-8")
+    started = time.monotonic()
+    with trace_to(trace_file):
+        try:
+            prompt = (input_dir / "prompt.txt").read_text(encoding="utf-8")
+            if not prompt.strip():
+                raise ValueError("prompt.txt is empty")
+            interface_file = input_dir / "interface.txt"
+            if interface_file.is_file():
+                interface = interface_file.read_text(encoding="utf-8").strip()
+                if interface:
+                    prompt += "\n\nInterface:\n" + interface
+            model = os.environ["MODEL_NAME"]
+            if not model.strip():
+                raise ValueError("MODEL_NAME is empty")
+            deadline_s = _seconds("FPGA_DEADLINE_S", 360.0)
+            if deadline_s <= 5:
+                raise ValueError("FPGA_DEADLINE_S must exceed 5 seconds")
+            budget = deadline_s - 5.0
+            deadline = started + budget
+            task = PublicRTLTask(
+                task_id=os.getenv("FPGA_TASK_ID", input_dir.name),
+                prompt=prompt,
+                design_top="TopModule",
+                source="official/public-prompt",
+            )
+            vivado_root = os.getenv("XILINX_VIVADO")
+            vivado_bin = Path(vivado_root) / "bin" if vivado_root else None
+            tools = resolve_vivado_tools(vivado_bin)
+            knowledge = VivadoKnowledgeBase.from_json(
+                Path(__file__).parents[2] / "knowledge" / "vivado_errors.json"
+            )
+            client = TracedClient(
+                deadline=deadline,
+                base_url=os.getenv("LLM_BASE_URL", "http://127.0.0.1:8000/v1"),
+                api_key=os.getenv("LOCAL_LLM_API_KEY"),
+                timeout_seconds=min(_seconds("MODEL_TIMEOUT_S", 1800.0), budget),
+            )
+            generation = GenerationConfig(
+                model=model,
+                temperature=0.0,
+                top_p=0.01,
+                max_tokens=_integer("AGENT_MAX_TOKENS", 4096),
+                seed=0,
+                reasoning_effort="none",
+                reasoning_mode="adaptive",
+                read_routing="hybrid",
+                planning_effort="high",
+                planning_max_tokens=_integer("PLANNING_MAX_TOKENS", 4096),
+                planning_timeout_seconds=min(_seconds("PLANNING_TIMEOUT_S", 900.0), budget),
+                complexity_threshold=2,
+                self_test_enabled=True,
+                self_test_max_tokens=_integer("SELF_TEST_MAX_TOKENS", 4096),
+                self_test_timeout_seconds=min(_seconds("SELF_TEST_TIMEOUT_S", 300.0), budget),
+            )
+            controller = ControllerConfig(
+                max_rounds=_integer("AGENT_MAX_ROUNDS", 4),
+                total_timeout_seconds=budget,
+                compile_timeout_seconds=min(_seconds("COMPILE_TIMEOUT_S", 180.0), budget),
+                simulation_timeout_seconds=min(_seconds("SIMULATION_TIMEOUT_S", 180.0), budget),
+                synthesis_timeout_seconds=min(_seconds("SYNTHESIS_TIMEOUT_S", 600.0), budget),
+                part="xczu3eg-sbva484-1-e",
+                clock_period_ns=5.0,
+                max_duplicate_retries=2,
+            )
+            scratch_root = Path(os.getenv("EDA_TMP", tempfile.gettempdir()))
+            scratch_root.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="rtl-agent-", dir=scratch_root) as scratch:
+                run_dir = Path(scratch)
+                result = None
+                try:
+                    result = run_agent(
+                        task=task, run_dir=run_dir, tools=tools, client=client,
+                        generation_config=generation, controller_config=controller,
+                        knowledge_base=knowledge,
+                    )
+                finally:
+                    candidate = result.get("final_rtl_file") if result else None
+                    if candidate is None:
+                        initial = run_dir / "initial_generation" / "candidate.sv"
+                        if initial.is_file():
+                            candidate = str(initial)
+                    if candidate:
+                        rtl = Path(candidate).read_text(encoding="utf-8")
+                        if has_complete_top_module(rtl, "TopModule"):
+                            solution_file.write_text(rtl, encoding="utf-8")
+                record(
+                    "agent_result", rc=0, passed=result.get("passed"),
+                    termination_reason=result.get("termination_reason"),
+                    solution_bytes=solution_file.stat().st_size,
+                )
+        except Exception as error:
+            record("agent_error", rc=1, error=type(error).__name__, excerpt=str(error)[:2048])
+            # The official protocol represents an unsolved task with an empty file.
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Official RTL single-task entry")
+    parser.add_argument("input_dir", type=Path)
+    parser.add_argument("output_dir", type=Path)
+    args = parser.parse_args(argv)
+    solve(args.input_dir, args.output_dir)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
