@@ -1,5 +1,11 @@
 # 03. 模型更换与智能体深度定制指南 (Customization & Dev Guide)
 
+> [!NOTE]
+> **历史阶段归档提示 (Historical Archive)**：  
+> 本手册记录的是 2026 年 9 月早期在 Windows 本地环境下修改 `agent/` 目录中旧版架构的指导说明。  
+> **当前竞赛官方基线模型已锁定为 `openai/gpt-oss-20b` (MXFP4)**：  
+> 👉 **模型切换与运行时参数配置请查阅：[GPT-OSS 20B 切换与显存配置说明](gptoss_switch_20261015.md)** 与 **[官方服务器全链路移植手册](04_SERVER_END_TO_END_MIGRATION_AND_VERIFICATION.md)**。
+
 本文档面向进行算法迭代、Prompt 调优以及需要更换底座大模型的团队成员。
 
 ---

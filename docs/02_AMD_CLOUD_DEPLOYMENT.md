@@ -1,5 +1,11 @@
 # 02. AMD Radeon Cloud 云端 32GB 单卡部署手册 (Cloud Deployment)
 
+> [!NOTE]
+> **历史阶段归档提示 (Historical Archive)**：  
+> 本手册记录的是 2026 年 9 月早期平台未支持持久卷时的临时装配方案与 Qwen-32B AWQ 部署经验。  
+> **当前平台已支持 `/workspace` PVC 持久卷挂载与 `gpt-oss-20b` (MXFP4) 官方基线**：  
+> 👉 **最新全链路实操总手册请参阅：[04. 官方服务器全链路移植、持久化部署与验证规范手册](04_SERVER_END_TO_END_MIGRATION_AND_VERIFICATION.md)**。
+
 本文档面向团队成员，详细记录如何在 **AMD Radeon Cloud**（ROCm 算力平台）上部署 32B 大模型推理引擎，并通过加密 SSH 端口隧道与本地开发机联通。
 
 ---

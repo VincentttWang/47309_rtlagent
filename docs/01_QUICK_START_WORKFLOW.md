@@ -1,5 +1,11 @@
 # 01. 本地-云端联动实操工作流手册 (Quick Start & Workflow)
 
+> [!NOTE]
+> **历史阶段归档提示 (Historical Archive)**：  
+> 本手册记录的是 2026 年 9 月团队早期在 Windows 本地 + SSH 端口转发 + Qwen-32B AWQ 阶段的实验探索。  
+> **当前比赛统一运行规范请以最新云端直跑为准**：  
+> 👉 **主手册请参阅：[04. 官方服务器全链路移植、持久化部署与验证规范手册](04_SERVER_END_TO_END_MIGRATION_AND_VERIFICATION.md)**，环境已完全统一在 AMD Radeon Cloud Linux 实例（`/workspace` 永久卷 + `gpt-oss-20b` MXFP4 + 原生 Vivado 2026.1）。
+
 > **核心架构理念**：
 > * **云端（AMD Radeon 32GB 单卡）**：充当“算力推理大脑”，通过 vLLM 高速并发推演 Verilog 代码，通过原生安全的 **SSH 端口隧道**直连本地；
 > * **本地（Windows 工作站）**：充当“验证执行官”，本地脱网运行已安装的 **Vivado 2026.1** 执行 **Level 1 语法细化 ➜ Level 2 逐拍波形仿真 ➜ Level 3 芯片网表综合**；
