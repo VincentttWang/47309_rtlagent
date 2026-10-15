@@ -42,7 +42,7 @@
 ```
 /
 ├── workspace/                     <--- 【永久存储 PVC，跨开机持久保留】
-│   ├── FPGA-Agent/               <--- 参赛方案核心工程代码
+│   ├── FPGA_SocChina_2026/       <--- 参赛方案核心工程代码 (已克隆就绪)
 │   └── models/                   <--- 预下载的大模型权重 (永久保留，开机无需再下载！)
 │       ├── Qwen2.5-Coder-14B-Instruct-AWQ/
 │       └── Qwen2.5-Coder-32B-Instruct-Q4_K_M.gguf
@@ -59,19 +59,18 @@
 
 ## 三、 第一步：工作区代码与环境配置
 
-### 1. 同步代码至服务器永久存储
-在服务器 JupyterLab 终端中，克隆或同步主仓库代码到 `/workspace/FPGA-Agent/`：
+### 1. 确认工作区代码就绪
+在服务器 JupyterLab 终端中，代码已经克隆在 `/workspace/FPGA_SocChina_2026/`：
 
 ```bash
-mkdir -p /workspace/FPGA-Agent
-cd /workspace/FPGA-Agent
-# (通过 git clone 或 scp 上传整个仓库内容)
+cd /workspace/FPGA_SocChina_2026
+ls -la
 ```
 
 ### 2. 清理 Windows 换行符与权限赋权
 Windows 上编辑的文本文件可能带有 `\r`（CRLF），在 Linux 执行会报语法错误，必须清洗：
 ```bash
-cd /workspace/FPGA-Agent
+cd /workspace/FPGA_SocChina_2026
 sed -i 's/\r$//' env.sh run.sh run_baseline.sh serve/*.sh
 chmod +x env.sh run.sh run_baseline.sh serve/*.sh
 ```
@@ -79,7 +78,8 @@ chmod +x env.sh run.sh run_baseline.sh serve/*.sh
 ### 3. 加载环境总控文件
 每次进入终端或调试前，执行一次 `source env.sh`：
 ```bash
-source /workspace/FPGA-Agent/env.sh
+cd /workspace/FPGA_SocChina_2026
+source env.sh
 ```
 终端将自动打印：
 ```text
@@ -129,7 +129,7 @@ python3 -c "import modelscope; modelscope.snapshot_download('Qwen/Qwen2.5-Coder-
 ### 1. 启动并测试常驻推理服务
 在终端执行：
 ```bash
-cd /workspace/FPGA-Agent
+cd /workspace/FPGA_SocChina_2026
 ./serve/start.sh
 ```
 * 脚本会自动检查 8000 端口服务状态；
@@ -150,7 +150,7 @@ curl http://127.0.0.1:8000/v1/models
 ### 阶段 1：Vivado 2026.1 本地编译/仿真冒烟测试
 验证服务器上的 AMD 工具链许可与组件无故障：
 ```bash
-source /workspace/FPGA-Agent/env.sh
+source /workspace/FPGA_SocChina_2026/env.sh
 
 # 检查可执行命令
 which xvlog xelab xsim vivado
@@ -162,7 +162,7 @@ vivado -version
 
 ### 阶段 2：单题官方 Baseline 验证 (直接直出)
 ```bash
-source /workspace/FPGA-Agent/env.sh
+source /workspace/FPGA_SocChina_2026/env.sh
 mkdir -p /tmp/test_out_baseline
 
 ./run_baseline.sh docs/rtlagent2026_official/tasks/ex01_popcount8 /tmp/test_out_baseline
@@ -175,7 +175,7 @@ head -n 20 /tmp/test_out_baseline/solution.v
 ### 阶段 3：单题完整 Agent 验证 (混合读题 + 闭环自修复)
 这是检验 WYH 移植核心是否生效的最关键一步：
 ```bash
-source /workspace/FPGA-Agent/env.sh
+source /workspace/FPGA_SocChina_2026/env.sh
 mkdir -p /tmp/test_out_agent
 
 ./run.sh docs/rtlagent2026_official/tasks/ex01_popcount8 /tmp/test_out_agent
@@ -193,7 +193,7 @@ cat /tmp/test_out_agent/trace.jsonl
 ### 阶段 4：官方 Selftest 评测沙箱验证
 官方提供了标准自测脚本，通过逐拍比对和综合来判定是否能达到 **Level 3 满分**：
 ```bash
-cd /workspace/FPGA-Agent/docs/rtlagent2026_official/selftest
+cd /workspace/FPGA_SocChina_2026/docs/rtlagent2026_official/selftest
 bash run_selftest.sh
 ```
 观察终端输出，确认样例题目完成：
@@ -209,7 +209,7 @@ bash run_selftest.sh
 
 ### 1. 启动 7860 投题接收服务
 ```bash
-cd /workspace/FPGA-Agent
+cd /workspace/FPGA_SocChina_2026
 source env.sh
 
 # 启动官方投题服务 (守 127.0.0.1:7860)
@@ -279,7 +279,7 @@ env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
 WYH 编写的 [`scripts/package_official.py`](file:///c:/Users/14437/Desktop/FPGA_SocChina_2026/scripts/package_official.py) 会强制校验 `baseline.py` 和 `run_baseline.sh` 的官方哈希，剔除所有临时缓存与日志：
 
 ```bash
-cd /workspace/FPGA-Agent
+cd /workspace/FPGA_SocChina_2026
 python3 scripts/package_official.py --team-name <你的队伍编号> --out /workspace/dist
 ```
 * 输出产物为 `/workspace/dist/<你的队伍编号>-agent/`；
