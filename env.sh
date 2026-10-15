@@ -33,7 +33,14 @@ chmod 777 "$EDA_TMP" 2>/dev/null || true
 # 3. 内部推理服务契约 (绑定 127.0.0.1:8000，严禁通过 rc-tunnel 对外暴露)
 # ==============================================================================
 export LLM_BASE_URL="http://127.0.0.1:8000/v1"
-export MODEL_NAME="${MODEL_NAME:-qwen3-14b-awq}"
+export MODEL_PROFILE="${MODEL_PROFILE:-gptoss}"
+if [ "$MODEL_PROFILE" = awq ]; then
+    export MODEL_NAME="${MODEL_NAME:-qwen3-14b-awq}"
+    export MODEL_DIR="${MODEL_DIR:-/workspace/models/qwen3-14b-awq}"
+else
+    export MODEL_NAME="${MODEL_NAME:-gpt-oss-20b}"
+    export MODEL_DIR="${MODEL_DIR:-/workspace/models/gpt-oss-20b}"
+fi
 export LOCAL_LLM_API_KEY="none"
 
 # 持久化存储上的模型主目录 (挂载于 /workspace/models，开机免重复下载)

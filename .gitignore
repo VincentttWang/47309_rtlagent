@@ -29,7 +29,6 @@ standard_data/
 outputs/
 agent/outputs/
 runs/
-docs/rtlagent2026_official/
 docs/*REPORT*.md
 docs/*report*.md
 *eval_report*.json
