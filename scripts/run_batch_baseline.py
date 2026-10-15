@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Batch runner for official competition Baseline across all 145 valid VerilogEval tasks.
+"""Batch runner for official competition Baseline / Agent across all 145 valid VerilogEval tasks.
 
 Features:
 1. Automatically detects and imports dataset_spec-to-rtl using official veval_import.py.
 2. Filters out the 11 flawed/inconsistent tasks explicitly documented in official selftest/README.md.
-3. Calls untouched official run_baseline.sh for each task (strict SHA-256 compliance).
+3. Calls untouched official run_baseline.sh or run.sh for each task.
 4. Supports auto-resume: skips already completed non-empty solutions on restart.
 5. Emits structured progress, timing, and an aggregated summary.json.
 """
@@ -85,18 +85,20 @@ def prepare_tasks(repo_root: Path, tasks_dir: Path) -> list[Path]:
     return valid_tasks
 
 
-def run_batch_baseline(repo_root: Path, tasks: list[Path], output_dir: Path, limit: int | None = None) -> None:
-    """Run baseline.py sequentially across all valid tasks."""
-    baseline_script = repo_root / "run_baseline.sh"
-    if not baseline_script.is_file():
-        raise FileNotFoundError(f"找不到基线启动脚本: {baseline_script}")
+def run_batch(repo_root: Path, tasks: list[Path], output_dir: Path, mode: str = "baseline", limit: int | None = None) -> None:
+    """Run baseline or agent sequentially across all valid tasks."""
+    runner_script = repo_root / ("run.sh" if mode == "agent" else "run_baseline.sh")
+    if not runner_script.is_file():
+        raise FileNotFoundError(f"找不到启动脚本: {runner_script}")
 
     output_dir.mkdir(parents=True, exist_ok=True)
     target_tasks = tasks[:limit] if limit else tasks
     total = len(target_tasks)
+    mode_title = "智能体 (Agent)" if mode == "agent" else "基线 (Baseline)"
 
     print(f"\n{'='*70}")
-    print(f" 开始批量运行官方 Baseline (共 {total} 道题)")
+    print(f" 🚀 开始批量运行官方 {mode_title} (共 {total} 道题)")
+    print(f" 启动入口: {runner_script.resolve()}")
     print(f" 输出目录: {output_dir.resolve()}")
     print(f"{'='*70}\n")
 
@@ -129,7 +131,7 @@ def run_batch_baseline(repo_root: Path, tasks: list[Path], output_dir: Path, lim
 
         with open(log_file, "w", encoding="utf-8") as lf:
             proc = subprocess.run(
-                [str(baseline_script), str(task_dir), str(task_out)],
+                [str(runner_script), str(task_dir), str(task_out)],
                 cwd=str(repo_root),
                 stdout=lf,
                 stderr=subprocess.STDOUT,
@@ -160,6 +162,7 @@ def run_batch_baseline(repo_root: Path, tasks: list[Path], output_dir: Path, lim
 
     summary = {
         "benchmark": "VerilogEval-v2-145",
+        "mode": mode,
         "total_tasks": total,
         "completed_solutions": len(valid_results),
         "skipped_resumed": skipped_count,
@@ -173,7 +176,7 @@ def run_batch_baseline(repo_root: Path, tasks: list[Path], output_dir: Path, lim
     summary_file.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
 
     print(f"\n{'='*70}")
-    print(f" 批量 Baseline 运行完成！")
+    print(f" 批量 {mode_title} 运行完成！")
     print(f" - 总题数: {total} 道 (已成功产出解: {len(valid_results)}/{total})")
     print(f" - 总耗时: {total_elapsed} 秒")
     print(f" - 汇总文件已保存至: {summary_file}")
@@ -181,18 +184,22 @@ def run_batch_baseline(repo_root: Path, tasks: list[Path], output_dir: Path, lim
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Batch baseline runner for 145 official tasks")
+    parser = argparse.ArgumentParser(description="Batch runner for 145 official tasks (baseline or agent)")
+    parser.add_argument("--mode", choices=["baseline", "agent"], default="baseline", help="Run mode: baseline or agent (default: baseline)")
     parser.add_argument("--tasks-dir", type=Path, default=None, help="Directory containing converted tasks (default: tasks_veval)")
-    parser.add_argument("--output-dir", type=Path, default=Path("runs/baseline_all"), help="Output directory")
+    parser.add_argument("--output-dir", type=Path, default=None, help="Output directory (default: runs/<mode>_all)")
     parser.add_argument("--limit", type=int, default=None, help="Run only the first N tasks (for quick test)")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parents[1]
     tasks_dir = args.tasks_dir or (repo_root / "tasks_veval")
-    output_dir = args.output_dir if args.output_dir.is_absolute() else (repo_root / args.output_dir)
+    if args.output_dir:
+        output_dir = args.output_dir if args.output_dir.is_absolute() else (repo_root / args.output_dir)
+    else:
+        output_dir = repo_root / "runs" / f"{args.mode}_all"
 
     tasks = prepare_tasks(repo_root, tasks_dir)
-    run_batch_baseline(repo_root, tasks, output_dir, limit=args.limit)
+    run_batch(repo_root, tasks, output_dir, mode=args.mode, limit=args.limit)
     return 0
 
 
