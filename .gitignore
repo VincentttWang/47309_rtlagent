@@ -31,6 +31,7 @@ agent/outputs/
 runs/
 docs/*REPORT*.md
 docs/*report*.md
+!docs/EXPERIMENT_REPORT.md
 *eval_report*.json
 *checkpoint*.json
 eval_report_*.json
