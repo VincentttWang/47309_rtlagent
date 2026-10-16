@@ -20,7 +20,7 @@ Write-Host "Uploaded and verified. No service restarted and no test launched."
 Write-Host "NEW_CODE_DIR=$remoteCode"
 Write-Host "Run only after the old generation AND grading jobs have finished:"
 $outputDir = '/workspace/FPGA_SocChina_2026/runs/WYH_agent'
-$launch = "cd '$remoteCode' && source ./env.sh && mkdir '$outputDir' && exec python3 -u auto_agent_pipeline.py --tasks-dir '/workspace/FPGA_SocChina_2026/tasks_veval' --output-dir '$outputDir' --workers 8"
+$launch = "cd '$remoteCode' && source ./env.sh && mkdir '$outputDir' && exec python3 -u scripts/bench.py --mode agent --all --grade --stream --tasks-dir '/workspace/FPGA_SocChina_2026/tasks_veval' --output-dir '$outputDir' --workers 8"
 Write-Host "Uses the existing captain pipeline: generation and parallel grading overlap (8 workers)."
 Write-Host "If $outputDir already exists, mkdir refuses it and the test does not start."
 Write-Host "nohup bash -c `"$launch`" > '$remoteCode/launch.log' 2>&1 < /dev/null &"

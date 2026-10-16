@@ -27,11 +27,11 @@
     - 评测全量 145 题（含 L3 综合）总耗时可由 1.5 小时骤降至 **10~15 分钟**！
 - **使用命令**：
   ```bash
-  # 批量快速并发评测
-  python3 scripts/grade_solutions.py --tasks-dir tasks_veval --solutions-dir runs/baseline_all --workers 8
+  # 批量快速并发评测已有结果
+  python3 scripts/bench.py --grade-only runs/baseline_all --workers 8
 
-  # 流水线并发监听
-  python3 scripts/watch_and_grade.py --tasks-dir tasks_veval --solutions-dir runs/baseline_all --workers 8
+  # 或生成同时流式并发判级 (生成一道立即判级一道)
+  python3 scripts/bench.py --mode baseline --all --grade --stream --workers 8
   ```
 
 ---
@@ -50,7 +50,7 @@
 - **方案 1：命令链式自动关机**（推荐）：
   任务跑完后自动关机停止计费：
   ```bash
-  bash scripts/run_batch_baseline.sh && poweroff
+  python3 scripts/bench.py --mode baseline --all --grade && poweroff
   ```
 - **方案 2：定时强制关机**：
   例如设置 3 小时后自动关机：

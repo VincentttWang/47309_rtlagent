@@ -51,9 +51,8 @@ AMD Radeon Cloud 实例具备网络持久化能力，全栈目录划分如下：
 │   │   ├── env.sh                <--- 环境统一总控 (Vivado/LLM_BASE_URL/EDA_TMP)
 │   │   ├── run.sh                <--- 官方 Agent 单题入口
 │   │   ├── run_baseline.sh       <--- 官方 Baseline 单题入口
-│   │   ├── auto_agent_pipeline.py<--- 自动化流水线总调度 (等待基线/启动Agent/并发评测)
 │   │   ├── serve/                <--- 推理服务启动脚本 (start.sh, vllm.sh)
-│   │   ├── scripts/              <--- 并行评测、报告导出与批量执行套件
+│   │   ├── scripts/              <--- 统一流水线 (bench.py)、8进程判级与报告导出套件
 │   │   └── tools/                <--- 辅助运维与自动抢占工具集
 │   │
 │   ├── Xilinx.lic                <--- 【核心】Vivado 2026.1 节点锁定许可证
@@ -194,13 +193,13 @@ curl -s http://127.0.0.1:8000/v1/chat/completions \
 
 官方基线用于确立对照组成绩。在全量有效题集（排除官方确认缺陷的 11 道题目，共 145 题）上执行：
 
-### 1. 运行单线程批量 Baseline 生成
+### 1. 运行批量 Baseline 生成与 8 进程并发判级
 ```bash
 cd /workspace/FPGA_SocChina_2026
 source env.sh
 
-# 启动批量直出（断点续跑，默认输出至 runs/baseline_all/）
-bash scripts/run_batch_baseline.sh
+# 统一运行器：批量直出 145 题并开启 8 进程极速判级 (默认输出至 runs/baseline_all/)
+python3 scripts/bench.py --mode baseline --all --grade --workers 8
 ```
 
 ### 2. 基线测试基准成绩（已完全实测验证）
@@ -224,16 +223,22 @@ bash scripts/run_batch_baseline.sh
 - **后续负责 Agent 同学可参考的耗时优化建议**：
   - 若实测遇到复杂题自修复耗时逼近 360 秒红线，可评估微调自修复轮数（如 `AGENT_MAX_ROUNDS=2`）和精简思考 Token 预算（如 `AGENT_MAX_TOKENS=2048`），在维持高 L3 通过率的前提下缩短平均运行时间，从而提升代价项得分。
 
-### 2. 启动全自动流水线接力
-无需人工等待 Baseline，直接启动自动化接力脚本：
+### 2. 启动统一运行器 (按需选择单题或全量)
+通过 `scripts/bench.py` 灵活调度 Agent：
 ```bash
 cd /workspace/FPGA_SocChina_2026
 source env.sh
 
-# 后台启动全自动流水线：等待 Baseline 完成 -> 自动启动 Agent 生成 -> 伴随 8 线程实时判级
-nohup bash scripts/run_agent_after_baseline.sh > /tmp/agent_pipeline.log 2>&1 &
+# 模式 A：单题验证 (例如测试第 38 题并立即用 Vivado 判级)
+python3 scripts/bench.py --mode agent --task 38 --grade
 
-# 实时查看接力进度
+# 模式 B：全量 145 题 + 边生成边流式实时判级
+nohup python3 scripts/bench.py --mode agent --all --grade --stream --workers 8 > /tmp/agent_pipeline.log 2>&1 &
+
+# 模式 C：全自动无人值守闭环流水线 (等待 Baseline -> 运行 Agent -> 实时评测 -> 导出终局对比报告)
+nohup python3 scripts/bench.py --mode auto --workers 8 > /tmp/bench_auto.log 2>&1 &
+
+# 实时查看进度日志
 tail -f /tmp/agent_pipeline.log
 ```
 

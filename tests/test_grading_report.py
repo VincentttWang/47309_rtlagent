@@ -126,50 +126,34 @@ def test_batch_grader_counts_missing_outputs_instead_of_dropping_them(tmp_path, 
     assert r["task_ids"] == ["one", "two"] and r["pass_at_1_mean"] == .5
 
 
-def test_live_watcher_adds_zeros_only_after_generation_stops(tmp_path, monkeypatch):
-    import scripts.watch_and_grade as watcher
+def test_bench_uses_full_scope_accounting(tmp_path, monkeypatch):
+    from scripts import bench
     tasks, solutions = make_tasks(tmp_path, ["one", "two"])
-    active = iter([True, False])
-    monkeypatch.setattr(watcher, "is_generator_running", lambda: next(active, False))
-    original_sleep = time.sleep
-    def sleep(_):
-        (solutions / "one.v").write_text("module TopModule; endmodule")
-        original_sleep(.001)
-    monkeypatch.setattr(watcher, "time", SimpleNamespace(time=time.time, sleep=sleep))
-    monkeypatch.setattr(watcher, "judge", lambda **kwargs: result("one", 3))
-    r = watcher.watch_and_grade(tasks, solutions, idle_exit_seconds=0, poll_interval=.001, workers=1)
+    (solutions / "one.v").write_text("module TopModule; endmodule")
+    monkeypatch.setattr(bench, "grade_task_single", lambda *args: result("one", 3))
+    r = bench.grade_selected_tasks(sorted(tasks.iterdir()), solutions, 1, 10, "agent")
     assert r["pass_at_1_mean"] == .5 and r["empty_solution_task_ids"] == ["two"]
 
 
-def test_live_resume_does_not_hide_regenerated_solution_with_old_empty_record(tmp_path, monkeypatch):
-    import scripts.watch_and_grade as watcher
+def test_bench_resume_regrades_instead_of_using_stale_empty_record(tmp_path, monkeypatch):
+    from scripts import bench
     tasks, solutions = make_tasks(tmp_path, ["one"])
     build_report(["one"], [], solutions, results_dir=solutions / "grading/results", mode="agent")
     (solutions / "one.v").write_text("module TopModule; endmodule")
-    monkeypatch.setattr(watcher, "is_generator_running", lambda: False)
-    monkeypatch.setattr(watcher, "judge", lambda **kwargs: result("one", 3))
-    r = watcher.watch_and_grade(tasks, solutions, mode_name="agent", idle_exit_seconds=0, workers=1)
+    monkeypatch.setattr(bench, "grade_task_single", lambda *args: result("one", 3))
+    r = bench.grade_selected_tasks(list(tasks.iterdir()), solutions, 1, 10, "agent")
     assert r["pass_at_1_mean"] == 1 and r["empty_solution_count"] == 0
 
 
-def test_agent_pipeline_uses_same_full_scope_accounting(tmp_path, monkeypatch):
-    import auto_agent_pipeline as pipeline
+def test_bench_selected_scope_does_not_grade_other_tasks(tmp_path, monkeypatch):
+    from scripts import bench
     tasks, solutions = make_tasks(tmp_path, ["one", "two"])
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    (repo / "run.sh").write_text("#!/bin/sh\n")
-    monkeypatch.setattr(pipeline, "REPO_ROOT", repo)
-    monkeypatch.setattr(pipeline, "is_baseline_generating", lambda: False)
-    monkeypatch.setattr(pipeline, "run_agent_generator", lambda tasks, out, script:
-                        (out / "one" / "solution.v").write_text("module TopModule; endmodule"))
-    (solutions / "one").mkdir()
-    monkeypatch.setattr(pipeline, "judge", lambda *args: result("one", 3))
-    original_sleep = time.sleep
-    clock = [0]
-    def now():
-        clock[0] += 60
-        return clock[0]
-    monkeypatch.setattr(pipeline, "time", SimpleNamespace(time=now, sleep=lambda _: original_sleep(.001)))
-    pipeline.run_pipeline(tasks, solutions, workers=1)
-    r = json.loads((solutions / "grading/grade_report.json").read_text())
-    assert r["pass_at_1_mean"] == .5 and r["tasks_total"] == 2
+    (solutions / "one.v").write_text("module TopModule; endmodule")
+    (solutions / "two.v").write_text("module TopModule; endmodule")
+    calls = []
+    def judge(task, *args):
+        calls.append(task.name)
+        return result(task.name, 3)
+    monkeypatch.setattr(bench, "grade_task_single", judge)
+    r = bench.grade_selected_tasks([tasks / "one"], solutions, 1, 10, "agent")
+    assert calls == ["one"] and r["task_ids"] == ["one"]

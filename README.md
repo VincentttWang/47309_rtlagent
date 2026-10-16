@@ -88,7 +88,6 @@ FPGA_SocChina_2026/
 ├── run.sh                     # 官方评测单题入口 (智能体模式: 解题 -> 验证 -> 自修复)
 ├── run_baseline.sh            # 官方评测单题入口 (基线直出模式: 与官方 commit 9df1767 严格一致)
 ├── baseline.py                # 官方基线求解器源码 (严格保真)
-├── auto_agent_pipeline.py     # 全自动化流水线总调度 (等待基线/启动Agent/并发评测)
 ├── manifest.json              # 官方交付清单元数据 (模型/量化/端点/技能规范)
 ├── REPORT.md                  # 官方技术报告规范开发稿 (12节完整框架)
 ├── env.sh                     # 运行环境统一初始化脚本 (Vivado路径/后端URL/临时盘)
@@ -102,12 +101,11 @@ FPGA_SocChina_2026/
 ├── tools/                     # 自动化辅助工具箱
 │   └── amd_cloud_autolaunch/  # AMD 云端算力无人值守抢占助手 (油猴脚本+使用文档)
 │
-├── scripts/                   # 自动化运维、批量测试与并行评测核心工具
-│   ├── run_agent_after_baseline.sh # 基线生成后自动触发 Agent 生成与实时判级
-│   ├── run_batch_baseline.sh  # 全量 145 题断点续跑批处理
+├── scripts/                   # 自动化运维、批量测试与统一评测核心工具
+│   ├── bench.py               # 🚀 统一流水线总控 CLI (Baseline/Agent、单题/批量、实时评测与报告)
 │   ├── grade_solutions.py     # 8 进程并行极速批量判级器
-│   ├── watch_and_grade.py     # 流水线实时监听并发判级器 (生成即判级)
-│   ├── summarize_official_baseline.py # 官方成绩汇总与增益计算器
+│   ├── export_experiment_report.py # 官方增益计算与 Markdown 实验报告导出器
+│   ├── summarize_official_baseline.py # 官方成绩汇总工具
 │   ├── run_official_selftest.sh # 官方自测套件验证入口
 │   └── package_official.py    # 参赛产物标准化打包器
 │
@@ -173,34 +171,47 @@ python3 docs/rtlagent2026_official/selftest/judge.py \
 curl -s http://127.0.0.1:8000/v1/models | jq .
 ```
 
-### 阶段 4：Baseline 基准生成与评测
-```bash
-# 批量运行 145 道全量基线题目 (断点续跑)
-bash scripts/run_batch_baseline.sh
+### 阶段 4：统一流水线运行器 (`scripts/bench.py`)
 
-# 对生成的 baseline 产物开启 8 进程极速判级 (10~15分钟完成)
-python3 scripts/grade_solutions.py \
-    --tasks-dir tasks_veval \
-    --solutions-dir runs/baseline_all \
-    --workers 8
+仓库提供功能统一、参数灵活的评测与运行总控脚本 `scripts/bench.py`，支持按需切换 **基线/智能体**、**全量145题/单题/区间** 以及 **生成+并发判级+报告导出**：
+
+```bash
+# -------------------------------------------------------------
+# 场景 1：Baseline 一键批量生成全量 145 题 + 8 进程并发判级 (极速 10~15 分钟)
+# -------------------------------------------------------------
+python3 scripts/bench.py --mode baseline --all --grade --workers 8
+
+# -------------------------------------------------------------
+# 场景 2：Agent 单题生成 + 立即官方 Vivado 判级 (例如验证第 38 题)
+# -------------------------------------------------------------
+# 支持输入题号 (如 38)、完整题名或路径 (如 tasks/ex01_popcount8)
+python3 scripts/bench.py --mode agent --task 38 --grade
+
+# -------------------------------------------------------------
+# 场景 3：Agent 批量生成 + 边生成边流式实时判级 (Stream Grading)
+# -------------------------------------------------------------
+python3 scripts/bench.py --mode agent --all --grade --stream --workers 8
+
+# -------------------------------------------------------------
+# 场景 4：指定特定区间题目评测 (例如测试前 20 题)
+# -------------------------------------------------------------
+python3 scripts/bench.py --mode agent --range 1-20 --grade
+
+# -------------------------------------------------------------
+# 场景 5：仅对已有求解目录评测判级 (不重新调用大模型，生成报告)
+# -------------------------------------------------------------
+python3 scripts/bench.py --grade-only runs/baseline_all --workers 8 --report
+
+# -------------------------------------------------------------
+# 场景 6：全自动无人值守闭环 (自动等待/跑完 Baseline -> 接力跑 Agent -> 导出终局报告)
+# -------------------------------------------------------------
+nohup python3 scripts/bench.py --mode auto --workers 8 > /tmp/bench_auto.log 2>&1 &
+tail -f /tmp/bench_auto.log
 ```
 
-### 阶段 5：Agent 自动化生成与实时并行评测 (单题受控1~2分钟)
-无需人工等待 Baseline，直接启动自动化接力流水线：
+### 阶段 5：成绩同步与团队协同
+评测完成后，导出的 Markdown 对比报告直接推送到 GitHub 供团队全员随时查看：
 ```bash
-# 后台启动全自动流水线：等待 Baseline 完成 -> 自动启动 Agent 生成 -> 伴随 8 线程实时判级
-nohup bash scripts/run_agent_after_baseline.sh > /tmp/agent_pipeline.log 2>&1 &
-
-# 查看实时日志
-tail -f /tmp/agent_pipeline.log
-```
-
-### 阶段 6：成绩汇总与 Markdown 对比报告一键导出
-```bash
-# 自动汇总成绩并生成排版精美的 Markdown 报告
-python3 scripts/export_experiment_report.py
-
-# 推送到 GitHub 供团队全员随时查看
 git add docs/EXPERIMENT_REPORT.md
 git commit -m "docs: sync latest benchmark evaluation report"
 git push origin main

@@ -107,7 +107,7 @@ separately; do not use independent private grading feedback to repair Agent RTL.
 
 ## Complete-scope local scoring (2026-10-16)
 
-Batch grading, the live watcher and the auto Agent pipeline now share
+Batch grading and the unified `scripts/bench.py` entry share
 `scripts/grading_report.py`. After generation stops, every selected task is
 represented exactly once: missing/empty output is L0, not a dropped denominator.
 Nonempty but ungraded output and tool/environment errors remain explicitly
@@ -122,3 +122,19 @@ handles a perfect baseline according to the official boundary rule. These are
 single-sample development reports, not proof of five independent official runs.
 Historical cloud reports are not automatically rewritten or rescored; run a
 new local grading pass after syncing code, preferably with a new output folder.
+
+## Unified benchmark merge (2026-10-16)
+
+The captain's `scripts/bench.py` replaces the deleted legacy batch, watcher and
+auto-pipeline entries. Use `--mode agent --all --grade --stream --workers 8` for
+sequential generation with concurrent independent grading. Completed grades are
+printed while generation continues; the final scope-complete report is saved to
+`<output_dir>/grading/grade_report.json`, including missing outputs as L0.
+
+Each newly executed solve records `solve_return.json` beside `solution.v` and
+prints its Beijing return timestamp and elapsed solve time. This measures local
+subprocess return, not the official HTTP observer's done time; independent
+grading is excluded. Cached solutions do not acquire a fabricated new timestamp.
+The upload helper prints the unified entry with output at
+`/workspace/FPGA_SocChina_2026/runs/WYH_agent`, refusing an existing output directory.
+Already uploaded snapshots and running cloud jobs are not modified by this merge.

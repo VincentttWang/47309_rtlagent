@@ -9,15 +9,25 @@ import time
 
 
 def run_solver(command: list[str], *, cwd: Path, task_id: str, output_dir: Path,
-               mode: str = "agent") -> dict:
+               mode: str = "agent", timeout_s: float | None = None,
+               log_name: str = "run.log") -> dict:
     started_at = datetime.now(timezone.utc)
     started = time.monotonic()
-    with (output_dir / "run.log").open("w", encoding="utf-8") as log:
-        process = subprocess.run(command, cwd=str(cwd), stdout=log, stderr=subprocess.STDOUT)
+    timed_out = False
+    with (output_dir / log_name).open("w", encoding="utf-8") as log:
+        try:
+            process = subprocess.run(command, cwd=str(cwd), stdout=log,
+                                     stderr=subprocess.STDOUT, timeout=timeout_s)
+            return_code = process.returncode
+        except subprocess.TimeoutExpired:
+            # subprocess.run has killed and waited for the direct child here.
+            return_code = 124
+            timed_out = True
     elapsed = round(time.monotonic() - started, 3)
     returned_at = datetime.now(timezone.utc)
     solution = output_dir / "solution.v"
-    record = {"task_id": task_id, "mode": mode, "return_code": process.returncode,
+    record = {"task_id": task_id, "mode": mode, "return_code": return_code,
+              "timed_out": timed_out,
               "solution_bytes": solution.stat().st_size if solution.is_file() else 0,
               "solve_elapsed_s": elapsed, "started_at": started_at.isoformat(),
               "returned_at": returned_at.isoformat(),
