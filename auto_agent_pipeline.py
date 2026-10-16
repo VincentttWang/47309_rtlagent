@@ -59,35 +59,52 @@ def get_tasks(tasks_dir: Path) -> list[Path]:
     return [d for d in all_tasks if d.name not in EXCLUDED_TASKS]
 
 
+GEN_ERROR: Exception | None = None
+
+
 def run_agent_generator(tasks: list[Path], output_dir: Path, agent_script: Path) -> None:
+    global GEN_ERROR
     output_dir.mkdir(parents=True, exist_ok=True)
     total = len(tasks)
     log_all = output_dir / "generation.log"
 
-    with open(log_all, "a", encoding="utf-8") as main_log:
-        for idx, task_dir in enumerate(tasks, start=1):
-            task_id = task_dir.name
-            task_out = output_dir / task_id
-            task_out.mkdir(parents=True, exist_ok=True)
-            sol_file = task_out / "solution.v"
+    try:
+        agent_script.chmod(0o755)
+    except Exception:
+        pass
 
-            if sol_file.is_file() and sol_file.stat().st_size > 0:
-                continue
+    cmd_prefix = ["bash", str(agent_script)] if str(agent_script).endswith(".sh") else [str(agent_script)]
 
-            t0 = time.time()
-            task_log = task_out / "run.log"
-            with open(task_log, "w", encoding="utf-8") as lf:
-                proc = subprocess.run(
-                    [str(agent_script), str(task_dir), str(task_out)],
-                    cwd=str(REPO_ROOT),
-                    stdout=lf,
-                    stderr=subprocess.STDOUT,
-                )
-            elapsed = round(time.time() - t0, 1)
-            has_sol = sol_file.is_file() and sol_file.stat().st_size > 0
-            size = sol_file.stat().st_size if has_sol else 0
-            main_log.write(f"[{idx}/{total}] {task_id} rc={proc.returncode} size={size} elapsed={elapsed}s\n")
-            main_log.flush()
+    try:
+        with open(log_all, "a", encoding="utf-8") as main_log:
+            for idx, task_dir in enumerate(tasks, start=1):
+                task_id = task_dir.name
+                task_out = output_dir / task_id
+                task_out.mkdir(parents=True, exist_ok=True)
+                sol_file = task_out / "solution.v"
+
+                if sol_file.is_file() and sol_file.stat().st_size > 0:
+                    continue
+
+                t0 = time.time()
+                task_log = task_out / "run.log"
+                with open(task_log, "w", encoding="utf-8") as lf:
+                    proc = subprocess.run(
+                        [*cmd_prefix, str(task_dir), str(task_out)],
+                        cwd=str(REPO_ROOT),
+                        stdout=lf,
+                        stderr=subprocess.STDOUT,
+                    )
+                elapsed = round(time.time() - t0, 1)
+                has_sol = sol_file.is_file() and sol_file.stat().st_size > 0
+                size = sol_file.stat().st_size if has_sol else 0
+                main_log.write(f"[{idx}/{total}] {task_id} rc={proc.returncode} size={size} elapsed={elapsed}s\n")
+                main_log.flush()
+    except Exception as exc:
+        GEN_ERROR = exc
+        print(f"\n[!] ❌ Agent 生成线程异常退出: {exc}", flush=True)
+        import traceback
+        traceback.print_exc()
 
 
 def run_pipeline(tasks_dir: Path, output_dir: Path, workers: int = 8) -> None:
@@ -121,6 +138,10 @@ def run_pipeline(tasks_dir: Path, output_dir: Path, workers: int = 8) -> None:
     agent_script = REPO_ROOT / "run.sh"
     if not agent_script.is_file():
         raise FileNotFoundError(f"找不到 run.sh: {agent_script}")
+    try:
+        agent_script.chmod(0o755)
+    except Exception:
+        pass
 
     print(f"\n[*] 启动 Agent 生成子进程 (全量 {total_expected} 题)...")
     import threading
@@ -218,6 +239,9 @@ def run_pipeline(tasks_dir: Path, output_dir: Path, workers: int = 8) -> None:
                 break
 
             if not gen_thread.is_alive() and not futures:
+                if GEN_ERROR:
+                    print(f"\n[!] ❌ Agent 生成线程异常中止: {GEN_ERROR}")
+                    break
                 if (time.time() - last_act) >= 45.0:
                     print("\n[*] 生成线程已完成且无新产物，结束流水线。")
                     break
