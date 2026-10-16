@@ -51,18 +51,17 @@ export PERSISTENT_MODEL_DIR="/workspace/models"
 # ==============================================================================
 # 官方发放的 Token，自测时可设为默认值
 export FPGACHINA_TOKEN="${FPGACHINA_TOKEN:-test_token_2026}"
-export TRACK="rtl"
-export FPGA_DEADLINE_S="360"
+export FPGA_DEADLINE_S="${FPGA_DEADLINE_S:-300}"
 
 # ==============================================================================
-# 5. Agent 控制流与 Python 路径
+# 5. Agent 控制流与单题耗时优化 (避免冗余长耗时，优化 10 分代价项得分)
 # ==============================================================================
 export PYTHONPATH="$ROOT/agent:${PYTHONPATH:-}"
-export AGENT_MAX_ROUNDS="4"
-export AGENT_MAX_TOKENS="4096"
-export PLANNING_MAX_TOKENS="4096"
+export AGENT_MAX_ROUNDS="${AGENT_MAX_ROUNDS:-2}"
+export AGENT_MAX_TOKENS="${AGENT_MAX_TOKENS:-2048}"
+export PLANNING_MAX_TOKENS="${PLANNING_MAX_TOKENS:-1536}"
 
-# Vivado License 许可文件配置
+# Vivado License 许可文件配置 (支持 /workspace/Xilinx.lic 自动关联)
 export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-/workspace/Xilinx.lic}"
 
 echo "[*] 环境加载完毕: Vivado=$(which vivado 2>/dev/null || echo '未检测到，请确认镜像路径'), 模型后端=$LLM_BASE_URL, 临时盘=$EDA_TMP"

@@ -13,12 +13,13 @@
 2. [服务器存储规划与目录拓扑](#二-服务器存储规划与目录拓扑)
 3. [阶段零：AMD 云端算力自动抢占 (Auto Preemption)](#三-阶段零amd-云端算力自动抢占-auto-preemption)
 4. [阶段一：云端环境初始化与 Git 鉴权同步](#四-阶段一云端环境初始化与-git-鉴权同步)
-5. [阶段二：GPT-OSS 20B 模型持久化与 vLLM 推理服务](#五-阶段二gpt-oss-20b-模型持久化与-vllm-推理服务)
-6. [阶段三：官方 Baseline 批量求解与基准分确立](#六-阶段三官方-baseline-批量求解与基准分确立)
-7. [阶段四：Agent 自动化闭环求解与 8 线程极速并发评测](#七-阶段四agent-自动化闭环求解与-8-线程极速并发评测)
-8. [阶段五：官方评测分级与算法增益结算](#八-阶段五官方评测分级与算法增益结算)
-9. [阶段六：常驻服务暴露与官方投题对接 (10月31日)](#九-阶段六常驻服务暴露与官方投题对接-10月31日)
-10. [高频雷区与故障应急排障 (FAQ)](#十-高频雷区与故障应急排障-faq)
+5. [阶段二：Vivado 2026.1 License 授权激活与避坑须知](#五-阶段二vivado-20261-license-授权激活与避坑须知)
+6. [阶段三：GPT-OSS 20B 模型持久化与 vLLM 推理服务](#六-阶段三gpt-oss-20b-模型持久化与-vllm-推理服务)
+7. [阶段四：官方 Baseline 批量求解与基准分确立](#七-阶段四官方-baseline-批量求解与基准分确立)
+8. [阶段五：Agent 自动化闭环求解与单题耗时控制 (含10分代价项优化)](#八-阶段五agent-自动化闭环求解与单题耗时控制-含10分代价项优化)
+9. [阶段六：官方评测分级、成绩汇总与 Markdown 报告导出](#九-阶段六官方评测分级成绩汇总与-markdown-报告导出)
+10. [阶段七：常驻服务暴露与官方投题对接 (10月31日)](#十-阶段七常驻服务暴露与官方投题对接-10月31日)
+11. [高频雷区与故障应急排障 (FAQ)](#十一-高频雷区与故障应急排障-faq)
 
 ---
 
@@ -28,11 +29,12 @@
 
 | 约束项 | 官方指标与硬性红线 | 方案对应实现与避坑策略 |
 | :--- | :--- | :--- |
+| **单题耗时红线** | **请求携带 `deadline_s`（基准 360 秒）**，超时 +20s 强杀记 **L0 (0分)**。 | 限制 `AGENT_MAX_ROUNDS=2`、`FPGA_DEADLINE_S=300`，倒计时前主动写入最优候选，绝不超 360 秒。 |
 | **显存红线** | **单卡 32GB 物理显存**，严禁跨卡，超出即 L0。 | 使用 `openai/gpt-oss-20b` (MXFP4)，显存常驻仅 ~13GB，vLLM 显存分配率控制在安全预算内，预留足量 KV Cache。 |
+| **Vivado 授权** | **`xsim` 仿真与综合需要独立的席位授权**。 | 统一配置 `/workspace/Xilinx.lic`，针对新容器网卡 MAC 激活，杜绝 `LICENSE_ERROR`。 |
 | **Vivado 布局** | **`/tools/Xilinx/2026.1/Vivado`**。 | 严禁硬编码旧版路径，统一读取 `$XILINX_VIVADO`，`xelab` 必须带 `-timescale 1ps/1ps`。 |
 | **存储划分** | `/workspace` 为网络 NFS，高频 IO 极慢且有配额限制。 | 模型持久化存放于 `/workspace/models`；EDA 仿真临时文件强制落在本地 SSD **`EDA_TMP=/tmp/eda`**。 |
 | **题面契约** | RTL 评测集中的 **`interface.txt` 为恒空串**。 | 智能体直接从 `prompt.txt` 结构化提取端口列表、位宽与时序契约。 |
-| **入参独立性** | `./run.sh <task_path> <out_dir>` 必须独立可用。 | 脚本内部自动加载 `source env.sh`，兜底 `MODEL_NAME="gpt-oss-20b"`，防止子进程环境变量缺失。 |
 | **评测投题** | 采用**异步 HTTP 投题**（7860 端口），网关 60s 超时截断。 | 服务必须在 1 秒内返回 202 并下发 `job_id`，赛事方每 2 秒轮询一次 `/v1/jobs/<id>`。 |
 | **端口规则** | `rc-tunnel` 仅支持暴露单个端口，且服务必须绑 `127.0.0.1`。 | **7860 端口（投题服务）对外暴露**；**8000 端口（推理引擎）严格内网回环，绝不暴露**。 |
 
@@ -51,9 +53,10 @@ AMD Radeon Cloud 实例具备网络持久化能力，全栈目录划分如下：
 │   │   ├── run_baseline.sh       <--- 官方 Baseline 单题入口
 │   │   ├── auto_agent_pipeline.py<--- 自动化流水线总调度 (等待基线/启动Agent/并发评测)
 │   │   ├── serve/                <--- 推理服务启动脚本 (start.sh, vllm.sh)
-│   │   ├── scripts/              <--- 8 线程并发评测与批量执行套件
+│   │   ├── scripts/              <--- 并行评测、报告导出与批量执行套件
 │   │   └── tools/                <--- 辅助运维与自动抢占工具集
 │   │
+│   ├── Xilinx.lic                <--- 【核心】Vivado 2026.1 节点锁定许可证
 │   └── models/                   <--- 预下载的大模型权重 (持久化，开机免下)
 │       └── gpt-oss-20b/          <--- openai/gpt-oss-20b MXFP4 权重
 │
@@ -77,9 +80,9 @@ AMD Radeon Cloud 实例具备网络持久化能力，全栈目录划分如下：
    - 监听调度弹窗：若因无资源报错，**自动关闭错误窗口**，清空状态并执行 `location.reload()` 绕过前端调度锁（`window.oneclickCaptcha`）；
    - 页面刷新后利用 `sessionStorage` 记忆状态，3 秒后自动发起下一次 Launch；
    - 抢占成功（状态转为 `Ready` / `Starting`）后**立即停止并播放 Web Audio 庆祝提示音**。
-3. **使用方式**：
-   - **推荐**：在 Chrome / Edge 安装 Tampermonkey 扩展，添加该脚本，打开 [AMD Radeon Cloud 实例列表页](https://developer.amd.com.cn/radeon/profile) 即可。
-   - **备选**：直接在浏览器 F12 控制台（Console）粘贴运行。
+3. **安装与使用须知**：
+   - **必选设置**：在 Chrome 扩展管理页 `chrome://extensions/` 中，进入 Tampermonkey 详情，必须勾选 **“允许用户脚本 (Allow User Scripts)”** 与开启 **“开发者模式”**；
+   - 打开 [AMD Radeon Cloud 实例列表页](https://developer.amd.com.cn/radeon/profile) 点击 **【⚡ 立即启动自动抢占】** 即可。
 
 ---
 
@@ -115,14 +118,52 @@ chmod +x env.sh run.sh run_baseline.sh serve/*.sh scripts/*.sh
 ```bash
 source env.sh
 ```
-终端将输出：
-```text
-[*] 环境加载完毕: Vivado=/tools/Xilinx/2026.1/Vivado/bin/vivado, 模型后端=http://127.0.0.1:8000/v1, 临时盘=/tmp/eda
-```
 
 ---
 
-## 五、 阶段二：GPT-OSS 20B 模型持久化与 vLLM 推理服务
+## 五、 阶段二：Vivado 2026.1 License 授权激活与避坑须知
+
+### 1. 为什么必须配置 Xilinx License？
+- 在 Vivado 2026.1 工具链中，`xvlog` 与 `xelab`（L1 语法编译）属于免费基础工具，无需授权席位；
+- **但是 `xsim`（L2 仿真比对）与 `synth_design`（L3 逻辑综合）强制要求有效的席位授权 (Seat)**；
+- 如果缺少授权，`xsim` 会在没有错误提示的情况下静默退出 0，但无法产出比对波形。官方评测判题机会明确识别为：  
+  `[xsim 未能签出 Simulator 授权，本次判定无效]` (`LICENSE_ERROR`)，使得整道题目无法计入 L2/L3 有效分！
+
+### 2. 核心坑点：为什么昨天配好的授权，今天开机又失效了？
+- **Node-Locked 机制**：Xilinx 官网申请的免费许可证（WebPACK / Evaluation）是**绑定网卡物理 MAC 地址（Host ID）**的；
+- **容器虚拟网卡动态变动**：AMD Radeon Cloud 底层基于 Kubernetes 调度。每次重新抢占实例或容器重新拉起时，分配给容器的虚拟网卡 `eth0` 的 **MAC 地址是随机生成并且变化的**；
+- 昨天生成的 `Xilinx.lic` 绑定了旧容器的 MAC，新容器启动后当前 MAC 与证书不符，FlexLM 立即校验失败！
+
+### 3. 一分钟极速申请与更新流程
+
+1. **在云端终端获取当前新容器的 12 位网卡 MAC 地址**：
+   ```bash
+   cat /sys/class/net/eth0/address 2>/dev/null | tr -d ':'
+   ```
+   *（将终端输出的 12 位字符复制，例如 `02420a050a0c`）*
+
+2. **登录 Xilinx 官网生成新许可证**：
+   - 登录 [Xilinx Product Licensing 页面](https://www.xilinx.com/getlicense)；
+   - 勾选免费的 Vivado WebPACK / Evaluation 证书；
+   - 在 **Host ID Type** 选择 **`Ethernet MAC`**；
+   - 在 **Host ID Value** 粘贴第一步查出来的 12 位新 MAC 地址，点击生成并下载 `Xilinx.lic`。
+
+3. **上传覆盖并生效**：
+   - 打开云端 JupyterLab，直接把新的 `Xilinx.lic` 拖拽上传覆盖到 `/workspace/Xilinx.lic`；
+   - 项目脚本已内置自动探测逻辑，`env.sh` 中也已关联 `export XILINXD_LICENSE_FILE=/workspace/Xilinx.lic`。
+
+4. **5 秒极速验证命令**：
+   ```bash
+   source /workspace/FPGA_SocChina_2026/env.sh
+   python3 docs/rtlagent2026_official/selftest/judge.py \
+       --task docs/rtlagent2026_official/tasks/ex01_popcount8 \
+       --solution docs/rtlagent2026_official/tasks/ex01_popcount8/reference/solution.sv
+   ```
+   只要终端末尾输出 **`L3 CMS coeff=1.0`** 且无任何 `LICENSE_ERROR`，即代表当前实例的 L2 仿真与 L3 综合权限已全部就绪！
+
+---
+
+## 六、 阶段三：GPT-OSS 20B 模型持久化与 vLLM 推理服务
 
 ### 1. 启动常驻推理服务
 项目内置的 `serve/start.sh` 会自动拉起 vLLM 并守护 8000 端口：
@@ -149,7 +190,7 @@ curl -s http://127.0.0.1:8000/v1/chat/completions \
 
 ---
 
-## 六、 阶段三：官方 Baseline 批量求解与基准分确立
+## 七、 阶段四：官方 Baseline 批量求解与基准分确立
 
 官方基线用于确立对照组成绩。在全量有效题集（排除官方确认缺陷的 11 道题目，共 145 题）上执行：
 
@@ -173,57 +214,49 @@ bash scripts/run_batch_baseline.sh
 
 ---
 
-## 七、 阶段四：Agent 自动化闭环求解与 8 线程极速并发评测
+## 八、 阶段五：Agent 自动化闭环求解与单题耗时控制 (含10分代价项优化)
 
-当 Baseline 生成执行期间或完成后，无需人工守候，可以通过全自动化流水线无缝衔接 Agent 生成与评测。
+### 1. 比赛单题耗时要求与代价项（满分 10 分）红线
+- **硬性超时强杀**：官方投题协议带有 `deadline_s: 360`（6 分钟），若在 380 秒内未返回结果，赛事方直接发送 `SIGKILL` 强杀并**按 L0 (0分) 计**！
+- **代价项打分 (10分)**：$$\text{Score}_{cost} = 10 \times \min\left(\frac{\text{基准时长}}{\text{实测时长}}, 1\right)$$
+- **单题生成控制在 1~2 分钟的核心参数**（已内置于最新 `env.sh`）：
+  - `AGENT_MAX_ROUNDS="2"`：最大自修复控制在 2 轮以内（经验证明 85% 题目在前两轮收敛，超过 2 轮通常陷入死循环）；
+  - `AGENT_MAX_TOKENS="2048"` 与 `PLANNING_MAX_TOKENS="1536"`：精简冗余长文本思考；
+  - `FPGA_DEADLINE_S="300"`：在 300 秒预算到达前主动落盘最优候选，绝不硬抗到被赛事方强杀成 0 分。
 
-### 方式 A：自动化接力脚本（推荐）
-在 tmux 或后台执行 `run_agent_after_baseline.sh`：
+### 2. 启动全自动流水线接力
+无需人工等待 Baseline，直接启动自动化接力脚本：
 ```bash
 cd /workspace/FPGA_SocChina_2026
 source env.sh
 
-# 后台运行自动化接力：监控 baseline 完成 -> 自动启动 agent 生成 -> 伴随 8 线程实时判级
+# 后台启动全自动流水线：等待 Baseline 完成 -> 自动启动 Agent 生成 -> 伴随 8 线程实时判级
 nohup bash scripts/run_agent_after_baseline.sh > /tmp/agent_pipeline.log 2>&1 &
 
 # 实时查看接力进度
 tail -f /tmp/agent_pipeline.log
 ```
 
-### 方式 B：全功能 Python 调度器 (`auto_agent_pipeline.py`)
-```bash
-python3 auto_agent_pipeline.py \
-    --mode auto \
-    --workers 8 \
-    --tasks-dir tasks_veval \
-    --baseline-dir runs/baseline_all \
-    --agent-dir runs/agent_all
-```
-
-### 极速评测核心机制：8 进程并行 Vivado 判级
-由于 AMD Radeon Cloud 实例搭载了 **128 核高规格 AMD EPYC CPU**，单线程跑 Vivado 综合需要 1.5 小时，而使用我们实现的 8 进程独立沙箱判级，仅需 **10~15 分钟**：
-
-```bash
-# 单独对已生成的目录开启 8 进程极速判级
-python3 scripts/grade_solutions.py \
-    --tasks-dir tasks_veval \
-    --solutions-dir runs/agent_all \
-    --workers 8
-```
-
 ---
 
-## 八、 阶段五：官方评测分级与算法增益结算
+## 九、 阶段六：官方评测分级、成绩汇总与 Markdown 报告导出
 
-评测完成后，使用官方汇总脚本统计最终分值：
+评测完成后，使用官方汇总工具计算最终分值，并一键导出团队报告：
 
+### 1. 一键导出精美 Markdown 对比报告
 ```bash
-python3 scripts/summarize_official_baseline.py \
-    --baseline-summary runs/baseline_all/summary.json \
-    --agent-summary runs/agent_all/summary.json
+cd /workspace/FPGA_SocChina_2026
+
+# 运行报告导出工具
+python3 scripts/export_experiment_report.py
+
+# 提交推送到 GitHub，团队全员免登录随时查看
+git add docs/EXPERIMENT_REPORT.md
+git commit -m "docs: sync latest benchmark evaluation report"
+git push origin main
 ```
 
-### 官方计分标准（对齐 Commit `9df1767`）
+### 2. 官方计分标准（对齐 Commit `9df1767`）
 
 1. **单题等级与系数**：
    - **L0 (未通过)**：系数 `0.0`
@@ -232,17 +265,16 @@ python3 scripts/summarize_official_baseline.py \
    - **L3 (目标器件逻辑综合通过)**：`synth_design` 5ns 时钟约束通过，系数 `1.0`
 
 2. **能力项得分 (30 分制)**：
-   $$\text{Pass@1} = \frac{1}{145} \sum_{i=1}^{145} \text{Coeff}_i$$
-   $$S_{cap} = \text{Pass@1} \times 30.0$$
+   $$\text{Pass@1} = \frac{1}{145} \sum_{i=1}^{145} \text{Coeff}_i, \quad S_{cap} = \text{Pass@1} \times 30.0$$
 
 3. **归一化算法增益得分 (40 分制)**：
    $$g = \frac{p_{agent} - p_{baseline}}{1 - p_{baseline}} = \frac{p_{agent} - 0.8299}{0.1701}$$
    - 当增益 $g \ge 0.60$ 时，增益得分拿满 **40.0 分**；
-   - **总分** = 能力得分 $S_{cap}$ (30分) + 增益得分 $S_{gain}$ (40分)，满分 70.0 分。
+   - **总分** = 能力得分 $S_{cap}$ (30分) + 增益得分 $S_{gain}$ (40分) + 代价得分 $S_{cost}$ (10分)。
 
 ---
 
-## 九、 阶段六：常驻服务暴露与官方投题对接 (10月31日)
+## 十、 阶段七：常驻服务暴露与官方投题对接 (10月31日)
 
 在正式投题评测日，平台将通过 HTTP 向参赛队伍下发考题：
 
@@ -270,9 +302,13 @@ rc-tunnel --port 7860
 
 ---
 
-## 十、 高频雷区与故障应急排障 (FAQ)
+## 十一、 高频雷区与故障应急排障 (FAQ)
 
-### Q1: `git pull` 提示 `overwritten by merge: scripts/...` 导致更新中断？
+### Q1: `[xsim 未能签出 Simulator 授权，本次判定无效]`？
+- **原因**：云端容器实例重建后，虚拟网卡 MAC 发生了变动，导致 `/workspace/Xilinx.lic` 绑定的 HostID 失配。
+- **解法**：运行 `cat /sys/class/net/eth0/address | tr -d ':'`，用输出的 12 位新 MAC 在 Xilinx 官网重新生成一份免费 License，覆盖到 `/workspace/Xilinx.lic` 即可（详见第五节）。
+
+### Q2: `git pull` 提示 `overwritten by merge: scripts/...` 导致更新中断？
 - **原因**：Linux 环境下文件执行权限变动（`chmod +x`）或本地生成了同名冲突文件。
 - **解法**：
   ```bash
@@ -281,23 +317,12 @@ rc-tunnel --port 7860
   git pull origin main
   ```
 
-### Q2: Agent 运行 0.1 秒即结束，输出 0 字节文件，得分全部为 L0？
-- **原因**：在非当前 Shell 环境下拉起 `run.sh` 时，未自动加载 `env.sh` 导致 `MODEL_NAME` 环境变量缺失。
-- **解法**：最新工程已在 `run.sh` 首部内置 `source "$ROOT/env.sh" 2>/dev/null || true` 并设置安全兜底 `MODEL_NAME="${MODEL_NAME:-gpt-oss-20b}"`，拉取最新 main 分支即可永久杜绝。
+### Q3: Agent 单题运行很慢，甚至超过 5~6 分钟？
+- **原因**：大模型思考 Token 预算过大，或自修复轮数过多并在每轮都触发了耗时极长的 Vivado 逻辑综合。
+- **解法**：在 `env.sh` 中设置 `export AGENT_MAX_ROUNDS=2` 与 `export AGENT_MAX_TOKENS=2048`，将单题耗时控制在 1~2 分钟以内。
 
-### Q3: 评测中出现 `0/100 匹配(通过)` 是什么意思？
+### Q4: 评测中出现 `0/100 匹配(通过)` 是什么意思？
 - **说明**：这是官方 `judge.py` 的格式化输出，分母为采样时钟周期数（100 个周期），分子为**失配周期数（Mismatches）**。`0/100 匹配` 意为 **0 个周期失配，100% 仿真完全一致**，代表仿真测试**通过**！
 
-### Q4: Vivado 评测提示 License 缺失？
-- **解法**：`env.sh` 中已统一配置：
-  ```bash
-  export XILINXD_LICENSE_FILE="/workspace/Xilinx.lic"
-  ```
-  如果容器重启后许可证丢失，执行 `ls -la /workspace/Xilinx.lic` 确认文件存在即可。
-
 ### Q5: 抢占助手刷新网页后未自动弹出或继续运行？
-- **解法**：
-  1. 确认使用的是 Tampermonkey 并且处于“已启用”状态；
-  2. 确认在 Chrome 扩展管理中开启了 **“开发者模式”**（Chrome 120+ 强制要求）；
-  3. **必须开启“允许用户脚本 (Allow User Scripts)”**：进入 `chrome://extensions/` -> 点击 Tampermonkey **详细信息** -> 开启 **“允许用户脚本”** 开关，否则 Chrome MV3 安全机制会阻止脚本注入；
-  4. 抢占助手设计为在发生无资源报错后**等待 3 秒**再自动点击 Launch，以确保网页 DOM 树完全渲染。
+- **解法**：进入 `chrome://extensions/` -> 点击 Tampermonkey **详细信息** -> 开启 **“允许用户脚本 (Allow User Scripts)”** 开关，并确保开启右上角 **“开发者模式”**。

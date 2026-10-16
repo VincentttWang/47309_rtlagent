@@ -150,7 +150,21 @@ git pull origin main
 source env.sh
 ```
 
-### 阶段 2：启动常驻推理服务
+### 阶段 2：Vivado 2026.1 License 授权激活 (新实例必做)
+由于云容器虚拟网卡 MAC 随实例重建而动态变化，节点锁定许可证需与当前网卡匹配：
+```bash
+# 1. 获取当前容器 12 位网卡 MAC
+cat /sys/class/net/eth0/address | tr -d ':'
+
+# 2. 到 Xilinx 官网免费申请 License，下载后上传至 /workspace/Xilinx.lic
+
+# 3. 5 秒单题验证授权 (看到 L3 CMS coeff=1.0 即为成功)
+python3 docs/rtlagent2026_official/selftest/judge.py \
+    --task docs/rtlagent2026_official/tasks/ex01_popcount8 \
+    --solution docs/rtlagent2026_official/tasks/ex01_popcount8/reference/solution.sv
+```
+
+### 阶段 3：启动常驻推理服务
 ```bash
 # 启动后台常驻 vLLM 引擎 (openai/gpt-oss-20b MXFP4)
 ./serve/start.sh
@@ -159,7 +173,7 @@ source env.sh
 curl -s http://127.0.0.1:8000/v1/models | jq .
 ```
 
-### 阶段 3：Baseline 基准生成与评测
+### 阶段 4：Baseline 基准生成与评测
 ```bash
 # 批量运行 145 道全量基线题目 (断点续跑)
 bash scripts/run_batch_baseline.sh
@@ -171,7 +185,7 @@ python3 scripts/grade_solutions.py \
     --workers 8
 ```
 
-### 阶段 4：Agent 自动化生成与实时并行评测
+### 阶段 5：Agent 自动化生成与实时并行评测 (单题受控1~2分钟)
 无需人工等待 Baseline，直接启动自动化接力流水线：
 ```bash
 # 后台启动全自动流水线：等待 Baseline 完成 -> 自动启动 Agent 生成 -> 伴随 8 线程实时判级
@@ -181,12 +195,15 @@ nohup bash scripts/run_agent_after_baseline.sh > /tmp/agent_pipeline.log 2>&1 &
 tail -f /tmp/agent_pipeline.log
 ```
 
-### 阶段 5：官方评分与算法增益汇总
+### 阶段 6：成绩汇总与 Markdown 对比报告一键导出
 ```bash
-# 汇总两组实验得分与归一化算法增益 g
-python3 scripts/summarize_official_baseline.py \
-    --baseline-summary runs/baseline_all/summary.json \
-    --agent-summary runs/agent_all/summary.json
+# 自动汇总成绩并生成排版精美的 Markdown 报告
+python3 scripts/export_experiment_report.py
+
+# 推送到 GitHub 供团队全员随时查看
+git add docs/EXPERIMENT_REPORT.md
+git commit -m "docs: sync latest benchmark evaluation report"
+git push origin main
 ```
 
 ---

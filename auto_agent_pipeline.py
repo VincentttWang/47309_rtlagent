@@ -76,6 +76,7 @@ def run_agent_generator(tasks: list[Path], output_dir: Path, agent_script: Path)
     cmd_prefix = ["bash", str(agent_script)] if str(agent_script).endswith(".sh") else [str(agent_script)]
 
     try:
+        fail_streak = 0
         with open(log_all, "a", encoding="utf-8") as main_log:
             for idx, task_dir in enumerate(tasks, start=1):
                 task_id = task_dir.name
@@ -100,6 +101,32 @@ def run_agent_generator(tasks: list[Path], output_dir: Path, agent_script: Path)
                 size = sol_file.stat().st_size if has_sol else 0
                 main_log.write(f"[{idx}/{total}] {task_id} rc={proc.returncode} size={size} elapsed={elapsed}s\n")
                 main_log.flush()
+
+                if not has_sol:
+                    fail_streak += 1
+                    err_msg = ""
+                    trace_f = task_out / "trace.jsonl"
+                    if trace_f.is_file():
+                        try:
+                            for line in trace_f.read_text(encoding="utf-8").splitlines():
+                                d = json.loads(line)
+                                if d.get("tool") == "agent_error" or d.get("error"):
+                                    err_msg = f"{d.get('error')}: {d.get('excerpt', '')[:120]}"
+                        except Exception:
+                            pass
+                    if not err_msg and task_log.is_file():
+                        err_msg = task_log.read_text(encoding="utf-8", errors="replace").strip()[:120]
+
+                    if fail_streak == 1:
+                        print(f"\n[!] ⚠️ 题目 {task_id} 未产出有效 solution.v (rc={proc.returncode}, 耗时 {elapsed}s) 诊断: {err_msg or '无具体报错'}", flush=True)
+                    elif fail_streak == 3:
+                        print(f"\n[!] ❌ 连续检测到 {fail_streak} 道题生成失败！常见原因：", flush=True)
+                        print(f"      1. LLM 推理服务未启动 (curl http://127.0.0.1:8000/v1/models)", flush=True)
+                        print(f"      2. MODEL_NAME 模型名与服务端不一致", flush=True)
+                        print(f"      3. Vivado 工具链或 EDA_TMP 路径未配置", flush=True)
+                        print(f"      详情请查看: {task_out}/trace.jsonl", flush=True)
+                else:
+                    fail_streak = 0
     except Exception as exc:
         GEN_ERROR = exc
         print(f"\n[!] ❌ Agent 生成线程异常退出: {exc}", flush=True)
