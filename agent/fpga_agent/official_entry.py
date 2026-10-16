@@ -82,9 +82,7 @@ def solve(input_dir: Path, output_dir: Path) -> None:
                 interface = interface_file.read_text(encoding="utf-8").strip()
                 if interface:
                     prompt += "\n\nInterface:\n" + interface
-            model = os.environ["MODEL_NAME"]
-            if not model.strip():
-                raise ValueError("MODEL_NAME is empty")
+            model = os.environ.get("MODEL_NAME", "").strip() or "gpt-oss-20b"
             deadline_s = _seconds("FPGA_DEADLINE_S", 360.0)
             if deadline_s <= 5:
                 raise ValueError("FPGA_DEADLINE_S must exceed 5 seconds")
