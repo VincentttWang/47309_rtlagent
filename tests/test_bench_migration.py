@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor as DirectoryPool
 
 import pytest
 
@@ -86,3 +87,44 @@ def test_single_empty_generation_counts_as_l0_without_judge(tmp_path, monkeypatc
     bench.execute_pipeline(args)
     report = json.loads((out / "grading/grade_report.json").read_text())
     assert report["level_counts"]["0"] == 1 and report["score_complete"]
+
+
+def test_explicit_task_numbers_do_not_fall_back_to_dataset_positions():
+    pool=[Path('Prob031_dff'),Path('Prob035_count1to10'),Path('Prob037_review2015_count1k'),
+          Path('Prob038_count15'),Path('Prob040_count10')]
+    assert bench.select_explicit_tasks(pool,['31','35','37','38','40'])==pool
+    assert bench.select_explicit_tasks(pool,['31','Prob031_dff'])==pool[:1]
+    with pytest.raises(ValueError): bench.select_explicit_tasks(pool,['1'])
+    with pytest.raises(ValueError): bench.select_explicit_tasks(pool,['34'])
+
+
+def test_numbered_runs_preserve_previous_outputs_and_ignore_unrelated_names(tmp_path):
+    root=tmp_path/'runs'
+    first=bench.allocate_run_directory(root)
+    (first/'solution.v').write_text('old output')
+    (root/'notes').mkdir()
+    second=bench.allocate_run_directory(root)
+    assert first.name=='run1' and second.name=='run2'
+    assert (first/'solution.v').read_text()=='old output'
+    with DirectoryPool(max_workers=4) as pool:
+        paths=list(pool.map(lambda _:bench.allocate_run_directory(root),range(4)))
+    assert {p.name for p in paths}=={'run3','run4','run5','run6'}
+
+
+def test_pipeline_explicit_list_records_only_selected_tasks(tmp_path,monkeypatch):
+    tasks=tmp_path/'tasks'
+    for name in ['Prob031_dff','Prob032_vector0','Prob035_count1to10']:
+        p=tasks/name; p.mkdir(parents=True); (p/'prompt.txt').write_text('fixture')
+    generated=[]
+    def generate(script,task,out,**kwargs):
+        generated.append(task.name)
+        p=out/task.name; p.mkdir(); (p/'solution.v').write_text('module TopModule; endmodule')
+        return 0,.1,32
+    monkeypatch.setattr(bench,'ensure_environment',lambda:None)
+    monkeypatch.setattr(bench,'run_single_generation',generate)
+    args=argparse.Namespace(tasks_dir=str(tasks),task=None,tasks=['31','35'],range=None,mode='agent',
+        grade_only=None,output_dir=str(tmp_path/'out'),grade=False,stream=True,workers=8,timeout=600,report=False)
+    bench.execute_pipeline(args)
+    manifest=json.loads((tmp_path/'out/run_manifest.json').read_text())
+    assert generated==['Prob031_dff','Prob035_count1to10']
+    assert manifest['task_ids']==generated and manifest['tasks_total']==2

@@ -370,7 +370,13 @@ def extract_semantic_contract(
     explicit_moore_table = extract_explicit_moore_table(prompt, design_contract)
     temporal = bool(_TEMPORAL_PATTERN.search(prompt))
     priority = bool(_PRIORITY_PATTERN.search(prompt))
-    history = bool(_HISTORY_PATTERN.search(prompt))
+    # Holding the current register contents is not recovery of independent
+    # behavioral history. Remove only this explicit local hold relation from
+    # history scoring; other history clauses in the same prompt remain visible.
+    history_text = re.sub(
+        r"\b(?:retain|preserve)\s+(?:the\s+)?(?:(?:current|existing|old|previous)\s+)?"
+        r"(?:state|value|contents)\b", "", prompt, flags=re.IGNORECASE)
+    history = bool(_HISTORY_PATTERN.search(history_text))
     auxiliary = bool(_AUXILIARY_PATTERN.search(prompt))
     sequence = bool(_SEQUENCE_PATTERN.search(prompt))
     narrative_length = len(" ".join(prompt.split())) >= 650

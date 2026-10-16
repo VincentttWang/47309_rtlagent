@@ -303,11 +303,11 @@ def review_semantic_plan(
     arguments = dict(client=client, model=model, public_prompt=public_prompt,
                      semantic_contract=semantic_contract, plan=plan,
                      top_p=top_p, seed=seed, confirm_rejection=confirm_rejection)
-    native_r1 = reasoning_request_policy(model, "low")["mode"] == "native_r1_reasoning"
-    endpoint = getattr(client, "endpoint", None)
-    switchable_qwen = bool(endpoint and "qwen3" in model.lower() and not native_r1
-                           and urllib.parse.urlparse(endpoint).port != 11434)
-    if not (native_r1 or switchable_qwen) or len(rules) <= 2:
+    scope_size = 4
+    scope_count = (len(rules) + scope_size - 1) // scope_size + 1
+    # Split only genuinely large rule sets with enough time for each scope.
+    # Model family determines effort controls, not which obligations are checked.
+    if len(rules) <= scope_size or timeout_seconds < 15.0 * scope_count:
         return _review_single_batch(**arguments, timeout_seconds=timeout_seconds)
 
     # Small concrete scopes replace repeated full-plan essays. Every explicit
@@ -315,7 +315,6 @@ def review_semantic_plan(
     # calls share ONE deadline; number of scopes does not multiply the budget.
     started = time.monotonic()
     budget = max(0.0, min(timeout_seconds, 600.0))
-    scope_size = 4 if switchable_qwen else 2
     scopes = [rules[index:index + scope_size] for index in range(0, len(rules), scope_size)] + [()]
     attempts, checks, behavior_checks = [], [], []
     for index, scope in enumerate(scopes):
@@ -624,6 +623,7 @@ def _review_single_batch(
         endpoint and "qwen3" in model.lower() and not native_r1
         and urllib.parse.urlparse(endpoint).port != 11434
     )
+    gpt_oss_review = reasoning_request_policy(model, "low")["mode"] == "gpt_oss_reasoning_levels"
     raw = ""
     raw_reasoning = ""
     issues = ("Semantic review deadline exhausted.",)
@@ -704,10 +704,15 @@ def _review_single_batch(
                 'not an invented numeric witness. Do not invent an objection or change the plan.'
             )
         try:
+            token_limit = 8192 if native_r1 or qwen_thinking_review else 2048
+            # Increase headroom only after actual truncation and with enough
+            # time left; do not blindly copy a different model's 8192 setting.
+            if gpt_oss_review and attempt_index and attempts[-1].get("finish_reason") == "length" and remaining >= 60:
+                token_limit = 4096
             response = client.generate(
                 model=model, messages=messages,
                 temperature=0.6 if native_r1 or qwen_thinking_review else 0.0,
-                top_p=top_p, max_tokens=8192 if native_r1 or qwen_thinking_review else 2048,
+                top_p=top_p, max_tokens=token_limit,
                 seed=None if seed is None else seed + 3571 + attempt_index,
                 # Qwen3 has a binary switch, not a low effort level. It needs
                 # a complete thinking+verdict budget for semantic comparisons.
@@ -716,7 +721,7 @@ def _review_single_batch(
                 # A native reasoning model may need more than half the budget
                 # before emitting its verdict. Do not restart it prematurely;
                 # retry invalid completed output only within the time left.
-                timeout_seconds=(remaining * 0.65 if qwen_thinking_review and attempt_index == 0
+                timeout_seconds=(remaining * 0.65 if (qwen_thinking_review or gpt_oss_review) and attempt_index == 0
                                  and max_attempts > 1 else remaining),
                 stream=True,
             )
@@ -776,7 +781,7 @@ def _review_single_batch(
             "attempt": attempt_index + 1, "status": status,
             "finish_reason": response.finish_reason, "timed_out": timed_out,
             "elapsed_seconds": response.elapsed_seconds,
-            "max_tokens": 8192 if native_r1 or qwen_thinking_review else 2048,
+            "max_tokens": token_limit,
             "raw_response": raw, "raw_reasoning": raw_reasoning,
             "issues": list(issues), "request_policy": response.request_policy,
             "protocol_repair": format_retry,

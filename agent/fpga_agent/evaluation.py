@@ -115,6 +115,17 @@ def evaluate_public_candidate(
             }
             original_failure = classify_failure(verification)
             evaluation["tool_diagnosis"] = asdict(original_failure) if original_failure else None
+            # Preserve the executed public evidence before DUT-only isolation.
+            # This is NOT an authorization to trust a model-written oracle.
+            if (original_failure and original_failure.category == "functional_mismatch"
+                    and all(verification.stages.get(name) and verification.stages[name].passed
+                            for name in ("compile", "elaborate"))):
+                evaluation["advisory_counterexample"] = {
+                    "candidate_sha256": evaluation["candidate_sha256"],
+                    "test_sha256": hashlib.sha256(self_testbench_file.read_bytes()).hexdigest(),
+                    "failure": asdict(original_failure),
+                    "verification": verification.to_dict(),
+                }
             isolated_test_failure = False
             if (
                 (verification.stop_reason.startswith(("compile_", "elaborate_"))

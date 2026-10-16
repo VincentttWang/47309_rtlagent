@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -17,6 +19,32 @@ from fpga_agent.llm import OpenAICompatibleClient, reasoning_request_policy
 from fpga_agent.trace import record, trace_to
 from fpga_agent.verilog_eval import PublicRTLTask
 from fpga_agent.provenance import runtime_profiles
+
+
+def preserve_diagnostics(scratch: Path, output_dir: Path) -> None:
+    """Keep bounded text evidence, not tool workdirs or an answer cache."""
+    destination = output_dir / "diagnostics"
+    copied, skipped, total = [], [], 0
+    for name in ("initial_generation", "public_self_test", "controller"):
+        for source in sorted((scratch / name).rglob("*")):
+            if not source.is_file() or source.is_symlink() or source.suffix not in {".json", ".txt", ".sv"}:
+                continue
+            relative = source.relative_to(scratch)
+            if any(part.startswith(".") or part == "xsim.dir" for part in relative.parts):
+                continue
+            size = source.stat().st_size
+            if size > 2_000_000 or total + size > 32_000_000:
+                skipped.append(relative.as_posix())
+                continue
+            target = destination / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+            total += size
+            copied.append(relative.as_posix())
+    destination.mkdir(parents=True, exist_ok=True)
+    (destination / "manifest.json").write_text(json.dumps({"files": copied, "skipped": skipped,
+        "total_bytes": total, "purpose": "diagnostics_only_not_a_solution_cache"}, indent=2), encoding="utf-8")
+    record("diagnostics_preserved", files=len(copied), total_bytes=total, skipped=skipped)
 
 
 class TracedClient(OpenAICompatibleClient):
@@ -155,6 +183,10 @@ def solve(input_dir: Path, output_dir: Path) -> None:
                         rtl = Path(candidate).read_text(encoding="utf-8")
                         if has_complete_top_module(rtl, "TopModule"):
                             solution_file.write_text(rtl, encoding="utf-8")
+                    try:
+                        preserve_diagnostics(run_dir, output_dir)
+                    except OSError as error:
+                        record("diagnostics_export_error", error=type(error).__name__, excerpt=str(error))
                 record(
                     "agent_result", rc=0, passed=result.get("passed"),
                     termination_reason=result.get("termination_reason"),

@@ -30,6 +30,19 @@ CHECK_CAPABILITIES = {
 }
 
 
+def canonical_public_quote(quote, prompt: str) -> str | None:
+    """Match public text allowing only whitespace layout differences.
+
+    Do not case-fold, paraphrase, repair punctuation or change port names.
+    Return the actual source substring so downstream exact-provenance checks
+    still receive original public text rather than a model reconstruction.
+    """
+    if not isinstance(quote, str) or not quote.strip():
+        return None
+    match = re.search(r"\s+".join(re.escape(word) for word in quote.split()), prompt)
+    return match.group(0) if match else None
+
+
 def coverage_from_reading(reading: dict, prompt: str, output_names: set[str]) -> dict:
     accepted, rejected = [], []
     rows = reading.get("requirements", [])
@@ -41,8 +54,9 @@ def coverage_from_reading(reading: dict, prompt: str, output_names: set[str]) ->
             rejected.append(f"requirement {index}: not an object")
             continue
         quote, targets, kind = row.get("quote"), row.get("outputs"), row.get("kind")
+        quote = canonical_public_quote(quote, prompt)
         timing = row.get("timing")
-        if (not isinstance(quote, str) or not quote.strip() or len(quote) > 400 or quote not in prompt
+        if (quote is None or len(quote) > 400
                 or not isinstance(targets, list) or not targets
                 or any(not isinstance(x, str) or x not in output_names for x in targets)
                 or not isinstance(kind, str) or kind not in KINDS

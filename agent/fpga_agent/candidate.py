@@ -119,10 +119,10 @@ def prefer_candidate(new: CandidateRecord, old: CandidateRecord) -> tuple[bool, 
             return new.rank > old.rank, "same_suite_stage_progress"
         if (new.mismatch_count is not None and old.mismatch_count is not None
                 and new.mismatch_total == old.mismatch_total and new.mismatch_total):
-            return new.mismatch_count <= old.mismatch_count, "same_suite_same_sample_count"
+            return new.mismatch_count < old.mismatch_count, "same_suite_same_sample_count"
         if new.mismatch_count is not None or old.mismatch_count is not None:
             return False, "incomparable_preserve_incumbent"
-        return True, "same_suite_equal_evidence_newer"
+        return False, "same_suite_equal_preserve_incumbent"
     if new.structural_key and new.structural_key == old.structural_key:
         if new.structural_rank != old.structural_rank:
             return new.structural_rank > old.structural_rank, "comparable_dut_structure_only"

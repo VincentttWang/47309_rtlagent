@@ -18,6 +18,10 @@ from fpga_agent.public_vector_contracts import extract_galois_contract, extract_
 from fpga_agent.verilog_eval import PublicRTLTask
 from fpga_agent.public_storage_tests import sticky_bit_event_testbench, independently_enabled_slices_testbench
 from fpga_agent.public_rotation_tests import explicit_rotation_testbench
+from fpga_agent.trace import record
+from fpga_agent.public_binary_matrix import explicit_binary_matrix
+from fpga_agent.sampled_relations import RELATION_SANITY
+from fpga_agent.test_scenarios import scenario_support, generate_scenarios
 
 
 def _oracle_review_grounding_error(prompt: str, issues: list[str], source: str = "") -> str | None:
@@ -86,7 +90,7 @@ ORACLE_VERDICT_SCHEMA = (
     'Report at most TWO actual defects, concisely. Unspecified behavior imposes no '
     'expected value and does not require X/Z. Check binary bit positions numerically; '
     'never call an expected value both correct and incorrect.'
-)
+) + RELATION_SANITY
 
 
 def _validate_oracle_verdict(verdict: object, prompt: str, source: str) -> str | None:
@@ -362,54 +366,22 @@ def _priority_encoder_testbench(contract: DesignContract, prompt: str) -> str | 
 def _complete_karnaugh_map(
     contract: DesignContract, prompt: str
 ) -> tuple[PortContract, PortContract, dict[int, int]] | None:
-    """Parse only complete public 4-variable maps with explicit bit labels."""
-
-    io = _single_io(contract)
-    if contract.operation != "truth_table" or io is None:
+    """Compatibility view of the generic explicit matrix parser."""
+    parsed = explicit_binary_matrix(contract, prompt)
+    if parsed is None or len(parsed[0]) != 1:
         return None
-    input_port, output_port = io
-    if input_port.width != 4 or output_port.width != 1:
-        return None
-    if not re.search(r"\bkarnaugh\s+map\b", prompt, re.IGNORECASE):
-        return None
-    vector = re.escape(input_port.name)
-    pair = rf"{vector}\[(\d)\]\s*{vector}\[(\d)\]"
-    header = re.search(
-        rf"(?m)^\s*{pair}\s*\n\s*{pair}\s+(00)\s+(01)\s+(11)\s+(10)\s*$",
-        prompt,
-    )
-    if header is None:
-        return None
-    col_bits = tuple(map(int, header.group(1, 2)))
-    row_bits = tuple(map(int, header.group(3, 4)))
-    if sorted((*col_bits, *row_bits)) != [0, 1, 2, 3]:
-        return None
-    values: dict[int, int] = {}
-    following = prompt[header.end():]
-    rows = re.findall(r"(?m)^\s*(00|01|11|10)\s*\|\s*([01])\s*\|\s*([01])\s*\|\s*([01])\s*\|\s*([01])\s*\|\s*$", following)
-    if len(rows) != 4 or {row[0] for row in rows} != {"00", "01", "11", "10"}:
-        return None
-    columns = ("00", "01", "11", "10")
-    for row in rows:
-        for column, cell in zip(columns, row[1:]):
-            index = 0
-            for bit_index, value in zip(row_bits, row[0]):
-                index |= int(value) << bit_index
-            for bit_index, value in zip(col_bits, column):
-                index |= int(value) << bit_index
-            values[index] = int(cell)
-    if len(values) != 16:
-        return None
-    return input_port, output_port, values
+    return parsed[0][0], parsed[1], parsed[2]
 
 
 def _karnaugh_map_testbench(contract: DesignContract, prompt: str) -> str | None:
-    """Enumerate a complete public 4-variable Karnaugh map without minimization."""
+    """Enumerate an explicitly labelled public binary matrix, not a solution."""
 
-    parsed = _complete_karnaugh_map(contract, prompt)
+    parsed = explicit_binary_matrix(contract, prompt)
     if parsed is None:
         return None
-    input_port, output_port, values = parsed
+    inputs, output_port, values = parsed
+    width = sum(p.width for p in inputs)
+    target = inputs[0].name if len(inputs)==1 else '{'+', '.join(p.name for p in inputs)+'}'
     lines = [
         "`timescale 1ns/1ps",
         "module fpga_agent_selftest;",
@@ -418,17 +390,17 @@ def _karnaugh_map_testbench(contract: DesignContract, prompt: str) -> str | None
         "  integer i;",
         "  logic expected;",
         "  initial begin",
-        "    for (i = 0; i < 16; i = i + 1) begin",
-        f"      {input_port.name} = i[3:0];",
+        f"    for (i = 0; i < {1 << width}; i = i + 1) begin",
+        f"      {target} = i[{width-1}:0];",
         "      case (i)",
     ]
-    lines.extend(f"        4'd{index}: expected = 1'b{values[index]};" for index in range(16))
+    lines.extend(f"        {width}'d{index}: expected = 1'b{values[index]};" for index in range(1 << width))
     lines.extend([
         "        default: expected = 1'bx;",
         "      endcase",
         "      #1;",
         f"      if ({output_port.name} !== expected) begin",
-        f'        $display("SELFTEST_FAIL input=%h expected=%b actual=%b", {input_port.name}, expected, {output_port.name});',
+        f'        $display("SELFTEST_FAIL input=%h expected=%b actual=%b", {target}, expected, {output_port.name});',
         "        $finish;",
         "      end",
         "    end",
@@ -1153,6 +1125,8 @@ def generate_public_self_test(
     previous_source: str | None = None,
     recovery_feedback: str | None = None,
     coverage_scenarios: list[dict] | None = None,
+    scenario_mode: bool = False,
+    syntax_checker=None,
 ) -> SelfTestGenerationResult:
     """Generate a testbench from public text only; candidate RTL is not an input."""
 
@@ -1188,6 +1162,19 @@ def generate_public_self_test(
             json.dumps(result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
         )
         return result
+
+    if scenario_mode:
+        contract=extract_design_contract(task.prompt,design_top=task.design_top)
+        supported,reason=scenario_support(contract)
+        (run_dir/'scenario_support.json').write_text(json.dumps({'supported':supported,'reason':reason}),encoding='utf-8')
+        if supported:
+            data=generate_scenarios(task=task,contract=contract,client=client,model=model,run_dir=run_dir,
+                max_tokens=max_tokens,timeout_seconds=timeout_seconds,seed=seed,syntax_checker=syntax_checker)
+            result=SelfTestGenerationResult(**{k:v for k,v in data.items() if k in SelfTestGenerationResult.__dataclass_fields__})
+            (run_dir/'result.json').write_text(json.dumps({**result.to_dict(),'scenario_metadata':data},indent=2),encoding='utf-8')
+            record('public_scenario_validation',accepted=result.accepted,reason=result.reason,
+                   elapsed_seconds=result.elapsed_seconds,repair_eligible=False,driver_source='framework')
+            return result
 
     request = {
         "system": SELF_TEST_SYSTEM_PROMPT,
@@ -1230,7 +1217,9 @@ def generate_public_self_test(
               'established or justified, report the coverage limit instead of inventing assertions.')
     for attempt_index in range(2):
         remaining = budget - (time.monotonic() - started)
-        if remaining <= 0:
+        if remaining < 15 or (attempt_index == 0 and remaining < 30):
+            if not attempts:
+                rejection = "self-test generation deadline insufficient for a useful generation and review"
             break
         prompt = task.prompt + "\n\n" + format_public_boundary_review(boundary_review) + coverage
         if retained_source:
@@ -1255,7 +1244,7 @@ def generate_public_self_test(
         # An invalid/timed-out reviewer owns its protocol failure. Reuse the
         # same lexically complete test for review, rather than spending another
         # generation call that changes its oracle and loses the causal evidence.
-        reuse_for_review = bool(retained_source and qwen_thinking
+        reuse_for_review = bool(retained_source
             and _validate_self_test(retained_source, task.design_top) is None
             and retained_reason.startswith(("self-test oracle review invalid:",
                 "self-test oracle review contradictory", "self-test oracle review rejection lacks",
@@ -1266,7 +1255,7 @@ def generate_public_self_test(
                 elapsed_seconds=0, finish_reason="stop") if reuse_for_review else client.generate(
                 model=model,
                 messages=[
-                    {"role": "system", "content": SELF_TEST_SYSTEM_PROMPT},
+                    {"role": "system", "content": SELF_TEST_SYSTEM_PROMPT + RELATION_SANITY},
                     {"role": "user", "content": prompt},
                 ],
                 temperature=0.6 if native_r1 or qwen_thinking else 0.0,
@@ -1276,7 +1265,7 @@ def generate_public_self_test(
                 # Independent expected-value derivation needs reasoning too.
                 # Qwen has a binary switch, not a graded effort setting.
                 reasoning_effort="low" if qwen_thinking and attempt_index == 0 else "none",
-                timeout_seconds=min(remaining, budget / 2) if (native_r1 or qwen_thinking) and attempt_index == 0 else remaining,
+                timeout_seconds=min(remaining, budget / 2) if attempt_index == 0 else remaining,
                 stream=True,
                 stream_callback=persist_self_test,
             ))
@@ -1292,13 +1281,22 @@ def generate_public_self_test(
             (run_dir / "review_candidate.sv").write_text(source, encoding="utf-8")
         if timed_out or response.finish_reason in ("length", "timeout"):
             rejection = "self-test output truncated or timed out"
+        syntax_result=None
+        if rejection is None and syntax_checker is not None:
+            remaining=budget-(time.monotonic()-started)
+            if remaining<5:
+                rejection='self-test syntax-check budget exhausted'
+            else:
+                syntax_result=syntax_checker(source,run_dir/f'syntax_{attempt_index+1}',min(10.0,remaining))
+                if syntax_result.get('status')!='passed':
+                    rejection='self-test compiler diagnosis: '+json.dumps(syntax_result.get('diagnostics',[]))
         oracle_review = None
-        if rejection is None and qwen_thinking:
+        if rejection is None:
             # Syntax acceptance is not an oracle correctness check. Review the
             # public-only test separately; never supply candidate RTL or scorer
             # feedback, and never promote this judgement to authoritative.
             remaining = budget - (time.monotonic() - started)
-            if remaining <= 0:
+            if remaining < 15:
                 rejection = "self-test oracle review deadline exhausted"
             else:
                 try:
@@ -1353,7 +1351,7 @@ def generate_public_self_test(
                         # modify the DUT, or convert an invalid review into a pass.
                         oracle_review["invalid_grounding"] = grounding_error
                         remaining = budget - (time.monotonic() - started)
-                        if remaining <= 0:
+                        if remaining < 15:
                             raise ValueError("Ungrounded oracle review; no time to re-review")
                         corrected = client.generate(
                             model=model,
@@ -1394,7 +1392,12 @@ def generate_public_self_test(
             "request_policy": response.request_policy,
             "oracle_review": oracle_review,
             "reused_test_for_review": reuse_for_review,
+            "syntax_check": syntax_result,
         })
+        record("public_self_test_validation", attempt=attempt_index + 1,
+               accepted=rejection is None, reason=rejection,
+               finish_reason=response.finish_reason, oracle_review_performed=oracle_review is not None,
+               content_characters=len(response.text), reasoning_characters=len(response.reasoning or ""))
         if rejection is None:
             break
         retained_source, retained_reason = source, rejection

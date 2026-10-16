@@ -14,6 +14,8 @@ from pathlib import Path
 from fpga_agent.llm import GenerationTimeoutError
 from fpga_agent.review_evidence import _packing_source_widths, literal, packed_value, expression_observation
 from fpga_agent.index_relations import INDEX_RELATION_PROTOCOL, check_index_relation, index_example_context
+from fpga_agent.sampled_relations import RELATION_SANITY, sampled_assignments, audit_sampled_relations
+from fpga_agent.design_contract import extract_design_contract
 
 
 REVIEW_SYSTEM = """Review the ACTUAL RTL against the PUBLIC specification, not its intent.
@@ -318,6 +320,14 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
                      run_dir: Path, timeout_seconds: float, seed: int | None,
                      coverage_scenarios: list[dict] | None = None) -> dict:
     run_dir.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + max(0.0, timeout_seconds)
+    sampled_review = None
+    if timeout_seconds >= 30 and sampled_assignments(source, extract_design_contract(task.prompt)):
+        sampled_review = audit_sampled_relations(client=client,model=model,task=task,source=source,
+            run_dir=run_dir/'sampled_relations',timeout_seconds=min(60.0,timeout_seconds*0.6),seed=seed)
+        if sampled_review['status']=='grounded_model_conflict':
+            (run_dir/'result.json').write_text(json.dumps(sampled_review,indent=2),encoding='utf-8')
+            return sampled_review
     observations = candidate_assignment_observations(source)
     public_input = "PUBLIC SPECIFICATION:\n" + task.prompt + "\nACTUAL RTL:\n" + source
     if coverage_scenarios:
@@ -335,10 +345,9 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
     (run_dir / "request.json").write_text(json.dumps({"public_task": task.to_dict(),
         "source": source, "plan": plan, "assignment_observations": observations,
         "private_assets_supplied": False, "coverage_scenarios": coverage_scenarios or []}, ensure_ascii=False, indent=2), encoding="utf-8")
-    deadline = time.monotonic() + max(0.0, timeout_seconds)
     attempts = []
     result = {"status": "unknown", "diagnostics": [], "reason": "review budget exhausted"}
-    messages = [{"role": "system", "content": REVIEW_SYSTEM + INDEX_RELATION_PROTOCOL}, {"role": "user", "content": public_input}]
+    messages = [{"role": "system", "content": REVIEW_SYSTEM + INDEX_RELATION_PROTOCOL + RELATION_SANITY}, {"role": "user", "content": public_input}]
     for attempt_index in range(2):
         remaining = deadline - time.monotonic()
         if remaining <= 1:
@@ -395,5 +404,6 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
             else:
                 result['relation_coverage']=coverage
     result['attempts'] = attempts
+    if sampled_review is not None:result['sampled_relation_coverage']=sampled_review
     (run_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     return result

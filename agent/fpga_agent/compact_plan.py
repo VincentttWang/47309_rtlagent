@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.parse
 from pathlib import Path
@@ -9,11 +10,101 @@ from pathlib import Path
 from fpga_agent.design_contract import DesignContract
 from fpga_agent.llm import GenerationTimeoutError, reasoning_request_policy
 from fpga_agent.semantic_review import review_semantic_plan, unconfirmed_plan_can_continue
+from fpga_agent.trace import record as trace_record
 
 
 MAX_SEMANTIC_PROPOSALS = 5
 MAX_FORMAT_REPAIRS_PER_PROPOSAL = 2
+
+
+def recover_behavior_checklist(*, task, semantic_contract, client, config,
+                               run_dir: Path, timeout_seconds: float):
+    """One independent alternate representation, never a patch to rejected intent.
+
+    Only callers with exclusively representation failures may use this path.
+    A confirmed semantic rejection blocks subsequent format-only fallbacks.
+    """
+    result = {"status": "unavailable", "plan_accepted": False,
+              "rejected_plan_supplied": False, "behavioral_verification_required": True}
+    if timeout_seconds < 15:
+        return None, dict(result, reason="insufficient_shared_planning_budget")
+    run_dir.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    system = ("Independently derive a concise behavioral checklist from ONLY the public specification. "
+        "No previous plan is supplied. Do not write RTL or JSON. Use six short sections: "
+        "INTERFACE: exact port names/directions/widths; UPDATES: storage and old-value next-state behavior "
+        "or explicitly no storage; OUTPUTS: each public output equation/mapping and visibility timing; "
+        "CONTROLS: reset, priority and hold conditions only when specified; "
+        "SCENARIOS: at least one concrete input/history and expected public behavior, not a promise to check; "
+        "UNCERTAINTIES: genuinely unspecified facts, or none. Define every auxiliary symbol. "
+        "Do not invent initial values, control priority or latency. Keep below 4000 characters.")
+    try:
+        response = client.generate(model=config.model, messages=[{"role": "system", "content": system},
+            {"role": "user", "content": "ORIGINAL PUBLIC SPECIFICATION:\n" + task.prompt}],
+            temperature=config.temperature, top_p=config.top_p, max_tokens=min(2048, config.planning_max_tokens),
+            reasoning_effort="low", timeout_seconds=timeout_seconds / 2, stream=True,
+            seed=None if config.seed is None else config.seed + 700001)
+        text = response.text.strip()
+        (run_dir / "checklist.txt").write_text(text, encoding="utf-8")
+        fields = ("INTERFACE", "UPDATES", "OUTPUTS", "CONTROLS", "SCENARIOS", "UNCERTAINTIES")
+        matches = list(re.finditer(r"\b(" + "|".join(fields) + r")\s*:", text, re.I))
+        complete = (len(matches) == len(fields) and {m[1].upper() for m in matches} == set(fields)
+            and all(text[m.end():matches[i+1].start() if i+1<len(matches) else len(text)].strip()
+                    for i,m in enumerate(matches)))
+        if response.finish_reason in ("length", "timeout") or not complete or len(text)>6000:
+            result["reason"] = "incomplete_alternate_representation"
+        else:
+            remaining = timeout_seconds - (time.monotonic() - started)
+            review = review_semantic_plan(client=client, model=config.model, public_prompt=task.prompt,
+                semantic_contract=semantic_contract, plan=text, top_p=config.top_p, seed=config.seed,
+                timeout_seconds=max(0.0, remaining), confirm_rejection=True)
+            result["semantic_review"] = review.to_dict()
+            if review.accepted:
+                result.update(status="independent_checklist_accepted", plan_accepted=True)
+            elif review.output_valid:
+                result.update(status="semantic_rejected", confirmed_semantic_conflict=True)
+            else:
+                result.update(status="review_unavailable")
+    except (TimeoutError, ValueError, OSError) as error:
+        result["reason"] = type(error).__name__
+    result["elapsed_seconds"] = round(time.monotonic() - started, 3)
+    (run_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    trace_record("planning_checklist_recovery", **result)
+    return (text if result["plan_accepted"] else None), result
+
+
+def format_only_failure(metadata: dict | None) -> bool:
+    """A fresh solve may recover format failure, never a known contract conflict."""
+    if ((metadata or {}).get("checklist_recovery") or {}).get("confirmed_semantic_conflict"):
+        return False
+    attempts = (metadata or {}).get("attempts", [])
+    return bool(attempts) and all(
+        item.get("status") == "schema_rejected" and item.get("issues")
+        and all(str(issue).startswith(("compact_plan_truncated:", "compact_plan_invalid_json:",
+                                       "compact_plan_invalid_schema:", "compact_plan_incomplete:",
+                                       "compact_plan_overlong:")) for issue in item["issues"])
+        for item in attempts
+    )
+
+
+def plan_behavior_signature(card: dict) -> str:
+    """Compare the complete structured plan, not JSON layout.
+
+    This detects repeats, not logical equivalence. A different signature must
+    still undergo fresh review; a matching one never turns a rejection into a pass.
+    Boundary checks can define actual equations, so they cannot be discarded
+    as mere commentary when deciding whether a candidate has changed.
+    """
+    def normalize(value):
+        if isinstance(value, str): return " ".join(value.split())
+        if isinstance(value, list): return [normalize(item) for item in value]
+        if isinstance(value, dict): return {key: normalize(item) for key, item in value.items()}
+        return value
+    return json.dumps(normalize({key: card.get(key) for key in
+        ("design_type", "ports", "clock_reset", "registers", "states", "rules", "outputs", "boundary_checks", "unresolved")}),
+        sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 FORMAT_ROW_KEYS = {
+    "root.boundary_checks (REQUIRED, never empty)": ["at least one concrete model-derived stimulus/history and expected behavior from public text"],
     "ports[]": ["name", "direction", "width"],
     "clock_reset": ["clock", "edge", "reset"],
     "clock_reset.reset (when specified)": ["signal", "style", "polarity", "effect"],
@@ -25,7 +116,10 @@ FORMAT_ROW_KEYS = {
 
 
 PLAN_SYSTEM = """Produce one compact implementation-plan JSON object, not RTL or prose.
-Use this common schema for every design; leave inapplicable lists empty. Do not
+Use this common schema for every design; only registers/states/rules/unresolved
+may be empty when inapplicable. outputs and boundary_checks MUST NOT be empty.
+Every design needs at least one concrete public-derived scenario, not a promise
+to check later. Do not
 force a combinational circuit or datapath into an FSM. Do not invent reset,
 initial values, memory or latency. Public text is authoritative.
 {"schema_version":1,"design_type":"combinational or sequential",
@@ -234,8 +328,11 @@ def validate_compact_plan(text: str, contract: DesignContract) -> tuple[dict | N
             issues.append(f"compact_plan_invalid_schema: boundary_checks[{index}] must be a nonempty string or object")
     if any(not isinstance(v, str) or not v.strip() for v in card["unresolved"]):
         issues.append("compact_plan_invalid_schema: unresolved must contain nonempty strings")
-    if not card["boundary_checks"] or not outputs:
-        issues.append("compact_plan_incomplete: output equations and boundary checks required")
+    if not card["boundary_checks"]:
+        issues.append("compact_plan_incomplete: root.boundary_checks is empty; provide at least one concrete "
+                      "public-derived stimulus/history and expected behavior, not an empty list or a promise")
+    if not outputs:
+        issues.append("compact_plan_incomplete: root.outputs must contain every public output equation")
     return (None if issues else card), issues
 
 
@@ -248,10 +345,13 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
     endpoint = getattr(client, "endpoint", "")
     native_r1 = reasoning_request_policy(config.model, None)["mode"] == "native_r1_reasoning"
     qwen_switch = "qwen3" in config.model.lower() and not native_r1 and urllib.parse.urlparse(endpoint).port != 11434
+    gpt_oss = reasoning_request_policy(config.model, None)["mode"] == "gpt_oss_reasoning_levels"
     proposal_index, format_repairs = 0, 0
     previous_content = None
     last_format_issues = None
-    rejected_cards = []
+    rejected_behaviors = {}
+    independent_rebuild_pending = False
+    independent_rebuild_used = False
     max_draft_calls = MAX_SEMANTIC_PROPOSALS * (1 + MAX_FORMAT_REPAIRS_PER_PROPOSAL)
     for index in range(max_draft_calls):
         if proposal_index >= MAX_SEMANTIC_PROPOSALS:
@@ -260,6 +360,8 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
         if remaining <= 0:
             break
         prompt = public_context
+        independent_rebuild = independent_rebuild_pending
+        independent_rebuild_pending = False
         guidance = []
         format_recovery_mode = None
         if feedback:
@@ -267,17 +369,23 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
             if format_repairs:
                 stalled = format_repairs >= 2 or tuple(feedback) == last_format_issues
                 format_recovery_mode = "schema_rebuild" if stalled else "path_specific"
-                prompt += ("\n\nFORMAT REPAIR ONLY: preserve existing behavioral equations, "
-                           "state transitions and timing intent. Correct the listed paths to the "
-                           "supplied schema; do not redesign the circuit to fix formatting. "
+                prompt += ("\n\nTARGETED COMPLETION: retain unrelated proposed equations, "
+                           "state transitions and timing intent as fallible proposals, not accepted facts. "
+                           "Correct the listed paths to the supplied schema. Derive missing behavioral "
+                           "content from the public text; do not invent it to satisfy a container shape. "
                            "Public interface requirements still apply. Return the entire corrected object.")
+                prompt += ("\nFields not diagnosed are not rejected by this mechanical check; this is NOT semantic acceptance. "
+                           "For each missing behavior/check field, derive its content yourself from the public text. "
+                           "In particular root.boundary_checks is mandatory for ALL designs, including simple ones; "
+                           "it may never be []. Supply a concrete scenario and expected behavior, not a placeholder.\n"
+                           "REQUIRED FIELD CHECKLIST:\n" + json.dumps(FORMAT_ROW_KEYS, ensure_ascii=False))
                 if stalled:
                     prompt += (
                         "\n\nSCHEMA REBUILD: the previous format repair did not resolve the validation paths. "
                         "Do not repeat the unchanged object. Rebuild its JSON containers from this key checklist, "
-                        "copying existing behavioral values verbatim and fixing only the diagnosed missing/invalid fields. "
+                        "retaining unrelated proposed behavioral values and fixing the diagnosed missing/invalid fields. "
                         "Check every listed field before returning ONE complete final object. "
-                        "Never infer an equation, timing choice, reset or initialization merely to fill a missing field.\n"
+                        "Any newly completed equation, timing choice, reset or scenario needs public support and fresh review.\n"
                         + json.dumps(FORMAT_ROW_KEYS, ensure_ascii=False)
                     )
             if knowledge_base is not None and not format_repairs:
@@ -288,16 +396,32 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
         # No raw thought is ever supplied to a retry or code generation.
         if format_repairs and previous_content is not None:
             prompt += "\n\nCURRENT FINAL-CONTENT OBJECT TO REPAIR:\n" + previous_content
-        elif attempts and attempts[-1].get("card"):
+        elif not independent_rebuild and attempts and attempts[-1].get("card"):
             prompt += "\n\nCURRENT REJECTED CARD:\n" + json.dumps(attempts[-1]["card"], ensure_ascii=False, separators=(",", ":"))
+        if independent_rebuild:
+            prompt += ("\nINDEPENDENT PUBLIC-SPEC REBUILD: previous attempts repeated an already rejected behavior. "
+                       "The old plan and its equations are deliberately withheld. Re-derive a complete plan "
+                       "from the public specification and the confirmed diagnostic obligations above. "
+                       "Do not invent conditions, discard requirements or change the public interface.")
         prefix = run_dir / f"compact_plan_{index + 1:02d}"
         # Confirmed objections already contain a concrete correction target.
         # Request a complete direct patch first; reason again only when that
         # patch reproduced the rejected behavior. Keep time for review rather
         # than letting one thinking draft consume the entire planning deadline.
-        repeated_card = len(rejected_cards) >= 2 and rejected_cards[-1] == rejected_cards[-2]
-        draft_effort = ("low" if repeated_card and not format_repairs else "none") if qwen_switch else planning_effort
+        draft_effort = "none" if qwen_switch else planning_effort
+        if independent_rebuild:
+            draft_effort = ("low" if qwen_switch and planning_effort != "none" else
+                            "medium" if gpt_oss and planning_effort in {"medium", "high"} else planning_effort)
+        if gpt_oss and format_repairs:
+            draft_effort = "low"
+            prompt += ("\nThe previous attempt did not provide a usable final object. "
+                       "Write the smallest complete JSON now; only genuinely inapplicable optional lists may be empty. "
+                       "outputs and boundary_checks are always required and nonempty. "
+                       "Use symbolic ranges rather than expanding repeated bit rows. "
+                       "Do not repeat lengthy exploration or treat a partial thought as an accepted plan.")
         draft_timeout = min(180.0, remaining * 0.55) if qwen_switch else remaining
+        if gpt_oss:
+            draft_timeout = min(120.0, remaining * 0.65)
         def persist(snapshot):
             prefix.with_suffix(".content.txt").write_text(snapshot.text, encoding="utf-8")
             prefix.with_suffix(".reasoning.txt").write_text(snapshot.reasoning or "", encoding="utf-8")
@@ -331,7 +455,11 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
                   "plan_source": "content" if response.text.strip() else None,
                   "content_characters": len(response.text), "reasoning_characters": len(response.reasoning or "")}
         record.update(proposal=proposal_index + 1, format_repair=format_repairs)
-        record.update(draft_timeout_seconds=draft_timeout, repeated_rejected_card=repeated_card)
+        record.update(draft_timeout_seconds=draft_timeout, independent_public_rebuild=independent_rebuild)
+        trace_record("planning_draft", attempt=index + 1, finish_reason=response.finish_reason,
+                     issues=issues, content_characters=len(response.text), reasoning_characters=len(response.reasoning or ""),
+                     request_policy=response.request_policy, usage=response.usage,
+                     recovery_action="low_effort_compact_format_repair" if gpt_oss and format_repairs else "draft")
         record["format_recovery_mode"] = format_recovery_mode
         record["metadata_normalizations"] = []
         if not timed_out and response.finish_reason not in ("length", "timeout"):
@@ -344,15 +472,31 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
         record["knowledge_entry_ids"] = [entry.entry_id for entry in guidance]
         if card is not None:
             plan = json.dumps(card, ensure_ascii=False, separators=(",", ":"))
+            signature = plan_behavior_signature(card)
+            if signature in rejected_behaviors:
+                record.update(status="repeated_semantic_rejection", semantic_review_reused=True,
+                              issues=list(rejected_behaviors[signature]),
+                              recovery_action="stop_repeated_rejected_behavior" if independent_rebuild_used
+                                              else "independent_public_spec_rebuild")
+                attempts.append(record)
+                trace_record("planning_repeat", attempt=index + 1, **{key: record[key] for key in
+                    ("status", "semantic_review_reused", "issues", "recovery_action")})
+                if independent_rebuild_used:
+                    break
+                independent_rebuild_used, independent_rebuild_pending = True, True
+                feedback = list(rejected_behaviors[signature])
+                format_repairs, previous_content, last_format_issues = 0, None, None
+                continue
             remaining = max(0, timeout_seconds - (time.monotonic() - started))
             review = review_semantic_plan(
                 client=client, model=config.model, public_prompt=task.prompt,
                 semantic_contract=semantic_contract, plan=plan, top_p=config.top_p,
                 seed=None if config.seed is None else config.seed + index * 103,
-                timeout_seconds=remaining,
+                timeout_seconds=min(60.0, remaining) if gpt_oss else remaining,
                 confirm_rejection=True,
             )
             record["semantic_review"] = review.to_dict()
+            trace_record("planning_review", attempt=index + 1, verdict=review.to_dict())
             if review.accepted:
                 record["status"] = "accepted"
                 attempts.append(record)
@@ -383,7 +527,7 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
                 # errors as behavioral facts, or label this a model RTL defect.
                 return None, {"status": "compact_review_unavailable", "attempts": attempts,
                               "elapsed_seconds": round(time.monotonic() - started, 3)}, "semantic_review_unavailable"
-            rejected_cards.append(plan)
+            rejected_behaviors[signature] = tuple(review.issues)
             proposal_index += 1  # Only a complete semantic rejection spends this budget.
             format_repairs, previous_content, last_format_issues = 0, None, None
         else:
@@ -394,6 +538,11 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
             if format_repairs:
                 last_format_issues = tuple(attempts[-2].get("issues", ())) if len(attempts) > 1 else None
             format_repairs += 1
+            if (format_repairs >= 2 and len(attempts) >= 2
+                    and set(issues) & set(attempts[-2].get("issues", []))
+                    and format_only_failure({"attempts": attempts})):
+                record["recovery_action"] = "switch_representation_after_repeated_missing_fields"
+                break
             previous_content = None
             if not timed_out and response.finish_reason not in ("length", "timeout"):
                 try:

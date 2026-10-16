@@ -62,6 +62,26 @@ class GenerationTimeoutError(TimeoutError):
         self.partial_response = partial_response
 
 
+class DeadlineClient:
+    """Constrain a whole stage, including its retries and nested reviews."""
+
+    def __init__(self, client, deadline: float):
+        self.client, self.deadline = client, deadline
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    def generate(self, **kwargs):
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise GenerationTimeoutError("Planning stage deadline exhausted",
+                                         GenerationResponse(text="", model=kwargs["model"], elapsed_seconds=0,
+                                                            finish_reason="timeout"))
+        requested = kwargs.get("timeout_seconds")
+        kwargs["timeout_seconds"] = min(remaining, float(requested) if requested is not None else remaining)
+        return self.client.generate(**kwargs)
+
+
 class OpenAICompatibleClient:
     """Small HTTP-only client that works with Ollama, vLLM, and llama.cpp."""
 
@@ -118,6 +138,8 @@ class OpenAICompatibleClient:
             payload["chat_template_kwargs"] = {"enable_thinking": policy["enable_thinking"]}
         if response_format is not None:
             payload["response_format"] = response_format
+        if stream and urllib.parse.urlparse(self.endpoint).port != 11434:
+            payload["stream_options"] = {"include_usage": True}
         body = json.dumps(payload).encode("utf-8")
         headers = {"Content-Type": "application/json"}
         if self.api_key:
@@ -142,7 +164,10 @@ class OpenAICompatibleClient:
         def recorded_response(value):
             record("llm_response", request_id=request_id, model=value.model,
                    finish_reason=value.finish_reason, elapsed_seconds=value.elapsed_seconds,
-                   usage=value.usage, content_sha256=hashlib.sha256(value.text.encode()).hexdigest())
+                   usage=value.usage, content_sha256=hashlib.sha256(value.text.encode()).hexdigest(),
+                   content_characters=len(value.text), reasoning_characters=len(value.reasoning or ""),
+                   response_state=("reasoning_only_truncated" if value.finish_reason == "length" and not value.text.strip() and value.reasoning
+                                   else "truncated" if value.finish_reason == "length" else "completed"))
             return value
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
@@ -187,6 +212,11 @@ class OpenAICompatibleClient:
                             chunk = json.loads(line)
                         except json.JSONDecodeError:
                             continue
+                        streamed_usage.update({key: int(value) for key, value in (chunk.get("usage") or {}).items()
+                                               if isinstance(value, (int, float))})
+                        details = (chunk.get("usage") or {}).get("completion_tokens_details") or {}
+                        if isinstance(details.get("reasoning_tokens"), (int, float)):
+                            streamed_usage["reasoning_tokens"] = int(details["reasoning_tokens"])
                         choices = chunk.get("choices") or []
                         if not choices:
                             continue
@@ -205,13 +235,6 @@ class OpenAICompatibleClient:
                         streamed_model = str(chunk.get("model", streamed_model))
                         streamed_finish_reason = (
                             choice.get("finish_reason") or streamed_finish_reason
-                        )
-                        streamed_usage.update(
-                            {
-                                key: int(value)
-                                for key, value in chunk.get("usage", {}).items()
-                                if isinstance(value, (int, float))
-                            }
                         )
                         received_chunk = True
                         if stream_callback is not None:
@@ -267,8 +290,11 @@ class OpenAICompatibleClient:
             raise RuntimeError(
                 f"Local model server returned HTTP {error.code}: {detail[:1000]}"
             ) from error
-        except GenerationTimeoutError:
-            record("llm_error", request_id=request_id, error="GenerationTimeoutError")
+        except GenerationTimeoutError as error:
+            record("llm_error", request_id=request_id, error="GenerationTimeoutError",
+                   content_characters=len(error.partial_response.text),
+                   reasoning_characters=len(error.partial_response.reasoning or ""),
+                   usage=error.partial_response.usage)
             raise
         except urllib.error.URLError as error:
             record("llm_error", request_id=request_id, error="URLError")
@@ -280,7 +306,9 @@ class OpenAICompatibleClient:
                 f"Cannot reach local model server at {self.endpoint}: {error.reason}"
             ) from error
         except (TimeoutError, socket.timeout) as error:
-            record("llm_error", request_id=request_id, error="TimeoutError")
+            record("llm_error", request_id=request_id, error="TimeoutError",
+                   content_characters=sum(map(len, text_parts)),
+                   reasoning_characters=sum(map(len, reasoning_parts)), usage=streamed_usage)
             raise GenerationTimeoutError(
                 "Local model generation timed out", partial_response("timeout")
             ) from error

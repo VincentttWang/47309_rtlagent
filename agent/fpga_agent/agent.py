@@ -5,8 +5,11 @@ import shutil
 import time
 from dataclasses import asdict, replace
 from pathlib import Path
-from fpga_agent.compact_plan import build_compact_plan
+from fpga_agent.compact_plan import build_compact_plan, format_only_failure, recover_behavior_checklist
 from fpga_agent.candidate_review import review_candidate
+from fpga_agent.counterexample_review import review_counterexample
+from fpga_agent.sampled_relations import RELATION_SANITY, sampled_assignments, audit_sampled_relations
+from fpga_agent.test_scenarios import compile_test_driver
 
 from fpga_agent.controller import ControllerConfig, run_controller
 from fpga_agent.design_contract import extract_design_contract, format_design_context
@@ -14,11 +17,12 @@ from fpga_agent.public_boundaries import public_boundary_review, format_public_b
 from fpga_agent.fsm_table import extract_explicit_moore_table
 from fpga_agent.generation import GenerationConfig, extract_rtl, has_complete_top_module
 from fpga_agent.knowledge import VivadoKnowledgeBase
-from fpga_agent.llm import GenerationResponse, GenerationTimeoutError, OpenAICompatibleClient, reasoning_request_policy
+from fpga_agent.llm import GenerationResponse, GenerationTimeoutError, OpenAICompatibleClient, reasoning_request_policy, DeadlineClient
 from fpga_agent.models import VivadoTools
 from fpga_agent.plan_quality import PlanIssue, PlanQualityResult, evaluate_plan
 from fpga_agent.plan_revision import revise_rejected_plan
-from fpga_agent.reasoning import decide_initial_reasoning, select_planning_effort
+from fpga_agent.reasoning import decide_initial_reasoning, select_planning_effort, planning_time_budget
+from fpga_agent.trace import record as trace_record
 from fpga_agent.read_router import route_public_reading
 from fpga_agent.provenance import recorded_agent
 from fpga_agent.behavior_coverage import coverage_cues
@@ -274,7 +278,9 @@ def _build_compact_semantic_card(
                 max_tokens=max(512, generation_config.planning_max_tokens),
                 seed=generation_config.seed,
                 reasoning_effort=planning_effort,
-                timeout_seconds=min(generation_config.planning_timeout_seconds, remaining_seconds()),
+                timeout_seconds=min(generation_config.planning_timeout_seconds,
+                                    min(120.0, remaining_seconds() * 0.65)
+                                    if "gpt-oss" in generation_config.model.lower() else remaining_seconds()),
                 stream=True,
                 stream_callback=persist_initial_card,
             )
@@ -641,7 +647,7 @@ def run_agent(
                 semantic_profile=semantic_contract.profile, has_explicit_fsm_table=False),
             client=client, config=generation_config, run_dir=initial_dir,
             timeout_seconds=min(60.0, max(0.0, controller_config.total_timeout_seconds
-                                        - (time.monotonic() - started)) * 0.05),
+                                        - (time.monotonic() - started))),
         )
         if reading_context:
             public_context += "\n\n" + reading_context
@@ -658,6 +664,14 @@ def run_agent(
         configured_effort=generation_config.planning_effort,
         semantic_contract=semantic_contract,
     )
+    elapsed_before_planning = time.monotonic() - started
+    plan_budget = planning_time_budget(controller_config.total_timeout_seconds,
+                                      controller_config.total_timeout_seconds - elapsed_before_planning,
+                                      generation_config.planning_timeout_seconds)
+    planning_client = DeadlineClient(client, time.monotonic() + plan_budget)
+    trace_record("planning_policy", **effort_decision.to_dict(), planning_enabled=decision.enabled,
+                 budget_seconds=plan_budget, reading_limit_seconds=60.0,
+                 reserved_for_implementation_seconds=max(0.0, controller_config.total_timeout_seconds - elapsed_before_planning - plan_budget))
     planning_metadata: dict | None = None
     implementation_plan: str | None = None
     if explicit_fsm_table is not None and (not decision.enabled or generation_config.planning_format == "compact_json"):
@@ -706,9 +720,9 @@ def run_agent(
             planning_context=planning_context,
             design_contract=design_contract,
             semantic_contract=semantic_contract,
-            client=client,
+            client=planning_client,
             generation_config=generation_config,
-            controller_config=controller_config,
+            controller_config=replace(controller_config, total_timeout_seconds=elapsed_before_planning + plan_budget),
             started=started,
             planning_effort=effort_decision.selected,
             knowledge_base=knowledge_base,
@@ -717,10 +731,9 @@ def run_agent(
         try:
             implementation_plan, planning_metadata, planning_failure_reason = build_compact_plan(
                 task=task, contract=design_contract, semantic_contract=semantic_contract,
-                public_context=public_context, client=client, config=generation_config,
+                public_context=public_context, client=planning_client, config=generation_config,
                 run_dir=initial_dir,
-                timeout_seconds=min(generation_config.planning_timeout_seconds,
-                                    max(0, controller_config.total_timeout_seconds - (time.monotonic() - started))),
+                timeout_seconds=plan_budget,
                 planning_effort=effort_decision.selected,
                 knowledge_base=knowledge_base,
             )
@@ -1331,7 +1344,42 @@ def run_agent(
                 f"{type(error).__name__}: {error}\n", encoding="utf-8"
             )
 
-    if decision.enabled and not implementation_plan and (semantic_contract.enabled or generation_config.planning_format == "compact_json"):
+    if (planning_failure_reason == "compact_planning_failed" and format_only_failure(planning_metadata)
+            and generation_config.self_test_enabled
+            and any(p.direction == "output" for p in design_contract.ports)):
+        # Share the EXISTING planning deadline/reserve; never extend total time.
+        checklist_budget = min(60.0, max(0.0, plan_budget
+            - (time.monotonic() - started - elapsed_before_planning)))
+        checklist, checklist_metadata = recover_behavior_checklist(task=task,
+            semantic_contract=semantic_contract, client=planning_client, config=generation_config,
+            run_dir=initial_dir / "checklist_recovery", timeout_seconds=checklist_budget)
+        planning_metadata = dict(planning_metadata, checklist_recovery=checklist_metadata)
+        if checklist:
+            implementation_plan = checklist
+            (initial_dir / "implementation_plan.txt").write_text(checklist + "\n", encoding="utf-8")
+            planning_failure_reason = None
+            planning_metadata.update(status="independent_checklist_accepted", plan_accepted=True,
+                behavioral_verification_required=True, plan_source="independent_public_checklist")
+        elif checklist_metadata.get("confirmed_semantic_conflict"):
+            planning_failure_reason = "semantic_planning_failed"
+
+    independent_planning_recovery = bool(
+        planning_failure_reason == "compact_planning_failed" and format_only_failure(planning_metadata)
+        and generation_config.self_test_enabled
+        and any(p.direction == "output" for p in design_contract.ports)
+        and controller_config.total_timeout_seconds - (time.monotonic() - started) >= 60)
+    if independent_planning_recovery:
+        # This does not accept any failed plan. Drop its content and derive a
+        # new candidate from public facts; behavioral testing remains mandatory.
+        planning_metadata = dict(planning_metadata, recovery="independent_public_spec_generation",
+                                 plan_accepted=False, behavioral_verification_required=True)
+        trace_record("planning_recovery", reason="only_representation_or_completeness_failures",
+                     action="independent_public_spec_generation", rejected_plan_supplied=False)
+        public_context = task.prompt + "\n\n" + design_context
+        implementation_plan, validated_semantic_ir = None, None
+        quality_gate_feedback = []
+    if (decision.enabled and not implementation_plan and not independent_planning_recovery
+            and (semantic_contract.enabled or generation_config.planning_format == "compact_json")):
         termination_reason = (
             planning_failure_reason or "semantic_planning_failed"
         )
@@ -1368,7 +1416,8 @@ def run_agent(
         return result
 
     user_prompt = public_context
-    review_unconfirmed = bool(planning_metadata and planning_metadata.get('behavioral_verification_required'))
+    review_unconfirmed = bool(planning_metadata and planning_metadata.get('behavioral_verification_required')
+                              and not planning_metadata.get('plan_accepted'))
     if implementation_plan:
         user_prompt += (
             "\n\nIMPLEMENTATION PLAN:\n"
@@ -1407,7 +1456,7 @@ def run_agent(
     code_request = dict(
         model=generation_config.model,
         messages=[
-            {"role": "system", "content": AGENT_GENERATION_SYSTEM_PROMPT},
+            {"role": "system", "content": AGENT_GENERATION_SYSTEM_PROMPT + RELATION_SANITY},
             {"role": "user", "content": user_prompt},
         ],
         temperature=generation_config.temperature,
@@ -1417,11 +1466,15 @@ def run_agent(
         reasoning_effort=final_reasoning_effort,
         timeout_seconds=min(
             float(getattr(client, "timeout_seconds", 300.0)),
+            min(120.0, max(1.0, (controller_config.total_timeout_seconds
+                - (time.monotonic() - started)) * 0.55)) if generation_config.self_test_enabled else
             max(1.0, controller_config.total_timeout_seconds - (time.monotonic() - started)),
         ),
         stream=True,
         stream_callback=persist_code_stream,
     )
+    trace_record("code_generation_budget", timeout_seconds=code_request["timeout_seconds"],
+                 public_verification_reserve_enabled=generation_config.self_test_enabled)
     try:
         primary_response = client.generate(**code_request)
     except GenerationTimeoutError as error:
@@ -1444,15 +1497,9 @@ def run_agent(
             controller_config.total_timeout_seconds - elapsed_before_fallback
         )
         if remaining_for_fallback > 1.0:
-            native_r1 = reasoning_request_policy(generation_config.model, None)["mode"] == "native_r1_reasoning"
-            # Replaying unfinished R1 reasoning can reproduce the same loop.
-            partial_analysis = "" if native_r1 else (primary_response.reasoning or "").strip()[-6000:]
+            # Unfinished reasoning is neither a plan nor verified evidence.
+            # Replaying it anchors all backends to a possibly wrong mapping.
             fallback_prompt = user_prompt
-            if partial_analysis:
-                fallback_prompt += (
-                    "\n\nPARTIAL ANALYSIS FROM THE PREVIOUS ATTEMPT:\n"
-                    + partial_analysis
-                )
             fallback_prompt += (
                 "\n\nThe previous code-generation attempt did not emit a complete module. "
                 "Use the supplied public obligations to choose the simplest "
@@ -1461,7 +1508,7 @@ def run_agent(
             fallback_request = dict(
                 model=generation_config.model,
                 messages=[
-                    {"role": "system", "content": AGENT_GENERATION_SYSTEM_PROMPT},
+                    {"role": "system", "content": AGENT_GENERATION_SYSTEM_PROMPT + RELATION_SANITY},
                     {"role": "user", "content": fallback_prompt},
                 ],
                 temperature=generation_config.temperature,
@@ -1471,7 +1518,8 @@ def run_agent(
                 reasoning_effort="none",
                 timeout_seconds=min(
                     float(getattr(client, "timeout_seconds", 300.0)),
-                    remaining_for_fallback,
+                    max(1.0, remaining_for_fallback - min(90.0, remaining_for_fallback*0.4))
+                    if generation_config.self_test_enabled else remaining_for_fallback,
                 ),
                 stream=True,
                 stream_callback=persist_code_stream,
@@ -1537,10 +1585,43 @@ def run_agent(
     remaining_before_self_test = (
         controller_config.total_timeout_seconds - elapsed_before_self_test
     )
-    if generation_config.self_test_enabled and remaining_before_self_test > 5.0:
+    # Audit observable updates while time is still available, not after a long
+    # model test has exhausted the controller. Cache only this exact source.
+    early_review_cache = {}
+    if (generation_config.self_test_enabled and remaining_before_self_test >= 90
+            and sampled_assignments(initial_candidate.read_text(encoding='utf-8'), design_contract)):
+        source=initial_candidate.read_text(encoding='utf-8')
+        early_budget=min(60.0, remaining_before_self_test*0.25)
+        early_review=audit_sampled_relations(client=client,model=generation_config.model,task=task,
+            source=source,run_dir=initial_dir/'early_sampled_review',timeout_seconds=early_budget,
+            seed=generation_config.seed)
+        early_review_cache[source.strip()]=early_review
+        initial_metadata['early_sampled_review']=early_review
+        trace_record('early_sampled_review',status=early_review['status'],budget_seconds=early_budget)
+        remaining_before_self_test=controller_config.total_timeout_seconds-(time.monotonic()-started)
+    model_test_budget={'remaining':min(90.0,generation_config.self_test_timeout_seconds,
+        max(0.0,remaining_before_self_test-min(120.0,remaining_before_self_test*0.4)))}
+
+    def syntax_checker(source, evidence_dir, budget):
+        return compile_test_driver(source=source,contract=design_contract,tools=tools,
+                                   run_dir=evidence_dir,timeout_seconds=budget)
+
+    def budgeted_public_test(**kwargs):
+        allocated=min(float(kwargs.pop('timeout_seconds')),model_test_budget['remaining'])
+        test_started=time.monotonic()
+        try:
+            return generate_public_self_test(**kwargs,timeout_seconds=allocated,scenario_mode=True,
+                syntax_checker=syntax_checker if tools is not None else None)
+        finally:
+            model_test_budget['remaining']=max(0.0,model_test_budget['remaining']-(time.monotonic()-test_started))
+            trace_record('model_test_budget',allocated_seconds=allocated,
+                         remaining_seconds=model_test_budget['remaining'],scope='initial_and_all_recovery_calls')
+
+    early_conflict=any(r.get('status')=='grounded_model_conflict' for r in early_review_cache.values())
+    if generation_config.self_test_enabled and remaining_before_self_test > 5.0 and not early_conflict:
         self_test_dir = run_dir / "public_self_test"
         try:
-            generated_self_test = generate_public_self_test(
+            generated_self_test = budgeted_public_test(
                 task=task,
                 client=client,
                 model=generation_config.model,
@@ -1548,7 +1629,7 @@ def run_agent(
                 max_tokens=generation_config.self_test_max_tokens,
                 timeout_seconds=min(
                     generation_config.self_test_timeout_seconds,
-                    remaining_before_self_test,
+                    60.0,
                 ),
                 seed=generation_config.seed,
                 coverage_scenarios=review_scenarios,
@@ -1651,7 +1732,7 @@ def run_agent(
                     "not the old test's expected values. Use each public example and "
                     "asymmetric inputs; omit unspecified behavior. No DUT is supplied."
                 )
-            recovered = generate_public_self_test(
+            recovered = budgeted_public_test(
                 task=task, client=client, model=generation_config.model,
                 run_dir=recovery_dir,
                 max_tokens=generation_config.self_test_max_tokens,
@@ -1676,6 +1757,22 @@ def run_agent(
             return (Path(recovered.testbench_file), recovered.repair_eligible) if (
                 recovered.accepted and recovered.testbench_file) else None
 
+        def retain_public_test_feedback(evaluation):
+            # Forward the ACTUAL compiler/simulator diagnosis, not just the
+            # earlier generator's acceptance message. No candidate RTL supplied.
+            test = evaluation.get("self_test") or {}
+            path = test.get("testbench_file")
+            if path and Path(path).is_file():
+                recovery_state["source"] = Path(path).read_text(encoding="utf-8")
+            diagnosis = evaluation.get("tool_diagnosis") or {}
+            review = evaluation.get("counterexample_review") or {}
+            recovery_state["reason"] = json.dumps({
+                "test_status": test.get("status"), "executed_diagnosis": diagnosis,
+                "counterexample_review": review,
+                "instruction": "Repair the public TEST only. An advisory failure does not prove an RTL defect. "
+                    "Fix concrete test syntax/timing/oracle issues; derive expectations from the public prompt."
+            }, ensure_ascii=False)
+
         controller_result = run_controller(
             task=task,
             initial_candidate_file=initial_candidate,
@@ -1690,7 +1787,14 @@ def run_agent(
             accepted_plan=compact_plan,
             require_behavioral_verification=generation_config.self_test_enabled,
             test_recovery_provider=recover_public_test if generation_config.self_test_enabled else None,
-            candidate_review_provider=lambda source, plan, evidence_dir, review_budget: review_candidate(
+            test_feedback_provider=retain_public_test_feedback,
+            minimum_test_recovery_budget_seconds=60.0,
+            counterexample_review_provider=lambda evidence, test_source, evidence_dir, review_budget: review_counterexample(
+                client=client, model=generation_config.model, task=task, evidence=evidence,
+                test_source=test_source, run_dir=evidence_dir, timeout_seconds=review_budget,
+                seed=generation_config.seed),
+            candidate_review_provider=lambda source, plan, evidence_dir, review_budget: early_review_cache[source.strip()]
+                if source.strip() in early_review_cache else review_candidate(
                 client=client, model=generation_config.model, task=task, source=source, plan=plan,
                 run_dir=evidence_dir, timeout_seconds=review_budget, seed=generation_config.seed,
                 coverage_scenarios=review_scenarios),

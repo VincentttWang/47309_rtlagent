@@ -13,13 +13,14 @@ from fpga_agent.design_contract import (
     format_design_context,
 )
 from fpga_agent.generation import has_complete_top_module
-from fpga_agent.llm import OpenAICompatibleClient, reasoning_request_policy
+from fpga_agent.llm import OpenAICompatibleClient, reasoning_request_policy, DeadlineClient
 from fpga_agent.public_boundaries import public_boundary_review, format_public_boundary_review
 from fpga_agent.plan_quality import PlanIssue, evaluate_plan
 from fpga_agent.plan_revision import revise_rejected_plan
 from fpga_agent.plan_review import review_plan_consistency
 from fpga_agent.review_evidence import packed_repair_observations, index_witness_conflicts, index_witness_audit
-from fpga_agent.reasoning import decide_repair_reasoning, select_planning_effort
+from fpga_agent.reasoning import decide_repair_reasoning, select_planning_effort, planning_time_budget
+from fpga_agent.trace import record
 from fpga_agent.semantic_contract import (
     SemanticContract,
     extract_semantic_contract,
@@ -265,6 +266,9 @@ class LLMRepairProvider:
             else max(1.0, min(client_timeout, request.remaining_seconds))
         )
         request_started = time.monotonic()
+        plan_budget = planning_time_budget(request_timeout, request_timeout, self.config.planning_timeout_seconds)
+        plan_deadline = request_started + plan_budget
+        planning_client = DeadlineClient(self.client, plan_deadline)
         native_r1 = (
             reasoning_request_policy(self.config.model, "none")["mode"]
             == "native_r1_reasoning"
@@ -290,8 +294,11 @@ class LLMRepairProvider:
             request.retry_index == 0 or request.force_reasoning
         )
         if should_create_plan:
+            record("repair_planning_policy", budget_seconds=plan_budget,
+                   implementation_reserve_seconds=request_timeout - plan_budget,
+                   stage_deadline_shared_by_revision=True)
             try:
-                planning_response = self.client.generate(
+                planning_response = planning_client.generate(
                     model=self.config.model,
                     messages=[
                         {"role": "system", "content": REPAIR_PLANNING_SYSTEM_PROMPT},
@@ -304,7 +311,7 @@ class LLMRepairProvider:
                     reasoning_effort=planning_effort,
                     timeout_seconds=min(
                         planning_timeout_limit,
-                        request_timeout * 0.6 if qwen_causal_review or gpt_oss else request_timeout,
+                        plan_budget * 0.65 if qwen_causal_review or gpt_oss else plan_budget,
                     ),
                 )
                 (round_dir / "planning_content.txt").write_text(
@@ -324,9 +331,9 @@ class LLMRepairProvider:
                         ensure_ascii=False,indent=2),encoding='utf-8')
                     plan_gate_result = evaluate_plan(proposed_plan, design_contract)
                     if request.regeneration_reason == 'verification_unavailable':
-                        remaining = request_timeout - (time.monotonic()-request_started)
+                        remaining = plan_deadline - time.monotonic()
                         if remaining > 5:
-                            plan_gate_result.issues.extend(review_plan_consistency(client=self.client,
+                            plan_gate_result.issues.extend(review_plan_consistency(client=planning_client,
                                 model=self.config.model, prompt=request.task.prompt, plan=proposed_plan,
                                 run_dir=round_dir/'plan_consistency', timeout_seconds=min(60,remaining/3),seed=request_seed))
                     plan_gate_result.issues.extend(PlanIssue('error', 'index_witness_conflict', message)
@@ -353,14 +360,9 @@ class LLMRepairProvider:
                             if issue.severity == "error"
                         ]
                         try:
-                            elapsed_before_revision = (
-                                time.monotonic() - request_started
-                            )
-                            remaining_for_revision = max(
-                                1.0, request_timeout - elapsed_before_revision
-                            )
+                            remaining_for_revision = max(0.0, plan_deadline - time.monotonic())
                             revision_response = revise_rejected_plan(
-                                client=self.client,
+                                client=planning_client,
                                 model=self.config.model,
                                 public_context=user_prompt,
                                 rejected_plan=proposed_plan,
@@ -370,7 +372,7 @@ class LLMRepairProvider:
                                 seed=request_seed,
                                 timeout_seconds=min(
                                     planning_timeout_limit,
-                                    remaining_for_revision * 0.6 if qwen_causal_review else remaining_for_revision,
+                                    remaining_for_revision,
                                 ),
                             )
                             (
@@ -394,9 +396,9 @@ class LLMRepairProvider:
                                     revised_plan, design_contract
                                 )
                                 if request.regeneration_reason == 'verification_unavailable':
-                                    remaining = request_timeout-(time.monotonic()-request_started)
+                                    remaining = plan_deadline - time.monotonic()
                                     if remaining > 5:
-                                        revised_gate_result.issues.extend(review_plan_consistency(client=self.client,
+                                        revised_gate_result.issues.extend(review_plan_consistency(client=planning_client,
                                             model=self.config.model,prompt=request.task.prompt,plan=revised_plan,
                                             run_dir=round_dir/'revised_plan_consistency',
                                             timeout_seconds=min(60,remaining/3),seed=request_seed))
@@ -486,6 +488,8 @@ class LLMRepairProvider:
                     "reasoning_effort": planning_effort,
                     "causal_thinking_enabled": qwen_causal_review,
                     "planning_max_tokens": planning_token_limit,
+                    "planning_budget_seconds": plan_budget,
+                    "implementation_reserve_seconds": request_timeout - plan_budget,
                     "quality_gate": plan_gate,
                     "initial_quality_gate": initial_plan_gate,
                     "revision": revision_metadata,
@@ -539,12 +543,7 @@ class LLMRepairProvider:
         (round_dir / "code_generation_request.txt").write_text(final_prompt, encoding="utf-8")
         final_reasoning_effort = reasoning_request_policy(self.config.model, "none")["sent_effort"]
         elapsed_before_final = time.monotonic() - request_started
-        final_timeout = request_timeout
-        if request.remaining_seconds is not None:
-            final_timeout = max(
-                1.0,
-                min(client_timeout, request.remaining_seconds - elapsed_before_final),
-            )
+        final_timeout = max(1.0, min(client_timeout, request_timeout - elapsed_before_final))
         primary_response = self.client.generate(
             model=self.config.model,
             messages=[

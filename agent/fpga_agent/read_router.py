@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import replace
 from pathlib import Path
 
 from fpga_agent.trace import record
-from fpga_agent.behavior_coverage import coverage_from_reading
+from fpga_agent.behavior_coverage import coverage_from_reading, canonical_public_quote
 
 
 ROUTER_PROMPT = """Read the public RTL specification before selecting an execution path.
@@ -16,7 +17,11 @@ Return JSON only: {"route":"direct|general_plan|state_card",
 "quote":"exact nonempty excerpt from the public specification",
 "explanation":"why that excerpt supports this interpretation"}],
 "uncertainties":["unresolved issue"], "reason":"why this route is appropriate"}.
-Cover every output exactly once. A table may describe Boolean values, sampled
+Cover every output exactly once. Put multiple clauses for that output in an
+optional behaviors list: [{"timing":"stored", "quote":"exact public clause",
+"explanation":"interpretation"}]. Multiple reset/update/hold requirements for
+the same output are normal, not duplicate ports. Do not drop any such clause.
+A table may describe Boolean values, sampled
 waveforms or transitions; its presence alone does not imply storage or an FSM.
 Infer behavior from the whole specification, not a task name or familiar label.
 Use direct for straightforward behavior that needs no standalone plan; this can
@@ -36,6 +41,37 @@ when present, not just one task label. Do not invent internal signal names,
 equations, expected values or priorities. Complete routing fields first; keep
 requirements short enough to finish within the same response budget.
 """
+
+
+def normalize_reading_outputs(value):
+    """Group same-name rows without choosing, rewriting or discarding behavior."""
+    if not isinstance(value, dict) or not isinstance(value.get("outputs"), list):
+        return value, []
+    groups, rows, notes = {}, [], []
+    for row in value["outputs"]:
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+            rows.append(row)
+            continue
+        name = row["name"]
+        if name not in groups:
+            groups[name] = dict(row)
+            rows.append(groups[name])
+        else:
+            target = groups[name]
+            if "behaviors" not in target:
+                target["behaviors"] = [{k: v for k, v in target.items() if k != "name"}]
+            extra = row.get("behaviors", [{k: v for k, v in row.items() if k != "name"}])
+            # Invalid nested shapes remain invalid, never silently discarded.
+            if isinstance(target["behaviors"], list) and isinstance(extra, list):
+                target["behaviors"].extend(extra)
+            else:
+                target["behaviors"] = None
+            notes.append("grouped repeated output " + name + "; all interpretations retained")
+    return dict(value, outputs=rows), notes
+
+
+def output_behaviors(row):
+    return row.get("behaviors", [row])
 
 
 def validate_reading(value, prompt, contract):
@@ -63,13 +99,23 @@ def validate_reading(value, prompt, contract):
             errors.append("output reading must be an object")
             continue
         seen.append(row.get("name"))
-        quote = row.get("quote")
-        if not isinstance(quote, str) or not quote.strip() or quote not in prompt:
-            errors.append("output evidence is not an exact public quote")
-        if row.get("timing") not in {"current_inputs", "stored", "state_based", "uncertain"}:
-            errors.append("unsupported output timing")
-        if not isinstance(row.get("explanation"), str) or not row["explanation"].strip():
-            errors.append("missing output interpretation")
+        behaviors = output_behaviors(row)
+        if not isinstance(behaviors, list) or not behaviors or len(behaviors) > 8:
+            errors.append("output behaviors must contain one to eight interpretations")
+            continue
+        # If both a legacy summary and nested behaviors are present, validate
+        # both: adding a list must not hide an invalid quote or timing claim.
+        checked = behaviors + ([row] if "behaviors" in row and "quote" in row else [])
+        for behavior in checked:
+            if not isinstance(behavior, dict):
+                errors.append("output behavior must be an object")
+                continue
+            if canonical_public_quote(behavior.get("quote"), prompt) is None:
+                errors.append("output evidence is not an exact public quote")
+            if behavior.get("timing") not in {"current_inputs", "stored", "state_based", "uncertain"}:
+                errors.append("unsupported output timing")
+            if not isinstance(behavior.get("explanation"), str) or not behavior["explanation"].strip():
+                errors.append("missing output interpretation")
     if len(seen) != len(expected) or set(x for x in seen if isinstance(x, str)) != expected:
         errors.append("each public output must occur exactly once")
     return errors
@@ -80,9 +126,9 @@ def apply_reading(decision, reading, *, card_supported):
     route = reading["route"]
     reasons = []
     uncertain = bool(reading["uncertainties"] or reading["behavior"] == "uncertain"
-                     or any(r["timing"] == "uncertain" for r in reading["outputs"]))
+                     or any(b["timing"] == "uncertain" for r in reading["outputs"] for b in output_behaviors(r)))
     inconsistent = (reading["behavior"] == "combinational"
-                    and any(r["timing"] in {"stored", "state_based"} for r in reading["outputs"]))
+                    and any(b["timing"] in {"stored", "state_based"} for r in reading["outputs"] for b in output_behaviors(r)))
     if uncertain or inconsistent:
         route = "general_plan"
         reasons.append("unresolved or inconsistent interpretation requires a general plan, not a specialized template")
@@ -105,6 +151,7 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
     (run_dir / "reading_coverage.json").unlink(missing_ok=True)
     metadata = {"script_decision": decision.to_dict(), "status": "unavailable",
                 "selected_route": "script", "semantic_correctness": "not_proven"}
+    started = time.monotonic()
     if timeout_seconds <= 0:
         metadata["error"] = "no routing budget remains"
     else:
@@ -126,12 +173,47 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
             metadata.update(model=response.model, elapsed_seconds=response.elapsed_seconds,
                             usage=response.usage, finish_reason=response.finish_reason,
                             request_policy=response.request_policy)
-            reading = json.loads(response.text)
-            errors = validate_reading(reading, prompt, contract)
+            try:
+                reading, normalizations = normalize_reading_outputs(json.loads(response.text))
+                metadata["normalizations"] = normalizations
+                errors = validate_reading(reading, prompt, contract)
+            except (ValueError, TypeError):
+                reading, errors = None, ["reading must be one complete valid JSON object"]
             if response.finish_reason == "length":
                 errors.append("truncated reading")
             metadata.update(reading=reading, validation_errors=errors)
+            metadata["attempts"] = [{"validation_errors": errors, "finish_reason": response.finish_reason}]
+            remaining = timeout_seconds - (time.monotonic() - started)
+            # Repair the reading's own representation, not a circuit or a plan.
+            # Missing/conflicting public interface facts cannot be repaired by
+            # silently changing port directions; retain that uncertainty.
+            if (errors and remaining > 5
+                    and "public output interface could not be verified" not in errors):
+                corrected = client.generate(
+                    model=config.model,
+                    messages=[{"role": "system", "content": ROUTER_PROMPT},
+                              {"role": "user", "content": "PUBLIC SPECIFICATION:\n" + prompt
+                               + "\nPUBLIC OUTPUT NAMES:\n" + json.dumps([p.name for p in contract.ports if p.direction == "output"])
+                               + "\nPREVIOUS READING:\n" + response.text
+                               + "\nREADING FORMAT/EVIDENCE ERRORS:\n" + json.dumps(errors)
+                               + "\nFix only the reading schema and quotations. Preserve interpretations supported by the public text. "
+                                 "Use actual public excerpts; do not invent interface facts or silently resolve ambiguity. "
+                                 "If interpretation is unsupported, record uncertainty rather than force a route."}],
+                    temperature=0.0, top_p=1.0, max_tokens=2048, seed=config.seed,
+                    reasoning_effort="none", response_format={"type": "json_object"},
+                    timeout_seconds=remaining,
+                )
+                (run_dir / "reading_repair_response.txt").write_text(corrected.text, encoding="utf-8")
+                reading, normalizations = normalize_reading_outputs(json.loads(corrected.text))
+                metadata["normalizations"] = normalizations
+                errors = validate_reading(reading, prompt, contract)
+                if corrected.finish_reason == "length": errors.append("truncated reading")
+                metadata["attempts"].append({"validation_errors": errors, "finish_reason": corrected.finish_reason})
+                metadata.update(reading=reading, validation_errors=errors)
             if not errors:
+                for row in reading["outputs"]:
+                    for behavior in output_behaviors(row) + ([row] if "behaviors" in row and "quote" in row else []):
+                        behavior["quote"] = canonical_public_quote(behavior["quote"], prompt)
                 coverage = coverage_from_reading(reading, prompt, {p.name for p in contract.ports if p.direction == "output"})
                 (run_dir / "reading_coverage.json").write_text(json.dumps(coverage, ensure_ascii=False, indent=2), encoding="utf-8")
                 # Invalid optional rows cannot poison established routing or be
@@ -148,8 +230,11 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
                 record("public_reading", rc=0, **metadata)
                 return decision, route, context
             metadata["status"] = "invalid"
+            metadata["failure_kind"] = ("public_interface_unverified" if "public output interface could not be verified" in errors
+                                        else "reading_schema_or_evidence_invalid")
         except Exception as error:
             metadata.update(error_type=type(error).__name__, error=str(error))
+            metadata["failure_kind"] = "reading_call_or_protocol_failure"
     # Transport/schema failure is not evidence of behavioral ambiguity. Preserve
     # the old route explicitly, without claiming the model agreed with it.
     (run_dir / "reading.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")

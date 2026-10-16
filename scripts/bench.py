@@ -157,6 +157,34 @@ def select_target_tasks(
     return all_tasks
 
 
+def select_explicit_tasks(all_tasks: list[Path], specs: list[str]) -> list[Path]:
+    """Select exact task IDs/numbers, never fall back to a pool position."""
+    selected = []
+    for spec in specs:
+        matches = [task for task in all_tasks if task.name == spec or (
+            spec.isdigit() and re.match(rf"^Prob0*{int(spec)}_", task.name))]
+        if len(matches) != 1:
+            raise ValueError(f"Task {spec!r} must identify exactly one available task; found {len(matches)}")
+        if matches[0] not in selected:
+            selected.append(matches[0])
+    return selected
+
+
+def allocate_run_directory(root: Path) -> Path:
+    """Atomically allocate run1, run2, ... without changing existing outputs."""
+    root.mkdir(parents=True, exist_ok=True)
+    numbers = [int(match.group(1)) for path in root.iterdir()
+               if (match := re.fullmatch(r"run([1-9][0-9]*)", path.name))]
+    number = max(numbers, default=0) + 1
+    while True:
+        path = root / f"run{number}"
+        try:
+            path.mkdir()
+            return path.resolve()
+        except FileExistsError:
+            number += 1
+
+
 def run_single_generation(
     runner_script: Path,
     task_dir: Path,
@@ -235,6 +263,10 @@ def execute_pipeline(args: argparse.Namespace) -> int:
     tasks_dir = Path(args.tasks_dir)
     all_valid_tasks = resolve_task_pool(tasks_dir)
     target_tasks = select_target_tasks(all_valid_tasks, args.task, args.range)
+    if getattr(args, "tasks", None):
+        if args.task or args.range or getattr(args, "all", False):
+            raise ValueError("Use --tasks alone, not with --task/--range/--all")
+        target_tasks = select_explicit_tasks(all_valid_tasks, args.tasks)
 
     mode = args.mode.lower()
     total_tasks = len(target_tasks)
@@ -313,6 +345,12 @@ def execute_pipeline(args: argparse.Namespace) -> int:
     default_out = REPO_ROOT / "runs" / ("agent_all" if mode == "agent" else "baseline_all")
     output_dir = Path(args.output_dir) if args.output_dir else default_out
     output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "run_manifest.json").write_text(json.dumps({
+        "mode": mode, "task_ids": [task.name for task in target_tasks],
+        "tasks_total": total_tasks, "tasks_dir": str(tasks_dir.resolve()),
+        "output_dir": str(output_dir.resolve()), "stream_grading": bool(args.grade and args.stream),
+        "workers": args.workers,
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
 
     mode_title = "智能体 (Agent)" if mode == "agent" else "基线 (Baseline)"
     print(f"\n{'='*75}")
@@ -451,6 +489,10 @@ def main() -> int:
     parser.add_argument(
         "--task", type=str, default=None,
         help="指定单题运行，支持: 题号 (如 38), 完整题名 (如 Prob038_count1to10), 或相对路径 (如 tasks/ex01_popcount8)",
+    )
+    parser.add_argument(
+        "--tasks", nargs="+", default=None,
+        help="指定多道题的精确题号或题名，如 --tasks 31 35 37 38 40（不是题库序号）",
     )
     parser.add_argument(
         "--range", type=str, default=None,

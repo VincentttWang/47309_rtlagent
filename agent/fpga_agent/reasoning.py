@@ -10,6 +10,18 @@ from fpga_agent.semantic_contract import SemanticContract, extract_semantic_cont
 
 VALID_REASONING_MODES = ("off", "adaptive", "always")
 VALID_PLANNING_EFFORTS = ("none", "low", "medium", "high")
+
+
+def planning_time_budget(total_seconds: float, remaining_seconds: float, requested_seconds: float) -> float:
+    """Reserve generation, execution and repair time, not a plan acceptance shortcut.
+
+    The reserve scales with the task deadline; there is no minimum that could
+    exceed the actual remaining time. A budget of zero does not validate a plan.
+    """
+    reserve = min(180.0, max(30.0, total_seconds * 0.4))
+    return max(0.0, min(requested_seconds, remaining_seconds - reserve))
+
+
 FAST_FAILURE_CATEGORIES = {
     "compile_error",
     "elaboration_error",
@@ -85,7 +97,7 @@ def select_planning_effort(
     needs_high = bool(
         semantic_contract.profile in high_profiles
         or semantic_contract.requires_history
-        or semantic_contract.requires_auxiliary_storage
+        or (semantic_contract.enabled and semantic_contract.requires_auxiliary_storage)
         or decision.score >= decision.threshold + 2
     )
     if needs_high:
@@ -93,11 +105,14 @@ def select_planning_effort(
         reasons = (
             "protocol, retained history, auxiliary storage, or high architectural complexity requires deep planning",
         )
-    else:
+    elif semantic_contract.enabled:
         target = "medium"
         reasons = (
             "bounded semantic interpretation is sufficient without forcing maximum-depth reasoning",
         )
+    else:
+        target = "low"
+        reasons = ("ordinary mapping, sampling or state update does not require deep standalone planning",)
 
     rank = {name: index for index, name in enumerate(VALID_PLANNING_EFFORTS)}
     selected = min((target, configured_effort), key=lambda item: rank[item])
@@ -146,8 +161,18 @@ def assess_rtl_complexity(prompt: str) -> tuple[int, tuple[str, ...]]:
         add(1, "cascaded digit or enable behavior")
     if re.search(r"\b(?:population count|popcount)\b", lowered):
         add(1, "iterative or reduction datapath")
-    if re.search(r"\b(?:shift register|arithmetic shift|barrel shift)\b", lowered):
+    # Storage depth alone does not imply multiple shift modes. Keep ordinary
+    # pipelines/load-enable registers on bounded planning; explicit direction,
+    # variable-distance or signed-fill operations retain the deeper cue.
+    complex_shift = bool(re.search(
+        r"\b(?:arithmetic shift|barrel shift|bidirectional|variable[- ](?:distance|amount)|"
+        r"shift amount|shift distance)\b", lowered)
+        or (re.search(r"\bshift(?:ing|s)?\b", lowered)
+            and re.search(r"\bleft\b", lowered) and re.search(r"\bright\b", lowered)))
+    if complex_shift:
         add(2, "multi-mode shift datapath")
+    elif re.search(r"\bshift register\b", lowered):
+        add(1, "ordinary shift storage; depth alone does not require deep planning")
     if contract.operation == "bit_permutation":
         add(1, "index-sensitive bit permutation requires endpoint mapping checks")
     if contract.operation in {"priority_encoding", "encoding_decoding"}:
@@ -160,7 +185,7 @@ def assess_rtl_complexity(prompt: str) -> tuple[int, tuple[str, ...]]:
         add(2, "storage timing and address behavior")
     if contract.operation == "waveform_inference":
         add(2, "behavior must be derived from multiple waveform observations")
-    if contract.operation in {"sequential_register", "edge_detection"}:
+    if contract.operation == "edge_detection":
         add(1, "clocked sampling, reset, or history behavior")
     if "bug_fix" in contract.features:
         add(1, "existing behavior must be diagnosed and corrected")
@@ -171,16 +196,14 @@ def assess_rtl_complexity(prompt: str) -> tuple[int, tuple[str, ...]]:
     for upper, lower in re.findall(r"\[\s*(\d+)\s*:\s*(\d+)\s*\]", lowered):
         widths.append(abs(int(upper) - int(lower)) + 1)
     widths.extend(int(width) for width in re.findall(r"\b(\d+)\s*bits?\b", lowered))
-    if widths and max(widths) >= 128:
-        add(1, f"wide packed vector ({max(widths)} bits)")
-    elif widths and max(widths) >= 64 and contract.operation in {
-        "bit_permutation",
+    if widths and max(widths) >= 64 and contract.operation in {
+        "arithmetic_datapath",
         "multiplexer",
         "priority_encoding",
         "encoding_decoding",
     }:
         add(1, f"wide index-sensitive vector ({max(widths)} bits)")
-    if widths and max(widths) >= 128 and re.search(
+    if widths and max(widths) >= 128 and contract.operation == "multiplexer" and re.search(
         r"\b(?:mux|multiplexer|select|part-select|slice|index)\b", lowered
     ):
         add(1, "wide indexed data selection")

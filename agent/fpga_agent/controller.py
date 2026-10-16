@@ -147,6 +147,9 @@ def run_controller(
     require_behavioral_verification: bool = False,
     test_recovery_provider=None,
     candidate_review_provider=None,
+    counterexample_review_provider=None,
+    test_feedback_provider=None,
+    minimum_test_recovery_budget_seconds=0.0,
 ) -> dict:
     if config.max_rounds < 1:
         raise ValueError("max_rounds must be at least 1")
@@ -180,8 +183,33 @@ def run_controller(
     termination_reason = "max_rounds_reached"
     best_context: dict | None = None
     test_recovery_attempted = False
-    verification_regeneration_attempted = False
     initial_plan_invalidated = False
+
+    def review_executed_failure(evaluation, candidate_path, evidence_dir):
+        evidence = evaluation.get("advisory_counterexample")
+        if (counterexample_review_provider is None or not evidence
+                or self_test_repair_eligible or self_testbench_file is None
+                or (evaluation.get("self_test") or {}).get("status") != "advisory_failed"
+                or evidence.get("candidate_sha256") != hashlib.sha256(candidate_path.read_bytes()).hexdigest()
+                or evidence.get("test_sha256") != hashlib.sha256(self_testbench_file.read_bytes()).hexdigest()):
+            return evaluation
+        budget = config.total_timeout_seconds - (time.monotonic() - started)
+        if budget < 20:
+            return evaluation
+        try:
+            review = counterexample_review_provider(evidence, self_testbench_file.read_bytes().decode("utf-8"),
+                evidence_dir, min(60.0, budget / 3))
+        except (TimeoutError, ValueError, OSError) as error:
+            review = {"status": "unknown", "reason": type(error).__name__}
+        evaluation["counterexample_review"] = review
+        if review.get("status") == "rtl_defect" and review.get("diagnostics"):
+            failure = dict(evidence["failure"])
+            failure.update(diagnostics=list(failure.get("diagnostics", [])) + review["diagnostics"],
+                           rtl_repair_allowed=True, repair_target="rtl",
+                           evidence_scope="model_corroborated_public_witness_only")
+            evaluation.update(passed=False, stop_reason="public_counterexample_conflict", failure=failure)
+            # Do NOT promote the entire model test to repair_eligible or passed.
+        return evaluation
 
     for round_index in range(config.max_rounds):
         remaining = config.total_timeout_seconds - (time.monotonic() - started)
@@ -229,6 +257,7 @@ def run_controller(
                 "official testbenches, mismatch counts, and private expected values "
                 "may only be used after the agent has finished."
             )
+        evaluation = review_executed_failure(evaluation, candidate_path, round_dir / "counterexample_review")
         # Same post-generation check for direct and planned candidates. A
         # model objection is fallible public semantic feedback, not a simulator
         # mismatch. Executed authoritative public passes are not overridden.
@@ -236,6 +265,8 @@ def run_controller(
                 and evaluation.get("static_check", {}).get("passed")
                 and (evaluation.get("failure") or {}).get("rtl_repair_allowed") is not False
                 and evaluation.get("behavioral_verification") != "public_self_test_passed"
+                and not evaluation.get("counterexample_review")
+                and (evaluation.get("self_test") or {}).get("status") != "invalid_discarded"
                 and evaluation.get("stop_reason") not in ("compile_failed", "elaborate_failed")):
             review_budget = config.total_timeout_seconds - (time.monotonic() - started)
             if review_budget > 5:
@@ -265,10 +296,14 @@ def run_controller(
                 recovery_records = []
                 for recovery_index in range(2):
                     recovery_budget = config.total_timeout_seconds - (time.monotonic() - started)
-                    if recovery_budget <= 5:
+                    if recovery_budget < max(5.0, minimum_test_recovery_budget_seconds):
+                        recovery_records.append({"attempt": recovery_index+1,
+                            "accepted": False, "reason": "insufficient_budget_for_test_generation_and_review"})
                         break
                     recovery_dir = round_dir / "test_recovery" / f"attempt_{recovery_index+1:02d}"
                     try:
+                        if test_feedback_provider is not None:
+                            test_feedback_provider(evaluation)
                         # Reserve time for execution/RTL repair rather than
                         # letting repeated reviewer failures consume the run.
                         recovery = test_recovery_provider(recovery_dir, min(180.0, recovery_budget / 2))
@@ -279,20 +314,23 @@ def run_controller(
                         recovery_records.append({"attempt": recovery_index+1,
                                                  "error": type(error).__name__, "message": str(error)})
                     if recovery and recovery[0]:
-                        break
+                        self_testbench_file, self_test_repair_eligible = recovery
+                        evaluation_arguments.update(
+                            self_testbench_file=self_testbench_file,
+                            self_test_repair_eligible=self_test_repair_eligible,
+                            run_dir=recovery_dir / "evaluation",
+                            total_timeout=max(0, config.total_timeout_seconds - (time.monotonic() - started)))
+                        evaluation = evaluator(**evaluation_arguments)
+                        if evaluation.get("feedback_scope") != "public_agent" or not evaluation.get("repair_eligible"):
+                            raise RuntimeError("Controller rejected non-public recovered test feedback")
+                        evaluation = review_executed_failure(evaluation, candidate_path,
+                                                            recovery_dir / "counterexample_review")
+                        if (evaluation.get("behavioral_verification") == "public_self_test_passed"
+                                or evaluation.get("failure")):
+                            break
+                        recovery = None
                 (round_dir / "test_recovery_attempts.json").write_text(
                     json.dumps(recovery_records, ensure_ascii=False, indent=2), encoding="utf-8")
-            if recovery and recovery[0]:
-                self_testbench_file, self_test_repair_eligible = recovery
-                evaluation_arguments.update(
-                    self_testbench_file=self_testbench_file,
-                    self_test_repair_eligible=self_test_repair_eligible,
-                    run_dir=round_dir / "recovered_test_evaluation",
-                    total_timeout=max(0, config.total_timeout_seconds - (time.monotonic() - started)),
-                )
-                evaluation = evaluator(**evaluation_arguments)
-                if evaluation.get("feedback_scope") != "public_agent" or not evaluation.get("repair_eligible"):
-                    raise RuntimeError("Controller rejected non-public recovered test feedback")
             if ((evaluation.get("passed") or evaluation.get("stop_reason") == "behavior_unverified")
                     and evaluation.get("behavioral_verification") != "public_self_test_passed"):
                 evaluation = dict(evaluation, passed=False, stop_reason="behavior_unverified")
@@ -345,6 +383,12 @@ def run_controller(
                     for issue in static_errors
                 ],
             }
+            if evaluation.get("stop_reason") == "behavior_unverified" and not evaluation.get("failure"):
+                failure = {
+                    "stage": "public_verification", "category": "verification_unavailable",
+                    "rtl_repair_allowed": False,
+                    "diagnostics": ["No reliable public behavioral verdict; no DUT defect established."],
+                }
             if (evaluation.get("lint") or {}).get("status") == "completed":
                 failure = dict(failure, supplementary_lint=lint_repair_guidance(
                     evaluation["lint"].get("findings", [])))
@@ -386,40 +430,11 @@ def run_controller(
         attempts.append(attempt)
 
         if evaluation.get("stop_reason") == "behavior_unverified":
-            remaining = config.total_timeout_seconds - (time.monotonic() - started)
-            if (not verification_regeneration_attempted and repair_provider is not None
-                    and round_index + 1 < config.max_rounds and remaining >= 120):
-                # Unknown verification is NOT a functional counterexample.
-                # Permit one independent public-spec derivation, not speculative
-                # edits driven by rejected reviewer/test expectations.
-                verification_regeneration_attempted = True
-                request = RepairRequest(task=task, round_index=round_index,
-                    candidate="", failure={"stage":"public_verification",
-                        "category":"verification_unavailable", "diagnostics":[
-                            "No reliable behavioral verdict is available. This does not establish a DUT defect. "
-                            "Independently re-derive the design from the original public specification; "
-                            "do not infer expected values from unavailable tests or reviews."]},
-                    static_issues=[], knowledge=[], remaining_seconds=min(600.0, remaining / 2),
-                    regenerate_from_spec=True, regeneration_reason="verification_unavailable",
-                    force_reasoning=True, repair_scope="design", initial_plan_invalidated=True)
-                try:
-                    alternative = repair_provider.repair(request)
-                except (TimeoutError, ValueError, OSError) as error:
-                    alternative = None
-                    attempt["verification_regeneration_error"] = type(error).__name__
-                if alternative:
-                    alternative = deterministic_cleanup(alternative, task.design_top, prompt=task.prompt).source
-                    if hashlib.sha256(alternative.encode("utf-8")).hexdigest() not in seen_hashes:
-                        accepted_plan, semantic_ir = None, None
-                        initial_plan_invalidated = True
-                        current_source = alternative
-                        attempt["next_action"] = "independent_spec_regeneration"
-                        attempt["verification_recovery"] = {"dut_defect_claimed":False,
-                            "old_candidate_supplied":False, "rejected_expected_values_supplied":False,
-                            "max_independent_regenerations":1}
-                        (round_dir / "repair_context.json").write_text(
-                            json.dumps(attempt, ensure_ascii=False, indent=2), encoding="utf-8")
-                        continue
+            # Recover the test above, not the design. Missing/disputed test
+            # evidence establishes no DUT defect, even with spare time.
+            attempt["verification_recovery"] = {
+                "dut_defect_claimed": False, "rtl_regeneration_allowed": False,
+                "reason": "unavailable_test_is_not_a_design_counterexample"}
             termination_reason = "behavior_unverified"
             attempt["next_action"] = "stop_behavior_unverified"
             (round_dir / "repair_context.json").write_text(
@@ -474,7 +489,7 @@ def run_controller(
                 "knowledge": knowledge,
             }
             if (current_structural_failure or current_direct_failure
-                or record.comparison_reason in {"incomparable_preserve_incumbent", "same_suite_equal_evidence_newer"})
+                or record.comparison_reason in {"incomparable_preserve_incumbent", "same_suite_equal_preserve_incumbent"})
             else best_context
         )
         repair_base_round = int(selected_context["round_index"])
