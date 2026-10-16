@@ -26,6 +26,17 @@ try:
 except ImportError:
     raise ImportError(f"Cannot import judge from {JUDGE_DIR}")
 
+# Auto-detect and export XILINXD_LICENSE_FILE if not present in environment
+if "XILINXD_LICENSE_FILE" not in os.environ:
+    for lic_candidate in [
+        Path("/workspace/Xilinx.lic"),
+        Path("/workspace/licenses/Xilinx.lic"),
+        Path.home() / ".Xilinx" / "Xilinx.lic",
+    ]:
+        if lic_candidate.is_file():
+            os.environ["XILINXD_LICENSE_FILE"] = str(lic_candidate)
+            break
+
 # 11 flawed/inconsistent tasks documented in official README
 EXCLUDED_TASKS = {
     "Prob099_m2014_q6c", "Prob082_lfsr32", "Prob141_count_clock", "Prob156_review2015_fancytimer",
