@@ -62,4 +62,7 @@ export AGENT_MAX_ROUNDS="4"
 export AGENT_MAX_TOKENS="4096"
 export PLANNING_MAX_TOKENS="4096"
 
+# Vivado License 许可文件配置
+export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-/workspace/Xilinx.lic}"
+
 echo "[*] 环境加载完毕: Vivado=$(which vivado 2>/dev/null || echo '未检测到，请确认镜像路径'), 模型后端=$LLM_BASE_URL, 临时盘=$EDA_TMP"
