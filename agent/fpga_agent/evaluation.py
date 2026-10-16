@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import copy
 import json
 import shutil
 import time
@@ -8,10 +9,11 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fpga_agent.diagnostics import classify_failure
+from fpga_agent.config import vivado_tool_metadata
 from fpga_agent.models import VivadoTools
 from fpga_agent.rtl_checks import check_candidate
 from fpga_agent.verilog_eval import EvaluationBundle, PublicRTLTask
-from fpga_agent.vivado import verify_rtl, verify_rtl_structure
+from fpga_agent.vivado import verify_rtl, verify_rtl_structure, verify_rtl_synthesis, detect_clock_name
 from fpga_agent.vivado_lint import run_public_lint
 from fpga_agent.trace import record
 
@@ -40,6 +42,7 @@ def evaluate_public_candidate(
     self_test_repair_eligible: bool = False,
     accepted_plan: dict | None = None,
     lint_enabled: bool = True,
+    defer_synthesis: bool = False,
 ) -> dict:
     """Evaluate only information available to a competition agent.
 
@@ -80,6 +83,7 @@ def evaluate_public_candidate(
         "stop_reason": "static_check_failed" if not static.passed else "not_started",
     }
     if static.passed:
+        synthesis_options = {"run_synthesis": False} if defer_synthesis else {}
         if self_testbench_file is not None:
             self_testbench_file = self_testbench_file.resolve()
             verification = verify_rtl(
@@ -101,6 +105,7 @@ def evaluate_public_candidate(
                 simulation_timeout=simulation_timeout,
                 synthesis_timeout=synthesis_timeout,
                 total_timeout=total_timeout,
+                **synthesis_options,
             )
             evaluation["self_test"] = {
                 "source": "generated_from_public_prompt_only",
@@ -134,6 +139,7 @@ def evaluate_public_candidate(
                     synthesis_timeout=synthesis_timeout,
                     total_timeout=(None if total_timeout is None else
                                    max(0.0, total_timeout - (time.monotonic() - started))),
+                    **synthesis_options,
                 )
                 if structure.passed:
                     evaluation["self_test"]["status"] = (
@@ -159,6 +165,7 @@ def evaluate_public_candidate(
                 compile_timeout=compile_timeout,
                 synthesis_timeout=synthesis_timeout,
                 total_timeout=total_timeout,
+                **synthesis_options,
             )
         failure = classify_failure(verification)
         if failure:
@@ -219,18 +226,86 @@ def evaluate_public_candidate(
                         "top": task.design_top, "part": part, "clock_period_ns": clock_period_ns,
                         "tools": asdict(tools) if tools is not None else None,
                         "toolchain": (evaluation.get("verification") or {}).get("toolchain"),
-                        "compile_timeout": compile_timeout, "synthesis_timeout": synthesis_timeout}
+                        "compile_timeout": compile_timeout, "synthesis_timeout": synthesis_timeout,
+                        "synthesis_policy": "delivery_gate" if defer_synthesis else "full"}
     evaluation["structural_key"] = fingerprint(structural_basis)
     evaluation["verification_key"] = fingerprint({**structural_basis,
         "test_sha256": hashlib.sha256(self_testbench_file.read_bytes()).hexdigest() if self_testbench_file else None,
         "test_repair_eligible": self_test_repair_eligible,
         "simulation_timeout": simulation_timeout, "semantic_ir": semantic_ir, "accepted_plan": accepted_plan})
     evaluation["wall_time_seconds"] = round(time.monotonic() - started, 3)
+    if defer_synthesis:
+        evaluation["synthesis"] = {"status": "deferred", "passed": False,
+                                   "reason": "delivery_gate_not_reached"}
     (run_dir / "evaluation.json").write_text(
         json.dumps(evaluation, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     return evaluation
+
+
+def complete_public_synthesis(
+    *, evaluation: dict, task: PublicRTLTask, candidate_file: Path, run_dir: Path,
+    tools: VivadoTools, part: str, clock_period_ns: float, synthesis_timeout: float,
+    total_timeout: float, cache: dict,
+) -> dict:
+    """Delivery gate after existing public checks/reviews; cache successes in this run only.
+
+    A missing or failed check is never promoted by synthesis. Cached evidence is
+    tied to exact source bytes, top, target, clock constraints and tool metadata.
+    """
+    result = copy.deepcopy(evaluation)
+    if not result.get("passed"):
+        return result
+    started = time.monotonic()
+    run_dir.mkdir(parents=True, exist_ok=True)
+    source_hash = hashlib.sha256(candidate_file.read_bytes()).hexdigest()
+    if source_hash != result.get("candidate_sha256"):
+        raise ValueError("Delivery synthesis candidate differs from public-check candidate")
+    basis = {"schema": 1, "source_sha256": source_hash, "top": task.design_top,
+             "part": part, "clock_name": detect_clock_name(candidate_file, "auto"),
+             "clock_period_ns": clock_period_ns,
+             "tools": {name: str(path) for name, path in asdict(tools).items()},
+             "toolchain": vivado_tool_metadata(tools)}
+    key = hashlib.sha256(json.dumps(basis, sort_keys=True, default=str).encode()).hexdigest()
+    cached = cache.get(key) if total_timeout > 0 else None
+    if cached is not None:
+        evidence = copy.deepcopy(cached)
+        reused = True
+    else:
+        verification = verify_rtl_synthesis(
+            tools=tools, rtl_file=candidate_file, design_top=task.design_top,
+            run_dir=run_dir, task_id=task.task_id, part=part, clock_name="auto",
+            clock_period_ns=clock_period_ns, synthesis_timeout=synthesis_timeout,
+            total_timeout=max(0.0, total_timeout),
+        )
+        failure = classify_failure(verification)
+        evidence = {"verification": verification.to_dict(),
+                    "failure": asdict(failure) if failure else None,
+                    "artifact": str((run_dir / "result.json").resolve())}
+        reused = False
+        if verification.passed:
+            cache[key] = copy.deepcopy(evidence)
+    synth = evidence["verification"]
+    result["verification"]["stages"]["synthesize"] = synth["stages"]["synthesize"]
+    result["verification"].update(
+        passed=synth["passed"], stop_reason="all_passed" if synth["passed"] else synth["stop_reason"],
+        highest_stage="synthesize" if synth["passed"] else result["verification"]["highest_stage"],
+        wall_time_seconds=result["verification"].get("wall_time_seconds", 0) + (0 if reused else synth["wall_time_seconds"]),
+    )
+    result.update(passed=synth["passed"], failure=evidence["failure"],
+                  stop_reason="all_passed" if synth["passed"] else synth["stop_reason"])
+    if evidence["failure"]:
+        result["tool_diagnosis"] = evidence["failure"]
+    result["synthesis"] = {"status": synth["stages"]["synthesize"]["status"],
+                           "passed": synth["passed"], "cache_key": key, "reused": reused,
+                           "basis": basis, "artifact": evidence["artifact"]}
+    result["wall_time_seconds"] = result.get("wall_time_seconds", 0) + time.monotonic() - started
+    record("delivery_synthesis", candidate_sha256=source_hash, cache_key=key,
+           reused=reused, passed=synth["passed"], artifact=evidence["artifact"],
+           elapsed_seconds=round(time.monotonic() - started, 3))
+    (run_dir / "delivery_evidence.json").write_text(json.dumps(result["synthesis"], indent=2), encoding="utf-8")
+    return result
 
 
 def score_candidate_with_private_oracle(

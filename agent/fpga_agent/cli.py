@@ -140,6 +140,8 @@ def build_parser() -> argparse.ArgumentParser:
     controller.add_argument("--compile-timeout", type=float, default=120.0)
     controller.add_argument("--simulation-timeout", type=float, default=120.0)
     controller.add_argument("--synthesis-timeout", type=float, default=600.0)
+    controller.add_argument("--agent-synthesis", action="store_true",
+                            help="Opt in to Agent delivery synthesis; final independent grading is unchanged.")
     controller.add_argument(
         "--repair-model",
         help="Enable model repair with this OpenAI-compatible model name",
@@ -194,6 +196,8 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--compile-timeout", type=float, default=120.0)
     agent.add_argument("--simulation-timeout", type=float, default=120.0)
     agent.add_argument("--synthesis-timeout", type=float, default=600.0)
+    agent.add_argument("--agent-synthesis", action="store_true",
+                       help="Opt in to Agent delivery synthesis (default: disabled).")
     agent.add_argument("--temperature", type=float, default=0.0)
     agent.add_argument("--top-p", type=float, default=0.01)
     agent.add_argument("--max-tokens", type=int, default=2048)
@@ -264,6 +268,8 @@ def build_parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--compile-timeout", type=float, default=120.0)
     benchmark.add_argument("--simulation-timeout", type=float, default=120.0)
     benchmark.add_argument("--synthesis-timeout", type=float, default=600.0)
+    benchmark.add_argument("--agent-synthesis", action="store_true",
+                           help="Enable Agent delivery synthesis, not the independent grading stage.")
     benchmark.add_argument("--temperature", type=float, default=0.0)
     benchmark.add_argument("--top-p", type=float, default=0.01)
     benchmark.add_argument("--max-tokens", type=int, default=2048)
@@ -444,6 +450,7 @@ def main(argv: list[str] | None = None) -> int:
                 compile_timeout_seconds=args.compile_timeout,
                 simulation_timeout_seconds=args.simulation_timeout,
                 synthesis_timeout_seconds=args.synthesis_timeout,
+                synthesize_on_delivery=args.agent_synthesis,
                 part=args.part,
                 clock_period_ns=args.clock_period_ns,
             ),
@@ -488,6 +495,7 @@ def main(argv: list[str] | None = None) -> int:
                 compile_timeout_seconds=args.compile_timeout,
                 simulation_timeout_seconds=args.simulation_timeout,
                 synthesis_timeout_seconds=args.synthesis_timeout,
+                synthesize_on_delivery=args.agent_synthesis,
                 part=args.part,
                 clock_period_ns=args.clock_period_ns,
             ),
@@ -538,6 +546,7 @@ def main(argv: list[str] | None = None) -> int:
             compile_timeout_seconds=args.compile_timeout,
             simulation_timeout_seconds=args.simulation_timeout,
             synthesis_timeout_seconds=args.synthesis_timeout,
+            synthesize_on_delivery=args.agent_synthesis,
             part=args.part,
             clock_period_ns=args.clock_period_ns,
         )
@@ -643,6 +652,7 @@ def main(argv: list[str] | None = None) -> int:
             "compile_timeout": args.compile_timeout,
             "simulation_timeout": args.simulation_timeout,
             "synthesis_timeout": args.synthesis_timeout,
+            "agent_synthesis": args.agent_synthesis,
         }
         summary = run_benchmark(
             config=BenchmarkConfig(

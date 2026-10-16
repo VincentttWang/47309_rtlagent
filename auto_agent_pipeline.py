@@ -14,9 +14,11 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-from collections import Counter
 
 REPO_ROOT = Path(__file__).resolve().parent if (Path(__file__).resolve().parent / "run.sh").is_file() else Path("/workspace/FPGA_SocChina_2026")
+sys.path.insert(0, str(REPO_ROOT))
+from scripts.grading_report import build_report, print_report, paired_scores
+from scripts.solve_timing import run_solver, return_message
 sys.path.insert(0, str(REPO_ROOT / "docs" / "rtlagent2026_official" / "selftest"))
 
 try:
@@ -87,20 +89,16 @@ def run_agent_generator(tasks: list[Path], output_dir: Path, agent_script: Path)
                 if sol_file.is_file() and sol_file.stat().st_size > 0:
                     continue
 
-                t0 = time.time()
                 task_log = task_out / "run.log"
-                with open(task_log, "w", encoding="utf-8") as lf:
-                    proc = subprocess.run(
-                        [*cmd_prefix, str(task_dir), str(task_out)],
-                        cwd=str(REPO_ROOT),
-                        stdout=lf,
-                        stderr=subprocess.STDOUT,
-                    )
-                elapsed = round(time.time() - t0, 1)
+                timing = run_solver([*cmd_prefix, str(task_dir), str(task_out)],
+                                    cwd=REPO_ROOT, task_id=task_id, output_dir=task_out)
+                elapsed = timing["solve_elapsed_s"]
                 has_sol = sol_file.is_file() and sol_file.stat().st_size > 0
                 size = sol_file.stat().st_size if has_sol else 0
-                main_log.write(f"[{idx}/{total}] {task_id} rc={proc.returncode} size={size} elapsed={elapsed}s\n")
+                message = return_message(timing)
+                main_log.write(f"[{idx}/{total}] {message}\n")
                 main_log.flush()
+                print(message, flush=True)
 
                 if not has_sol:
                     fail_streak += 1
@@ -118,7 +116,7 @@ def run_agent_generator(tasks: list[Path], output_dir: Path, agent_script: Path)
                         err_msg = task_log.read_text(encoding="utf-8", errors="replace").strip()[:120]
 
                     if fail_streak == 1:
-                        print(f"\n[!] ⚠️ 题目 {task_id} 未产出有效 solution.v (rc={proc.returncode}, 耗时 {elapsed}s) 诊断: {err_msg or '无具体报错'}", flush=True)
+                        print(f"\n[!] ⚠️ 题目 {task_id} 未产出有效 solution.v (rc={timing['return_code']}, 耗时 {elapsed}s) 诊断: {err_msg or '无具体报错'}", flush=True)
                     elif fail_streak == 3:
                         print(f"\n[!] ❌ 连续检测到 {fail_streak} 道题生成失败！常见原因：", flush=True)
                         print(f"      1. LLM 推理服务未启动 (curl http://127.0.0.1:8000/v1/models)", flush=True)
@@ -135,6 +133,8 @@ def run_agent_generator(tasks: list[Path], output_dir: Path, agent_script: Path)
 
 
 def run_pipeline(tasks_dir: Path, output_dir: Path, workers: int = 8) -> None:
+    global GEN_ERROR
+    GEN_ERROR = None
     print(f"\n{'='*75}")
     print(f" 🚀 自动化 Agent 无缝接力流水线 (Auto Agent Pipeline)")
     print(f" 工作根目录: {REPO_ROOT}")
@@ -193,10 +193,6 @@ def run_pipeline(tasks_dir: Path, output_dir: Path, workers: int = 8) -> None:
     submitted_tasks = set()
     graded_tasks = set()
     evaluated_records = []
-    level_counts = Counter()
-    total_coeff = 0.0
-    valid_count = 0
-    excluded_count = 0
     last_act = time.time()
 
     futures = {}
@@ -245,7 +241,6 @@ def run_pipeline(tasks_dir: Path, output_dir: Path, workers: int = 8) -> None:
                 detail = ""
                 if tool_err:
                     detail = f"\033[33m[{tool_err}]\033[0m"
-                    excluded_count += 1
                 elif res.get("mismatches") is not None:
                     m = res["mismatches"]
                     s = res.get("samples", 0)
@@ -255,10 +250,6 @@ def run_pipeline(tasks_dir: Path, output_dir: Path, workers: int = 8) -> None:
                 lvl_str = f"{lvl_color}L{lvl}\033[0m" if lvl is not None else "\033[31mERR\033[0m"
                 print(f"[{len(graded_tasks):3d}/{total_expected}] {tid:<30} {lvl_str:<13} {stages_str:<9} {coeff:4.1f}   {res['elapsed_s']:4.1f}s  {detail}")
 
-                if not tool_err and lvl is not None:
-                    level_counts[lvl] += 1
-                    total_coeff += coeff
-                    valid_count += 1
 
             # 判断全部结束条件
             if len(graded_tasks) >= total_expected and not futures:
@@ -276,16 +267,10 @@ def run_pipeline(tasks_dir: Path, output_dir: Path, workers: int = 8) -> None:
             time.sleep(1.0)
 
     # 4. 汇总报告落盘
-    mean_score = (total_coeff / valid_count) if valid_count > 0 else 0.0
-    report = {
-        "tasks_total": len(evaluated_records),
-        "valid_count": valid_count,
-        "excluded_count": excluded_count,
-        "level_counts": dict(level_counts),
-        "pass_at_1_mean": round(mean_score, 4),
-        "capability_score_30": round(mean_score * 30.0, 2),
-        "evaluated_records": evaluated_records,
-    }
+    report = build_report([task.name for task in tasks], evaluated_records, output_dir,
+                          results_dir=results_dir, mode="agent",
+                          extra={"generator_error": str(GEN_ERROR) if GEN_ERROR else None})
+    print_report(report)
     report_file = grading_dir / "grade_report.json"
     report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"[*] Agent 完整报告已归档至: {report_file}")
@@ -295,14 +280,12 @@ def run_pipeline(tasks_dir: Path, output_dir: Path, workers: int = 8) -> None:
     if base_rep_file.is_file():
         try:
             b_rep = json.loads(base_rep_file.read_text(encoding="utf-8"))
-            b_p1 = b_rep.get("pass_at_1_mean", 0.0)
-            a_p1 = mean_score
-            gap = 1.0 - b_p1
-            gain = (a_p1 - b_p1) / gap if gap > 1e-6 else 0.0
-            gain_score = min(40.0, max(0.0, (gain / 0.6) * 40.0))
+            comparison = paired_scores(b_rep, report)
+            b_p1, a_p1 = comparison["baseline"], comparison["agent"]
+            gain, gain_score = comparison["gain"], comparison["gain_score"]
 
             print("\n" + "="*75)
-            print(" 🎯 官方终局成绩汇总表 (Baseline vs Agent)")
+            print(" 开发集同题范围对比 (Baseline vs Agent，非官方最终成绩)")
             print("="*75)
             print(f" Baseline Pass@1:        {b_p1:.4f}  (能力项得分: {b_p1*30:.2f} / 30.0)")
             print(f" Agent    Pass@1:        {a_p1:.4f}  (能力项得分: {a_p1*30:.2f} / 30.0)")
@@ -310,10 +293,10 @@ def run_pipeline(tasks_dir: Path, output_dir: Path, workers: int = 8) -> None:
             print(f" 绝对提升幅度:           {a_p1 - b_p1:+.4f} ({(a_p1 - b_p1)*100:+.2f}%)")
             print(f" 官方归一化增益 g:       {gain:.4f}")
             print(f" 算法增益项得分 (40分制): \033[1;32m{gain_score:.2f} / 40.0\033[0m")
-            print(f" 官方总得分 (满分70分):   \033[1;32m{a_p1*30 + gain_score:.2f} / 70.0\033[0m")
+            print(f" 能力与增益小计:         \033[1;32m{a_p1*30 + gain_score:.2f} / 70.0\033[0m")
             print("="*75 + "\n")
-        except Exception:
-            pass
+        except (ValueError, KeyError, TypeError) as exc:
+            print(f"[*] 暂不比较增益：{exc}")
 
 
 def main() -> int:

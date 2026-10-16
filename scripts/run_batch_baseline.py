@@ -19,6 +19,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.solve_timing import run_solver, return_message
+
 # 11 tasks explicitly documented as defective or contradictory in official selftest/README.md:
 # 4 defect tasks (reference itself fails Vivado simulation/elaboration/timeout)
 # 7 inconsistent tasks (prompt contradicts testbench/reference or initial-state sensitive)
@@ -75,7 +78,7 @@ def prepare_tasks(repo_root: Path, tasks_dir: Path) -> list[Path]:
         )
 
     # Collect and filter valid tasks
-    all_task_dirs = sorted([d for d in tasks_dir.iterdir() if d.is_dir() and (d / "task.json").is_file() or (d / "prompt.txt").is_file()])
+    all_task_dirs = sorted([d for d in tasks_dir.iterdir() if d.is_dir() and ((d / "task.json").is_file() or (d / "prompt.txt").is_file())])
     valid_tasks = [d for d in all_task_dirs if d.name not in EXCLUDED_TASKS]
     excluded_found = [d.name for d in all_task_dirs if d.name in EXCLUDED_TASKS]
 
@@ -126,35 +129,30 @@ def run_batch(repo_root: Path, tasks: list[Path], output_dir: Path, mode: str = 
             continue
 
         print(f"[{idx:3d}/{total}] 正在运行 {task_id}...", end="", flush=True)
-        t0 = time.time()
-        log_file = task_out / "run.log"
-
-        with open(log_file, "w", encoding="utf-8") as lf:
-            proc = subprocess.run(
-                [str(runner_script), str(task_dir), str(task_out)],
-                cwd=str(repo_root),
-                stdout=lf,
-                stderr=subprocess.STDOUT,
-            )
-
-        elapsed = round(time.time() - t0, 2)
+        timing = run_solver(["bash", str(runner_script), str(task_dir), str(task_out)],
+                            cwd=repo_root, task_id=task_id, output_dir=task_out, mode=mode)
+        elapsed = timing["solve_elapsed_s"]
+        print("\n" + return_message(timing), flush=True)
         has_solution = solution_file.is_file() and solution_file.stat().st_size > 0
         file_size = solution_file.stat().st_size if has_solution else 0
 
-        if proc.returncode == 0 and has_solution:
+        if timing["return_code"] == 0 and has_solution:
             print(f"\r[{idx:3d}/{total}] {task_id:<32} [成功] 耗时 {elapsed:5.1f}s | 大小: {file_size:4d} 字节")
             success_count += 1
             status = "success"
         else:
-            print(f"\r[{idx:3d}/{total}] {task_id:<32} [异常] RC={proc.returncode} | 大小: {file_size} 字节 (详见 run.log)")
+            print(f"\r[{idx:3d}/{total}] {task_id:<32} [异常] RC={timing['return_code']} | 大小: {file_size} 字节 (详见 run.log)")
             status = "failed"
 
         results.append({
             "task_id": task_id,
             "status": status,
-            "return_code": proc.returncode,
+            "return_code": timing["return_code"],
             "bytes": file_size,
             "elapsed_s": elapsed,
+            "solve_elapsed_s": elapsed,
+            "done_at_beijing": timing["done_at_beijing"],
+            "returned_at": timing["returned_at"],
         })
 
     total_elapsed = round(time.time() - total_start, 2)

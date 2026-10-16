@@ -129,6 +129,7 @@ def solve(input_dir: Path, output_dir: Path) -> None:
                 compile_timeout_seconds=min(_seconds("COMPILE_TIMEOUT_S", 180.0), budget),
                 simulation_timeout_seconds=min(_seconds("SIMULATION_TIMEOUT_S", 180.0), budget),
                 synthesis_timeout_seconds=min(_seconds("SYNTHESIS_TIMEOUT_S", 600.0), budget),
+                synthesize_on_delivery=_integer("AGENT_SYNTHESIS", 0) == 1,
                 part="xczu3eg-sbva484-1-e",
                 clock_period_ns=5.0,
                 max_duplicate_retries=2,

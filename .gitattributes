@@ -1,0 +1,6 @@
+# Shell entrypoints must be executable on Linux after a Windows checkout/export.
+*.sh text eol=lf
+# Exact official baseline and public vocabulary bytes are checksum-validated.
+/baseline.py -text
+/run_baseline.sh -text
+/serve/tiktoken/*.tiktoken -text

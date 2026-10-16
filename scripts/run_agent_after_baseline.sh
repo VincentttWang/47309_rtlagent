@@ -78,14 +78,17 @@ from pathlib import Path
 b_rep = json.loads(Path("runs/baseline_all/grading/grade_report.json").read_text(encoding="utf-8"))
 a_rep = json.loads(Path("runs/agent_all/grading/grade_report.json").read_text(encoding="utf-8"))
 
-b_p1 = b_rep.get("pass_at_1_mean", 0.0)
-a_p1 = a_rep.get("pass_at_1_mean", 0.0)
-gap = 1.0 - b_p1
-gain = (a_p1 - b_p1) / gap if gap > 1e-6 else 0.0
-gain_score = min(40.0, max(0.0, (gain / 0.6) * 40.0))
+from scripts.grading_report import paired_scores
+try:
+    comparison = paired_scores(b_rep, a_rep)
+except ValueError as exc:
+    print(f"暂不比较增益：{exc}")
+    raise SystemExit(0)
+b_p1, a_p1 = comparison["baseline"], comparison["agent"]
+gain, gain_score = comparison["gain"], comparison["gain_score"]
 
 print("="*75)
-print(" 🎯 官方终局成绩汇总表 (Baseline vs Agent)")
+print(" 开发集同题范围对比 (Baseline vs Agent，非官方最终成绩)")
 print("="*75)
 print(f" Baseline Pass@1:        {b_p1:.4f}  (能力项得分: {b_p1*30:.2f} / 30.0)")
 print(f" Agent    Pass@1:        {a_p1:.4f}  (能力项得分: {a_p1*30:.2f} / 30.0)")
@@ -93,7 +96,7 @@ print(f" -----------------------------------------------------------------------
 print(f" 绝对提升幅度:           {a_p1 - b_p1:+.4f} ({(a_p1 - b_p1)*100:+.2f}%)")
 print(f" 官方归一化增益 g:       {gain:.4f}")
 print(f" 算法增益项得分 (40分制): \033[1;32m{gain_score:.2f} / 40.0\033[0m")
-print(f" 官方总得分 (满分70分):   \033[1;32m{a_p1*30 + gain_score:.2f} / 70.0\033[0m")
+print(f" 能力与增益小计:         \033[1;32m{a_p1*30 + gain_score:.2f} / 70.0\033[0m")
 print("="*75)
 EOF
 fi

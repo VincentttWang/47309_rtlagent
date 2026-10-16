@@ -85,3 +85,40 @@ selects the retained AWQ service configuration. The existing AWQ PowerShell Agen
 wrapper keeps its model and sampling settings. Historic outputs are unchanged;
 new GPT development outputs go under `runs/gptoss/`. Existing Git ignore rules
 keep those outputs out of the submitted source package.
+
+## Teammate checkout: internal synthesis disabled (2026-10-16)
+
+The local teammate checkout now defaults `AGENT_SYNTHESIS=0`. Agent candidates
+still undergo the existing interface/static checks, compilation, elaboration,
+public self-tests and repair. Full internal synthesis is not required before
+returning a candidate; records explicitly show `not_run` and
+`disabled_by_configuration`, not a synthesis pass or an official L3 result.
+
+Independent final grading is unchanged and still runs full synthesis. For
+diagnostics only, explicitly set `AGENT_SYNTHESIS=1` before invoking `run.sh`,
+or use `--agent-synthesis` with the Python development CLI. This opt-in performs
+synthesis only at the delivery gate, supports bounded repair on a synthesis
+design error, and never turns a license/environment failure into an RTL defect.
+
+This is a local source change only: no cloud pull, service restart, push or
+model-weight change was performed. Existing planning/review budgets and the
+teammate grading concurrency are unchanged. Assess further speed changes
+separately; do not use independent private grading feedback to repair Agent RTL.
+
+## Complete-scope local scoring (2026-10-16)
+
+Batch grading, the live watcher and the auto Agent pipeline now share
+`scripts/grading_report.py`. After generation stops, every selected task is
+represented exactly once: missing/empty output is L0, not a dropped denominator.
+Nonempty but ungraded output and tool/environment errors remain explicitly
+ungraded. Reports with such gaps have a null complete score and expose the
+graded-subset average only as a diagnostic; investigate/regrade instead of
+silently declaring a complete high score. Known dataset exclusions still occur
+before selecting the task scope, unchanged from the official 11-task list.
+
+Reports record expected task IDs, empty-output IDs and ungraded IDs. Gain
+comparison refuses old or incomplete reports and mismatched task sets, and
+handles a perfect baseline according to the official boundary rule. These are
+single-sample development reports, not proof of five independent official runs.
+Historical cloud reports are not automatically rewritten or rescored; run a
+new local grading pass after syncing code, preferably with a new output folder.

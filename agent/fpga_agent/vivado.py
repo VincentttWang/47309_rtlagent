@@ -160,6 +160,7 @@ def verify_rtl(
     simulation_timeout: float = 120.0,
     synthesis_timeout: float = 600.0,
     total_timeout: float | None = None,
+    run_synthesis: bool = True,
 ) -> VerificationResult:
     start = time.monotonic()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -239,37 +240,13 @@ def verify_rtl(
         return _finish(result, start, run_dir)
     result.highest_stage = "simulate"
 
-    synth_tcl = _write_synthesis_tcl(
-        run_dir,
-        rtl_file,
-        design_top,
-        part,
-        resolved_clock_name,
-        clock_period_ns,
-    )
-    synth_command = [
-        str(tools.vivado),
-        "-mode",
-        "batch",
-        "-nolog",
-        "-nojournal",
-        "-source",
-        str(synth_tcl),
-    ]
-    timeout = _remaining_timeout(start, total_timeout, synthesis_timeout)
-    if timeout <= 0:
-        return _finish_budget_timeout(result, "synthesize", start, run_dir)
-    result.stages["synthesize"] = _stage_result(
-        "synthesize", synth_command, run_dir, timeout
-    )
-    if not result.stages["synthesize"].passed:
-        result.stop_reason = f"synthesize_{result.stages['synthesize'].status}"
+    if not run_synthesis:
+        result.passed = True
+        result.stop_reason = "simulation_checks_passed"
         return _finish(result, start, run_dir)
 
-    result.highest_stage = "synthesize"
-    result.passed = True
-    result.stop_reason = "all_passed"
-    return _finish(result, start, run_dir)
+    return _run_synthesis(result, tools, run_dir, start, synthesis_timeout, total_timeout,
+                          success_reason="all_passed")
 
 
 def verify_rtl_structure(
@@ -285,12 +262,12 @@ def verify_rtl_structure(
     compile_timeout: float = 120.0,
     synthesis_timeout: float = 600.0,
     total_timeout: float | None = None,
+    run_synthesis: bool = True,
 ) -> VerificationResult:
-    """Analyze, elaborate, and synthesize a DUT without evaluator assets.
+    """Analyze and elaborate a DUT, optionally synthesize, without evaluator assets.
 
-    This is the only Vivado verification path that may run inside the agent
-    repair loop.  It deliberately accepts no testbench or reference RTL, so a
-    private correctness oracle cannot accidentally be wired into a repair.
+    This isolation path accepts no testbench or reference RTL. The controller
+    defers synthesis until delivery; standalone callers keep full verification.
     """
 
     start = time.monotonic()
@@ -341,13 +318,49 @@ def verify_rtl_structure(
         return _finish(result, start, run_dir)
     result.highest_stage = "elaborate"
 
+    if not run_synthesis:
+        result.passed = True
+        result.stop_reason = "structure_checks_passed"
+        return _finish(result, start, run_dir)
+
+    return _run_synthesis(result, tools, run_dir, start, synthesis_timeout, total_timeout,
+                          success_reason="public_checks_passed")
+
+
+def verify_rtl_synthesis(
+    *, tools: VivadoTools, rtl_file: Path, design_top: str, run_dir: Path,
+    task_id: str, part: str, clock_name: str | None = "auto",
+    clock_period_ns: float = 5.0, synthesis_timeout: float = 600.0,
+    total_timeout: float | None = None,
+) -> VerificationResult:
+    """Synthesize a delivery candidate; this does not assert functional correctness."""
+    start = time.monotonic()
+    run_dir.mkdir(parents=True, exist_ok=True)
+    rtl_file = rtl_file.resolve()
+    result = VerificationResult(
+        task_id=task_id, rtl_file=str(rtl_file), testbench_file="", support_files=[],
+        design_top=design_top, testbench_top="", part=part,
+        clock_name=detect_clock_name(rtl_file, clock_name), clock_period_ns=clock_period_ns,
+        simulation_timescale=None, stages={name: StageResult(name=name) for name in STAGE_ORDER},
+        toolchain=vivado_tool_metadata(tools),
+    )
+    return _run_synthesis(result, tools, run_dir, start, synthesis_timeout, total_timeout,
+                          success_reason="synthesis_passed")
+
+
+def _run_synthesis(result, tools, run_dir, start, synthesis_timeout, total_timeout,
+                   *, success_reason):
+    timeout = _remaining_timeout(start, total_timeout, synthesis_timeout)
+    if timeout <= 0:
+        return _finish_budget_timeout(result, "synthesize", start, run_dir)
+
     synth_tcl = _write_synthesis_tcl(
         run_dir,
-        rtl_file,
-        design_top,
-        part,
-        resolved_clock_name,
-        clock_period_ns,
+        Path(result.rtl_file),
+        result.design_top,
+        result.part,
+        result.clock_name,
+        result.clock_period_ns,
     )
     synth_command = [
         str(tools.vivado),
@@ -370,7 +383,7 @@ def verify_rtl_structure(
 
     result.highest_stage = "synthesize"
     result.passed = True
-    result.stop_reason = "public_checks_passed"
+    result.stop_reason = success_reason
     return _finish(result, start, run_dir)
 
 

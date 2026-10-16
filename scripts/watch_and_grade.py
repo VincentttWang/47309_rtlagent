@@ -14,17 +14,19 @@ import os
 from pathlib import Path
 import sys
 import time
-from collections import Counter
 
 # Add official selftest directory to sys.path to reuse official judge logic
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+from scripts.grading_report import build_report, print_report
 JUDGE_DIR = REPO_ROOT / "docs" / "rtlagent2026_official" / "selftest"
 sys.path.insert(0, str(JUDGE_DIR))
 
 try:
     from judge import judge
 except ImportError:
-    raise ImportError(f"Cannot import judge from {JUDGE_DIR}")
+    sys.path.insert(0, str(REPO_ROOT / "tools" / "official_selftest"))
+    from judge import judge
 
 # Auto-detect and export XILINXD_LICENSE_FILE if not present in environment
 if "XILINXD_LICENSE_FILE" not in os.environ:
@@ -100,28 +102,20 @@ def watch_and_grade(
     graded_tasks = set()
     submitted_tasks = set()
     evaluated_records = []
-    level_counts = Counter()
-    total_coeff = 0.0
-    valid_count = 0
-    excluded_count = 0
     last_action_time = time.time()
 
     # Pre-load any existing results if resuming
     for res_file in results_dir.glob(f"{mode_name}.*.s0.json"):
         try:
             record = json.loads(res_file.read_text(encoding="utf-8"))
+            # A previous empty-output snapshot must not hide a newly generated solution.
+            if record.get("grading_basis") == "empty_solution_rule":
+                continue
             tid = record.get("task_id")
             if tid and tid in task_map and tid not in graded_tasks:
                 graded_tasks.add(tid)
                 submitted_tasks.add(tid)
                 evaluated_records.append(record)
-                lvl = record.get("level")
-                if lvl is not None and not record.get("tool_error"):
-                    level_counts[lvl] += 1
-                    total_coeff += record.get("coefficient", 0.0)
-                    valid_count += 1
-                elif record.get("tool_error"):
-                    excluded_count += 1
         except Exception:
             pass
 
@@ -189,7 +183,6 @@ def watch_and_grade(
                 detail = ""
                 if tool_error:
                     detail = f"\033[33m[{tool_error}]\033[0m"
-                    excluded_count += 1
                 elif res.get("mismatches") is not None:
                     m = res["mismatches"]
                     s = res.get("samples", 0)
@@ -199,10 +192,6 @@ def watch_and_grade(
                 lvl_str = f"{lvl_color}L{level}\033[0m" if level is not None else "\033[31mERR\033[0m"
                 print(f"[{len(graded_tasks):3d}/{total_expected}] {task_id:<30} {lvl_str:<13} {stages_str:<9} {coeff:4.1f}   {res['elapsed_s']:4.1f}s  {detail}")
 
-                if not tool_error and level is not None:
-                    level_counts[level] += 1
-                    total_coeff += coeff
-                    valid_count += 1
 
             # 3. Check exit conditions
             if len(graded_tasks) >= total_expected and not futures:
@@ -220,32 +209,9 @@ def watch_and_grade(
 
     # Print final summary
     print("-" * 75)
-    mean_score = (total_coeff / valid_count) if valid_count > 0 else 0.0
-
-    print(f"\n{'='*75}")
-    print(f" 📊 全量评测最终成绩汇总 (Pass@1)")
-    print(f"{'='*75}")
-    print(f" 评测总题数:      {len(evaluated_records)} 道 / 题集共 {total_expected} 道")
-    print(f" 有效计分题数:    {valid_count} 道  (环境/授权异常排除: {excluded_count} 道)")
-    print(f" -------------------------------------------------------------------------")
-    print(f" L0 (未通过/语法错/接口错):  {level_counts[0]:3d} 题  ({level_counts[0]/max(1,valid_count)*100:5.1f}%)")
-    print(f" L1 (可编译/通过语法与端口): {level_counts[1]:3d} 题  ({level_counts[1]/max(1,valid_count)*100:5.1f}%)")
-    print(f" L2 (仿真通过/逻辑功能正确): {level_counts[2]:3d} 题  ({level_counts[2]/max(1,valid_count)*100:5.1f}%)")
-    print(f" L3 (可综合/综合网表无误):   {level_counts[3]:3d} 题  ({level_counts[3]/max(1,valid_count)*100:5.1f}%)")
-    print(f" -------------------------------------------------------------------------")
-    print(f" 题集得分 (Pass@1, 满分 1.0): \033[1;32m{mean_score:.4f}\033[0m")
-    print(f" 能力项得分 (折算满分 30分):  \033[1;32m{mean_score * 30.0:.2f} / 30.0\033[0m")
-    print(f"{'='*75}\n")
-
-    report = {
-        "tasks_total": len(evaluated_records),
-        "valid_count": valid_count,
-        "excluded_count": excluded_count,
-        "level_counts": dict(level_counts),
-        "pass_at_1_mean": round(mean_score, 4),
-        "capability_score_30": round(mean_score * 30.0, 2),
-        "evaluated_records": evaluated_records,
-    }
+    report = build_report([task.name for task in tasks], evaluated_records, solutions_dir,
+                          results_dir=results_dir, mode=mode_name)
+    print_report(report)
     report_file = out_dir / "grade_report.json"
     report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"[*] 完整报告已归档至: {report_file}")

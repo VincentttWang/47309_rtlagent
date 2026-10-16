@@ -10,7 +10,7 @@ from typing import Callable, Protocol
 
 from fpga_agent.candidate import CandidateLedger, deterministic_cleanup
 from fpga_agent.deterministic_repair import apply_deterministic_repairs
-from fpga_agent.evaluation import evaluate_public_candidate
+from fpga_agent.evaluation import evaluate_public_candidate, complete_public_synthesis
 from fpga_agent.knowledge import KnowledgeEntry, VivadoKnowledgeBase
 from fpga_agent.models import VivadoTools
 from fpga_agent.rtl_checks import check_candidate
@@ -56,6 +56,7 @@ class ControllerConfig:
     part: str = "xczu3eg-sbva484-1-e"
     clock_period_ns: float = 5.0
     max_duplicate_retries: int = 2
+    synthesize_on_delivery: bool = False
 
 
 STRUCTURAL_STATIC_CODES = {
@@ -155,6 +156,9 @@ def run_controller(
         raise ValueError("max_duplicate_retries cannot be negative")
 
     started = time.monotonic()
+    # Custom evaluators retain their existing full-verification contract.
+    deferred_synthesis = evaluator is evaluate_public_candidate
+    synthesis_cache: dict = {}
     run_dir.mkdir(parents=True, exist_ok=True)
     raw = initial_candidate_file.read_text(encoding="utf-8", errors="replace")
     cleanup = deterministic_cleanup(
@@ -214,6 +218,8 @@ def run_controller(
             evaluation_arguments["semantic_ir"] = semantic_ir
         if accepted_plan is not None:
             evaluation_arguments["accepted_plan"] = accepted_plan
+        if deferred_synthesis:
+            evaluation_arguments["defer_synthesis"] = True
         evaluation = evaluator(**evaluation_arguments)
         if evaluation.get("feedback_scope") != "public_agent" or not evaluation.get(
             "repair_eligible"
@@ -292,6 +298,22 @@ def run_controller(
                 evaluation = dict(evaluation, passed=False, stop_reason="behavior_unverified")
                 (round_dir / "evaluation.json").write_text(
                     json.dumps(evaluation, ensure_ascii=False, indent=2), encoding="utf-8")
+        if deferred_synthesis and not config.synthesize_on_delivery:
+            evaluation["synthesis"] = {"status": "not_run", "passed": False,
+                                       "reason": "disabled_by_configuration"}
+        if deferred_synthesis and config.synthesize_on_delivery and evaluation.get("passed"):
+            evaluation = complete_public_synthesis(
+                evaluation=evaluation, task=task, candidate_file=candidate_path,
+                run_dir=round_dir / "delivery_synthesis", tools=tools, part=config.part,
+                clock_period_ns=config.clock_period_ns,
+                synthesis_timeout=config.synthesis_timeout_seconds,
+                total_timeout=max(0.0, config.total_timeout_seconds - (time.monotonic() - started)),
+                cache=synthesis_cache,
+            )
+        # Persist the final gate verdict, never a provisional fast-check pass.
+        if deferred_synthesis:
+            (round_dir / "evaluation.json").write_text(
+                json.dumps(evaluation, ensure_ascii=False, indent=2), encoding="utf-8")
         record = ledger.record(
             round_index=round_index,
             origin="initial" if round_index == 0 else "repair",
@@ -349,6 +371,7 @@ def run_controller(
             "knowledge": [asdict(entry) for entry in knowledge],
             "verification_key": record.verification_key,
             "candidate_comparison": record.comparison_reason,
+            "synthesis": evaluation.get("synthesis"),
         }
         became_best = ledger.best_round == round_index
         attempt["became_best"] = became_best
@@ -813,6 +836,8 @@ def run_controller(
         "termination_reason": termination_reason,
         "rounds_completed": len(attempts),
         "max_rounds": config.max_rounds,
+        "synthesis_policy": ("evaluator_managed" if not deferred_synthesis else
+                             "delivery_gate" if config.synthesize_on_delivery else "disabled"),
         "total_timeout_seconds": config.total_timeout_seconds,
         "wall_time_seconds": round(time.monotonic() - started, 3),
         "best_round": ledger.best_round,

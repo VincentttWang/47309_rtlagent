@@ -52,7 +52,7 @@ export PERSISTENT_MODEL_DIR="/workspace/models"
 # 官方发放的 Token，自测时可设为默认值
 export FPGACHINA_TOKEN="${FPGACHINA_TOKEN:-test_token_2026}"
 export TRACK="rtl"
-export FPGA_DEADLINE_S="360"
+export FPGA_DEADLINE_S="${FPGA_DEADLINE_S:-360}"
 
 # ==============================================================================
 # 5. Agent 控制流与 Python 路径
@@ -61,6 +61,10 @@ export PYTHONPATH="$ROOT/agent:${PYTHONPATH:-}"
 export AGENT_MAX_ROUNDS="4"
 export AGENT_MAX_TOKENS="4096"
 export PLANNING_MAX_TOKENS="4096"
+
+# 默认关闭 Agent 内部完整综合；独立最终评分仍正常综合。
+# 仅在开发诊断时显式设置 AGENT_SYNTHESIS=1。
+export AGENT_SYNTHESIS="${AGENT_SYNTHESIS:-0}"
 
 # Vivado License 许可文件配置
 export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-/workspace/Xilinx.lic}"

@@ -15,17 +15,19 @@ import os
 from pathlib import Path
 import sys
 import time
-from collections import Counter
 
 # Add official selftest directory to sys.path to reuse official judge logic
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+from scripts.grading_report import build_report, print_report
 JUDGE_DIR = REPO_ROOT / "docs" / "rtlagent2026_official" / "selftest"
 sys.path.insert(0, str(JUDGE_DIR))
 
 try:
     from judge import judge
 except ImportError:
-    raise ImportError(f"Cannot import judge from {JUDGE_DIR}")
+    sys.path.insert(0, str(REPO_ROOT / "tools" / "official_selftest"))
+    from judge import judge
 
 # Auto-detect and export XILINXD_LICENSE_FILE if not present in environment
 if "XILINXD_LICENSE_FILE" not in os.environ:
@@ -37,8 +39,6 @@ if "XILINXD_LICENSE_FILE" not in os.environ:
         if lic_candidate.is_file():
             os.environ["XILINXD_LICENSE_FILE"] = str(lic_candidate)
             break
-
-COEFF = {0: 0.0, 1: 0.2, 2: 0.7, 3: 1.0}
 
 # 11 flawed/inconsistent tasks documented in official selftest/README.md
 EXCLUDED_TASKS = {
@@ -118,10 +118,6 @@ def grade_all(
     print(f"{'序号':<10} {'题目 ID':<30} {'等级':<4} {'阶段(CMS)':<9} {'得分':<6} {'耗时':<6} {'详情'}")
     print("-" * 75)
 
-    level_counts = Counter()
-    total_coeff = 0.0
-    valid_count = 0
-    excluded_count = 0
     evaluated = []
 
     completed = 0
@@ -133,12 +129,7 @@ def grade_all(
             res = _judge_worker(item)
             completed += 1
             _process_result(res, completed, total_tasks, mode_name, results_dir,
-                            level_counts, evaluated)
-            if not res.get("tool_error") and res.get("level") is not None:
-                total_coeff += res.get("coefficient", 0.0)
-                valid_count += 1
-            elif res.get("tool_error"):
-                excluded_count += 1
+                            evaluated)
     else:
         # Parallel execution with ProcessPoolExecutor
         with ProcessPoolExecutor(max_workers=workers) as executor:
@@ -147,43 +138,14 @@ def grade_all(
                 res = future.result()
                 completed += 1
                 _process_result(res, completed, total_tasks, mode_name, results_dir,
-                                level_counts, evaluated)
-                if not res.get("tool_error") and res.get("level") is not None:
-                    total_coeff += res.get("coefficient", 0.0)
-                    valid_count += 1
-                elif res.get("tool_error"):
-                    excluded_count += 1
+                                evaluated)
 
     total_elapsed = round(time.time() - t_start, 1)
     print("-" * 75)
-    mean_score = (total_coeff / valid_count) if valid_count > 0 else 0.0
-
-    print(f"\n{'='*75}")
-    print(f" 评测成绩汇总 (Pass@1) - 总耗时: {total_elapsed}s (并发数: {workers})")
-    print(f"{'='*75}")
-    print(f" 评测总题数:      {len(evaluated)} 道")
-    print(f" 有效计分题数:    {valid_count} 道  (环境/授权异常排除: {excluded_count} 道)")
-    print(f" -------------------------------------------------------------------------")
-    print(f" L0 (未通过/语法错/接口错):  {level_counts[0]:3d} 题  ({level_counts[0]/max(1,valid_count)*100:5.1f}%)")
-    print(f" L1 (可编译/通过语法与端口): {level_counts[1]:3d} 题  ({level_counts[1]/max(1,valid_count)*100:5.1f}%)")
-    print(f" L2 (仿真通过/逻辑功能正确): {level_counts[2]:3d} 题  ({level_counts[2]/max(1,valid_count)*100:5.1f}%)")
-    print(f" L3 (可综合/综合网表无误):   {level_counts[3]:3d} 题  ({level_counts[3]/max(1,valid_count)*100:5.1f}%)")
-    print(f" -------------------------------------------------------------------------")
-    print(f" 题集得分 (Pass@1, 满分 1.0): \033[1;32m{mean_score:.4f}\033[0m")
-    print(f" 能力项得分 (折算满分 30分):  \033[1;32m{mean_score * 30.0:.2f} / 30.0\033[0m")
-    print(f"{'='*75}\n")
-
-    report = {
-        "tasks_total": len(evaluated),
-        "valid_count": valid_count,
-        "excluded_count": excluded_count,
-        "level_counts": dict(level_counts),
-        "pass_at_1_mean": round(mean_score, 4),
-        "capability_score_30": round(mean_score * 30.0, 2),
-        "total_elapsed_s": total_elapsed,
-        "workers": workers,
-        "evaluated_records": evaluated,
-    }
+    report = build_report([task.name for task in tasks], evaluated, solutions_dir,
+                          results_dir=results_dir, mode=mode_name,
+                          extra={"total_elapsed_s": total_elapsed, "workers": workers})
+    print_report(report)
     report_file = out_dir / "grade_report.json"
     report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"[*] 完整判级报告已保存至: {report_file}")
@@ -191,7 +153,7 @@ def grade_all(
 
 
 def _process_result(res: dict, completed: int, total_tasks: int, mode_name: str,
-                    results_dir: Path, level_counts: Counter, evaluated: list):
+                    results_dir: Path, evaluated: list):
     task_id = res.get("task_id", "unknown")
     level = res.get("level")
     coeff = res.get("coefficient", 0.0)
@@ -219,8 +181,6 @@ def _process_result(res: dict, completed: int, total_tasks: int, mode_name: str,
 
     print(f"[{completed:3d}/{total_tasks}] {task_id:<30} {lvl_str:<13} {stages_str:<9} {coeff:4.1f}   {res['elapsed_s']:4.1f}s  {detail}")
 
-    if not tool_error and level is not None:
-        level_counts[level] += 1
     evaluated.append(res)
 
 
