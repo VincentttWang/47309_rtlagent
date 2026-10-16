@@ -41,9 +41,13 @@
 使用油猴扩展可实现浏览器打开即用，随时保持抢占：
 
 1. **安装扩展**：在 Chrome / Edge / Firefox 扩展商店安装 **Tampermonkey**（或 Violentmonkey / 暴力猴）。
-2. **开启开发者模式**（Chrome / Edge 必选）：
+2. **开启开发者模式与“允许用户脚本”权限（Chrome / Edge 必选）**：
    - 打开浏览器扩展管理页面：`chrome://extensions/`
    - 右上角打开 **“开发者模式” (Developer mode)** 开关。
+   - **关键步骤**：找到 **Tampermonkey** 卡片，点击 **“详细信息” (Details)**。
+   - 向下滚动找到 **“允许用户脚本” (Allow User Scripts)** 选项，将其**开启（Toggle ON）**。  
+     > [!IMPORTANT]
+     > 在最新版 Chrome (Manifest V3) 中，若未勾选 **“允许用户脚本 (Allow User Scripts)”**，扩展会被浏览器安全策略拦截，导致刷新页面后无法自动注入抢占悬浮窗！
 3. **添加脚本**：
    - 点击浏览器工具栏的 Tampermonkey 图标 -> **“添加新脚本”**。
    - 删除编辑器中的默认模板代码。
