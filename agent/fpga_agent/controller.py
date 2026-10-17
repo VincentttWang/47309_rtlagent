@@ -16,6 +16,7 @@ from fpga_agent.models import VivadoTools
 from fpga_agent.rtl_checks import check_candidate
 from fpga_agent.verilog_eval import PublicRTLTask
 from fpga_agent.vivado_lint import lint_repair_guidance
+from fpga_agent.rtl_edits import InvalidRepairEdit, executable_fingerprint
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,8 @@ class RepairRequest:
     public_counterexamples: tuple[str, ...] = ()
     initial_plan_invalidated: bool = False
     public_test_source: str | None = None
+    repair_protocol: str = "complete_rtl"
+    pending_verification: dict | None = None
 
 
 class RepairProvider(Protocol):
@@ -179,6 +182,7 @@ def run_controller(
     ledger = CandidateLedger(run_dir)
     current_source = cleanup.source
     seen_hashes: set[str] = set()
+    seen_executable: set[str] = set()
     attempts: list[dict] = []
     termination_reason = "max_rounds_reached"
     best_context: dict | None = None
@@ -218,10 +222,11 @@ def run_controller(
             break
 
         source_hash = hashlib.sha256(current_source.encode("utf-8")).hexdigest()
-        if source_hash in seen_hashes:
+        if source_hash in seen_hashes or executable_fingerprint(current_source) in seen_executable:
             termination_reason = "duplicate_candidate"
             break
         seen_hashes.add(source_hash)
+        seen_executable.add(executable_fingerprint(current_source))
 
         input_dir = run_dir / "controller_inputs"
         input_dir.mkdir(parents=True, exist_ok=True)
@@ -595,7 +600,7 @@ def run_controller(
             deterministic_hash = hashlib.sha256(
                 deterministic.source.encode("utf-8")
             ).hexdigest()
-            if deterministic_hash not in seen_hashes:
+            if deterministic_hash not in seen_hashes and executable_fingerprint(deterministic.source) not in seen_executable:
                 (round_dir / "deterministic_repair.sv").write_text(
                     deterministic.source, encoding="utf-8"
                 )
@@ -629,6 +634,14 @@ def run_controller(
         retry_static_issues = repair_static_issues
         retry_knowledge = repair_knowledge
         retry_reason: str | None = None
+        invalid_edit_retries = []
+        diagnostic_edit = repair_failure.get("category") in {"compile_error", "elaboration_error"} and not clean_regeneration
+        attempt["repair_protocol"] = "diagnostic_edit" if diagnostic_edit else "complete_rtl"
+        if diagnostic_edit:
+            attempt["planning_escalation_requested"] = False
+        pending_verification = ({"origin_sha256": hashlib.sha256(repair_source.encode()).hexdigest(),
+            "stage": repair_failure.get("stage"), "diagnostics": list(repair_failure.get("diagnostics", [])),
+            "status": "historical_diagnostic_not_rechecked_on_edited_source"} if diagnostic_edit else None)
         for retry_index in range(config.max_duplicate_retries + 1):
             remaining_for_repair = config.total_timeout_seconds - (
                 time.monotonic() - started
@@ -659,6 +672,8 @@ def run_controller(
                     "block" if direct_failure and local_repetition >= 3 else
                     "targeted" if direct_failure and local_repetition >= 2 else "local"
                 )
+                if diagnostic_edit:
+                    repair_scope = "local" if retry_index == 0 and direct_failure_count <= 1 else "block"
                 attempt["repair_scope"] = repair_scope
                 regeneration_reason = (
                     "preflight_static_failure"
@@ -688,7 +703,7 @@ def run_controller(
                             1, structural_failure_count, direct_failure_count
                         ),
                         force_reasoning=(
-                            retry_reason != "preflight_static_failure"
+                            not diagnostic_edit and retry_reason != "preflight_static_failure"
                             and (
                                 duplicate_recovery
                                 or repeated_direct_failure
@@ -699,6 +714,8 @@ def run_controller(
                         regeneration_reason=regeneration_reason,
                         retry_reason=retry_reason,
                         repair_scope=repair_scope,
+                        repair_protocol="diagnostic_edit" if diagnostic_edit else "complete_rtl",
+                        pending_verification=pending_verification,
                         public_counterexamples=public_counterexamples,
                         initial_plan_invalidated=initial_plan_invalidated,
                         public_test_source=(self_testbench_file.read_text(encoding="utf-8", errors="replace")[:16000]
@@ -707,6 +724,14 @@ def run_controller(
                             and retry_failure.get("category") == "functional_mismatch" else None),
                     )
                 )
+            except InvalidRepairEdit as error:
+                # No changed RTL exists yet. Recover the edit representation
+                # within the existing retry/deadline limits; never recompile it
+                # or present an edit-container error as a new RTL diagnostic.
+                invalid_edit_retries.append({"retry_index": retry_index, "error": str(error)})
+                retry_reason = "invalid_edit"
+                retry_failure = dict(retry_failure, edit_feedback=str(error))
+                continue
             except TimeoutError as error:
                 elapsed_after_timeout = time.monotonic() - started
                 termination_reason = (
@@ -815,23 +840,31 @@ def run_controller(
                 retry_reason = "preflight_static_failure"
                 continue
             repaired_hash = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
-            if repaired_hash not in seen_hashes:
+            if repaired_hash not in seen_hashes and executable_fingerprint(cleaned) not in seen_executable:
                 next_source = cleaned
                 break
             duplicate_retries.append(
-                {"retry_index": retry_index, "sha256": repaired_hash}
+                {"retry_index": retry_index, "sha256": repaired_hash,
+                 "reason": "already_evaluated_executable_tokens"}
             )
             retry_reason = "duplicate_candidate"
+            retry_failure = dict(retry_failure, edit_feedback=
+                "The last replacement reproduces an already evaluated executable candidate. "
+                "Do not undo the prior edit and reintroduce its unresolved problem. "
+                "Address current preflight errors and the historical pending compiler obligation together; "
+                "only recompilation can establish whether the historical diagnostic is resolved.")
 
         attempt["duplicate_retries"] = duplicate_retries
         attempt["preflight_retries"] = preflight_retries
+        attempt["invalid_edit_retries"] = invalid_edit_retries
         if next_source is None:
             if termination_reason not in {
                 "total_timeout",
                 "model_timeout",
                 "repair_provider_declined",
             }:
-                termination_reason = "duplicate_candidate_retries_exhausted"
+                termination_reason = ("invalid_edit_retries_exhausted" if invalid_edit_retries
+                                      and retry_reason == "invalid_edit" else "duplicate_candidate_retries_exhausted")
             attempt["next_action"] = "stop_" + termination_reason
             (round_dir / "repair_context.json").write_text(
                 json.dumps(attempt, ensure_ascii=False, indent=2),

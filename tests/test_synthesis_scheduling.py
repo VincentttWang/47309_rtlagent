@@ -132,7 +132,9 @@ def test_synthesis_failure_uses_existing_repair_loop(tmp_path, stages, monkeypat
     class Repair:
         def repair(self, request):
             requests.append(request)
-            return GOOD + "// revised implementation\n"
+            # A prose comment is not a synthesis repair. Change the actual
+            # implementation form while preserving the same public behavior.
+            return GOOD.replace("assign y=a;", "always_comb y=a;")
     result = controller(tmp_path / "controller", rtl, tb,
                         repair_provider=Repair(), require_behavioral_verification=True)
     assert result["passed"] and len(synth_calls) == 2

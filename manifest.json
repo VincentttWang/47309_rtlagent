@@ -11,7 +11,9 @@
     "finetune_weights_url": null
   },
   "context": {
-    "max_model_len": 16384,
+    "max_model_len": 24576,
+    "baseline_max_output_tokens": 16384,
+    "prompt_reserve_tokens": 2048,
     "max_output_tokens": 4096,
     "rope_scaling": null
   },
@@ -32,11 +34,12 @@
     "skills": ["rtl-module-interface-contract", "rtl-public-verification-repair", "vivado-diagnostic-retrieval", "rtl-semantic-planning"]
   },
   "submission_status": "development_not_ready",
-  "official_revision": "9df176717fec16751d02f4fb5c67dbd40a22fc15",
+  "official_revision": "f7a8bd465c2a820e006c7a00ecc7df468974635b",
+  "generation": {"reasoning_effort": "low"},
   "http_contract": "async_jobs_nonce_deduplication",
   "scoring": {"gain": "normalized_gap", "gain_full_mark": 0.6, "samples_per_task": 5, "scored_metric": "pass@1"},
   "runtime_profiles": "model/runtime_profiles.json",
-  "official_budget_profile": "official_legacy_budget",
+  "official_budget_profile": "official_20261017",
   "development_budget_profile": "development_gptoss",
   "eda_development": {
     "version": "2026.1",

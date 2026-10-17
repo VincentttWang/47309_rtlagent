@@ -10,7 +10,7 @@ import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE_HASHES = {
-    "baseline.py": "f2247cf375036af23d7ad2c2f485ff6d9c7fddee3fdedcd856bf4efc9d213d3f",
+    "baseline.py": "17aaa609d4dbd36a94d1390e39f769394448f8588f3ccdd2bd37db9e34ed05e2",
     "run_baseline.sh": "5c46c40d32c0cf4c4e1dc52ae12e60f8396a0deccafaa4e6f69d7316a3482e75",
 }
 
@@ -66,7 +66,7 @@ def export_package(source: Path, destination: Path, *, team_name: str) -> Path:
         if target.suffix == ".sh":
             target.chmod(0o755)
     provenance = {
-        "official_revision": "9df176717fec16751d02f4fb5c67dbd40a22fc15",
+        "official_revision": "f7a8bd465c2a820e006c7a00ecc7df468974635b",
         "status": "structural_export_not_offline_validation",
         "files": {name: hashlib.sha256((package / name).read_bytes()).hexdigest() for name in sorted(files)},
     }

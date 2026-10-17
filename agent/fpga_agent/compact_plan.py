@@ -11,6 +11,7 @@ from fpga_agent.design_contract import DesignContract
 from fpga_agent.llm import GenerationTimeoutError, reasoning_request_policy
 from fpga_agent.semantic_review import review_semantic_plan, unconfirmed_plan_can_continue
 from fpga_agent.trace import record as trace_record
+from fpga_agent.semantic_contract import MODULE_SCOPE_GUIDANCE
 
 
 MAX_SEMANTIC_PROPOSALS = 5
@@ -37,7 +38,8 @@ def recover_behavior_checklist(*, task, semantic_contract, client, config,
         "CONTROLS: reset, priority and hold conditions only when specified; "
         "SCENARIOS: at least one concrete input/history and expected public behavior, not a promise to check; "
         "UNCERTAINTIES: genuinely unspecified facts, or none. Define every auxiliary symbol. "
-        "Do not invent initial values, control priority or latency. Keep below 4000 characters.")
+        "Do not invent initial values, control priority or latency. Keep below 4000 characters."
+        + MODULE_SCOPE_GUIDANCE)
     try:
         response = client.generate(model=config.model, messages=[{"role": "system", "content": system},
             {"role": "user", "content": "ORIGINAL PUBLIC SPECIFICATION:\n" + task.prompt}],
@@ -77,6 +79,14 @@ def format_only_failure(metadata: dict | None) -> bool:
     """A fresh solve may recover format failure, never a known contract conflict."""
     if ((metadata or {}).get("checklist_recovery") or {}).get("confirmed_semantic_conflict"):
         return False
+    if (metadata or {}).get('status') == 'semantic_card_rejected':
+        # Schema/completeness recovery is shared by both planner encodings.
+        # Unknown ports, reset/priority contradictions and semantic objections
+        # cannot enter this path.
+        allowed={'truncated_semantic_card','empty_semantic_card','semantic_ir_missing_or_invalid_json'}
+        issues=[issue for phase in ('initial','retry')
+                for issue in (((metadata or {}).get(phase) or {}).get('validation') or {}).get('issues',[])]
+        return bool(issues) and all(i.get('code') in allowed for i in issues)
     attempts = (metadata or {}).get("attempts", [])
     return bool(attempts) and all(
         item.get("status") == "schema_rejected" and item.get("issues")
@@ -104,6 +114,7 @@ def plan_behavior_signature(card: dict) -> str:
         ("design_type", "ports", "clock_reset", "registers", "states", "rules", "outputs", "boundary_checks", "unresolved")}),
         sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 FORMAT_ROW_KEYS = {
+    "root.unresolved (optional metadata)": ["if supplied, a list of genuine uncertainties; omission is unknown, not proof of no uncertainty"],
     "root.boundary_checks (REQUIRED, never empty)": ["at least one concrete model-derived stimulus/history and expected behavior from public text"],
     "ports[]": ["name", "direction", "width"],
     "clock_reset": ["clock", "edge", "reset"],
@@ -213,10 +224,10 @@ def validate_compact_plan(text: str, contract: DesignContract) -> tuple[dict | N
         return None, ["compact_plan_invalid_schema: root must be an object"]
     _normalize_unspecified_metadata(card)
     required = {"schema_version", "design_type", "ports", "clock_reset", "registers",
-                "outputs", "rules", "states", "boundary_checks", "unresolved"}
+                "outputs", "rules", "states", "boundary_checks"}
     for field in sorted(required - set(card)):
         issues.append(f"compact_plan_invalid_schema: root.{field} is missing")
-    for field in sorted(set(card) - required):
+    for field in sorted(set(card) - required - {"unresolved"}):
         issues.append(f"compact_plan_invalid_schema: root.{field} is unexpected")
     if type(card.get("schema_version")) is not int or card["schema_version"] != 1:
         issues.append("compact_plan_invalid_schema: root.schema_version must be integer 1")
@@ -226,7 +237,9 @@ def validate_compact_plan(text: str, contract: DesignContract) -> tuple[dict | N
         issues.append("compact_plan_invalid_schema: unknown design_type")
     elif contract.design_type in ("combinational", "sequential") and card["design_type"] != contract.design_type:
         issues.append("compact_plan_contract_mismatch: design_type disagrees with public contract")
-    list_keys = ("ports", "registers", "outputs", "rules", "states", "boundary_checks", "unresolved")
+    list_keys = ("ports", "registers", "outputs", "rules", "states", "boundary_checks")
+    if "unresolved" in card:
+        list_keys += ("unresolved",)
     bad_lists = [key for key in list_keys if not isinstance(card.get(key), list)]
     if bad_lists:
         return None, issues + [f"compact_plan_invalid_schema: root.{key} must be a list" for key in bad_lists]
@@ -326,7 +339,7 @@ def validate_compact_plan(text: str, contract: DesignContract) -> tuple[dict | N
         if not ((isinstance(value, str) and value.strip()) or
                 (isinstance(value, dict) and value)):
             issues.append(f"compact_plan_invalid_schema: boundary_checks[{index}] must be a nonempty string or object")
-    if any(not isinstance(v, str) or not v.strip() for v in card["unresolved"]):
+    if any(not isinstance(v, str) or not v.strip() for v in card.get("unresolved", [])):
         issues.append("compact_plan_invalid_schema: unresolved must contain nonempty strings")
     if not card["boundary_checks"]:
         issues.append("compact_plan_incomplete: root.boundary_checks is empty; provide at least one concrete "
@@ -359,7 +372,7 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
         remaining = timeout_seconds - (time.monotonic() - started)
         if remaining <= 0:
             break
-        prompt = public_context
+        prompt = public_context + "\n" + MODULE_SCOPE_GUIDANCE
         independent_rebuild = independent_rebuild_pending
         independent_rebuild_pending = False
         guidance = []
@@ -540,7 +553,7 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
             format_repairs += 1
             if (format_repairs >= 2 and len(attempts) >= 2
                     and set(issues) & set(attempts[-2].get("issues", []))
-                    and format_only_failure({"attempts": attempts})):
+                    and format_only_failure({"attempts": [record]})):
                 record["recovery_action"] = "switch_representation_after_repeated_missing_fields"
                 break
             previous_content = None
@@ -553,5 +566,25 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
                     pass
             if format_repairs > MAX_FORMAT_REPAIRS_PER_PROPOSAL:
                 break
+    # A rejection applies to its candidate, not every future proposal. If a
+    # DIFFERENT candidate stalls on representation, allow a fresh, independently
+    # reviewed representation under this SAME deadline. Never pass the old plan.
+    if (rejected_behaviors and attempts
+            and format_only_failure({"attempts": [attempts[-1]]})):
+        remaining = max(0.0, timeout_seconds - (time.monotonic() - started))
+        fresh, recovery = recover_behavior_checklist(task=task,
+            semantic_contract=semantic_contract, client=client, config=config,
+            run_dir=run_dir / "candidate_representation_recovery",
+            timeout_seconds=min(60.0, remaining))
+        metadata = {"status": "compact_plan_rejected", "attempts": attempts,
+                    "checklist_recovery": recovery,
+                    "elapsed_seconds": round(time.monotonic() - started, 3)}
+        if fresh:
+            (run_dir / "implementation_plan.txt").write_text(fresh + "\n", encoding="utf-8")
+            metadata.update(status="independent_checklist_accepted", plan_accepted=True,
+                            plan_source="independent_public_checklist",
+                            behavioral_verification_required=True)
+            return fresh, metadata, None
+        return None, metadata, "compact_planning_failed"
     return None, {"status": "compact_plan_rejected", "attempts": attempts,
                   "elapsed_seconds": round(time.monotonic() - started, 3)}, "compact_planning_failed"

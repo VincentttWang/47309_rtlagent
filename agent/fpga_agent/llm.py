@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Callable
+from pathlib import Path
 from fpga_agent.trace import record
 
 
@@ -65,8 +66,9 @@ class GenerationTimeoutError(TimeoutError):
 class DeadlineClient:
     """Constrain a whole stage, including its retries and nested reviews."""
 
-    def __init__(self, client, deadline: float):
+    def __init__(self, client, deadline: float, *, first_call_timeout_seconds: float | None = None):
         self.client, self.deadline = client, deadline
+        self.first_call_timeout_seconds = first_call_timeout_seconds
 
     def __getattr__(self, name):
         return getattr(self.client, name)
@@ -79,6 +81,10 @@ class DeadlineClient:
                                                             finish_reason="timeout"))
         requested = kwargs.get("timeout_seconds")
         kwargs["timeout_seconds"] = min(remaining, float(requested) if requested is not None else remaining)
+        if self.first_call_timeout_seconds is not None:
+            kwargs["timeout_seconds"] = min(kwargs["timeout_seconds"], self.first_call_timeout_seconds)
+            # A failed/timeout call also spends the initial-call allowance.
+            self.first_call_timeout_seconds = None
         return self.client.generate(**kwargs)
 
 
@@ -91,11 +97,22 @@ class OpenAICompatibleClient:
         base_url: str,
         api_key: str | None = None,
         timeout_seconds: float = 300.0,
+        generation_settings: dict | None = None,
     ) -> None:
         self.endpoint = base_url.rstrip("/") + "/chat/completions"
         self.api_key = api_key
         self.timeout_seconds = timeout_seconds
         self._models_rejecting_none_effort: set[str] = set()
+        if generation_settings is None:
+            manifest=Path(__file__).resolve().parents[2]/'manifest.json'
+            generation_settings=json.loads(manifest.read_text(encoding='utf-8')).get('generation') or {}
+        self.generation_settings={}
+        effort=generation_settings.get('reasoning_effort')
+        if isinstance(effort,str) and effort:self.generation_settings['reasoning_effort']=effort
+        template=generation_settings.get('chat_template_kwargs')
+        if isinstance(template,dict):
+            template={k:v for k,v in template.items() if isinstance(k,str) and isinstance(v,(bool,int,float,str))}
+            if template:self.generation_settings['chat_template_kwargs']=template
 
     def generate(
         self,
@@ -136,6 +153,14 @@ class OpenAICompatibleClient:
             payload["reasoning_effort"] = reasoning_effort
         if policy.get("enable_thinking") is not None:
             payload["chat_template_kwargs"] = {"enable_thinking": policy["enable_thinking"]}
+        if self.generation_settings:
+            # Every stage uses the same declared inference configuration as
+            # the unmodified official baseline, including retries/reviews.
+            payload.pop('reasoning_effort',None)
+            payload.pop('chat_template_kwargs',None)
+            payload.update(self.generation_settings)
+            policy.update(sent_effort=payload.get('reasoning_effort'),
+                          generation_source='manifest_uniform',declared_generation=self.generation_settings)
         if response_format is not None:
             payload["response_format"] = response_format
         if stream and urllib.parse.urlparse(self.endpoint).port != 11434:

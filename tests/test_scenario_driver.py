@@ -12,7 +12,7 @@ from fpga_agent.llm import GenerationResponse
 from fpga_agent.models import StageResult
 from fpga_agent.self_test import generate_public_self_test
 from fpga_agent.test_scenarios import (validate_scenarios,render_scenarios,scenario_support,
-    expectation_questions,adjudication_agrees,generate_scenarios,compile_test_driver,normalize_scenarios)
+    expectation_questions,generate_scenarios,compile_test_driver,normalize_scenarios)
 from fpga_agent.verilog_eval import PublicRTLTask
 
 
@@ -104,20 +104,17 @@ def test_independent_questions_withhold_original_values_and_preserve_full_histor
     value=scenario();questions=expectation_questions(value)
     assert len(questions[0]['steps'])==2
     assert 'expect' not in json.dumps(questions) and 'spec_quote' not in json.dumps(questions)
-    answers={'answers':[dict(trace=0,step=0,output='value',value=2),dict(trace=0,step=1,output='value',value=4)]}
-    assert adjudication_agrees(answers,value)
-    answers['answers'][1]['value']=5
-    assert not adjudication_agrees(answers,value)
 
 
-@pytest.mark.parametrize('case',['accept','critic_wrong','critic_correct','syntax_failed','invalid_json'])
-def test_scenario_review_does_not_silently_rewrite_expected_values(tmp_path,case):
+@pytest.mark.parametrize('case',['agree','hex_agreement','different','syntax_failed','invalid_json'])
+def test_blind_derivation_does_not_silently_rewrite_expected_values(tmp_path,case):
     value=scenario();calls=[];events=[]
-    good={'accepted':True,'issues':[]};bad={'accepted':False,'issues':[{'explanation':'A disputed expected value.'}]}
-    answers={'answers':[dict(trace=0,step=0,output='value',value=2),dict(trace=0,step=1,output='value',value=4)]}
-    if case=='critic_correct':answers['answers'][1]['value']=5
-    responses=[json.dumps(value),json.dumps(good if case=='accept' else bad),json.dumps(answers)]
-    if case=='invalid_json':responses=['{"schema_version":',json.dumps(value),json.dumps(good)]
+    answers={'answers':[dict(trace=0,step=0,output='value',value=2,spec_quote=QUOTE),
+        dict(trace=0,step=1,output='value',value=4,spec_quote=scenario()['traces'][0]['steps'][1]['spec_quote'])]}
+    if case=='different':answers['answers'][1]['value']=5
+    if case=='hex_agreement':answers['answers'][1]['value']='0x4'
+    responses=[json.dumps(value),json.dumps(answers)]
+    if case=='invalid_json':responses=['{"schema_version":',json.dumps(value),json.dumps(answers)]
     def generate(**kw):
         calls.append(kw);events.append('model')
         return GenerationResponse(responses.pop(0),'local',0,'stop')
@@ -126,19 +123,23 @@ def test_scenario_review_does_not_silently_rewrite_expected_values(tmp_path,case
     result=generate_scenarios(task=PublicRTLTask('unseen',PROMPT),contract=CONTRACT,
         client=SimpleNamespace(generate=generate),model='local',run_dir=tmp_path,max_tokens=2048,
         timeout_seconds=90,seed=0,syntax_checker=syntax)
-    assert result['accepted']==(case in ('accept','critic_wrong','invalid_json'))
+    assert result['accepted']==(case!='syntax_failed')
     assert not result['repair_eligible']
     if case=='syntax_failed':assert len(calls)==1
     else:assert events.index('syntax')<len(events)-1  # compile before semantic review
-    if case in ('critic_wrong','critic_correct'):
+    if case in ('hex_agreement','different'):
         last=calls[-1]['messages'][1]['content']
         assert 'MODEL SCENARIOS' not in last and 'disputed expected value' not in last
         assert '"expect"' not in last
         assert json.loads((tmp_path/'scenarios.json').read_text())==value
+    if case in ('agree','hex_agreement'):
+        assert result['oracle_source']=='blind_public_agreement_advisory'
 
 
 def test_new_generator_mode_is_selected_by_interface_not_task_name(tmp_path):
-    responses=iter([json.dumps(scenario()),json.dumps({'accepted':True,'issues':[]})])
+    responses=iter([json.dumps(scenario()),json.dumps({'answers':[
+        dict(trace=0,step=j,output='value',value=s['expect']['value'],spec_quote=s['spec_quote'])
+        for j,s in enumerate(scenario()['traces'][0]['steps'])]})])
     result=generate_public_self_test(task=PublicRTLTask('completely_new_name',PROMPT),
         client=SimpleNamespace(generate=lambda **kw:GenerationResponse(next(responses),'local',0,'stop')),
         model='local',run_dir=tmp_path,max_tokens=2048,timeout_seconds=60,seed=0,scenario_mode=True)

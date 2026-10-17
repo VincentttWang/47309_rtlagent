@@ -152,6 +152,10 @@ def test_planning_budget_leaves_execution_reserve():
     assert planning_time_budget(355, 295, 355) == 153
     assert planning_time_budget(60, 20, 60) == 0
     assert planning_time_budget(355, 295, 30) == 30
+    assert planning_time_budget(895, 835, 900) == 240
+    assert planning_time_budget(895, 250, 900) == 70
+    assert planning_time_budget(895, 835, 100) == 100
+    assert planning_time_budget(895, 179, 900) == 0
 
 
 def test_stage_deadline_bounds_nested_calls_and_refuses_expired_calls(monkeypatch):
@@ -163,6 +167,36 @@ def test_stage_deadline_bounds_nested_calls_and_refuses_expired_calls(monkeypatc
     monkeypatch.setattr('fpga_agent.llm.time.monotonic', lambda: 101)
     with pytest.raises(GenerationTimeoutError): c.generate(model='gpt-oss-20b')
     assert len(calls) == 1
+
+
+def test_first_planning_call_cap_and_recovery_share_one_deadline(monkeypatch):
+    calls = []
+    now = [0.0]
+    monkeypatch.setattr('fpga_agent.llm.time.monotonic', lambda: now[0])
+    def generate(**kw):
+        calls.append(kw)
+        now[0] += kw['timeout_seconds']
+        if len(calls) == 1:
+            raise ConnectionError('fixture initial transport failure')
+    c = DeadlineClient(SimpleNamespace(generate=generate), deadline=240,
+                       first_call_timeout_seconds=90)
+    with pytest.raises(ConnectionError):
+        c.generate(model='fixture', timeout_seconds=900)
+    c.generate(model='fixture', timeout_seconds=100)
+    c.generate(model='fixture', timeout_seconds=900)
+    assert [r['timeout_seconds'] for r in calls] == [90, 100, 50]
+    with pytest.raises(GenerationTimeoutError):
+        c.generate(model='fixture', timeout_seconds=900)
+    assert len(calls) == 3
+
+
+def test_short_planning_deadline_and_requested_initial_limit_win(monkeypatch):
+    monkeypatch.setattr('fpga_agent.llm.time.monotonic', lambda: 0)
+    calls = []
+    c = DeadlineClient(SimpleNamespace(generate=lambda **kw: calls.append(kw)), deadline=25,
+                       first_call_timeout_seconds=90)
+    c.generate(model='fixture', timeout_seconds=10)
+    assert calls[0]['timeout_seconds'] == 10
 
 
 @pytest.mark.parametrize('issue,status,expected', [

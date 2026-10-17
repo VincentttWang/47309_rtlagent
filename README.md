@@ -10,7 +10,7 @@
 [![AMD ROCm](https://img.shields.io/badge/Platform-AMD%20Radeon%20Cloud%20(32GB%20GPU)-ED1C24.svg?logo=amd&logoColor=white)](https://developer.amd.com.cn/radeon/)
 [![Model](https://img.shields.io/badge/Model-openai%2Fgpt--oss--20b%20(MXFP4)-blue.svg)](https://huggingface.co/openai/gpt-oss-20b)
 [![Vivado 2026.1](https://img.shields.io/badge/EDA-AMD%20Vivado%202026.1-FF6B00.svg)](https://www.xilinx.com/)
-[![Official Alignment](https://img.shields.io/badge/Official%20Commit-9df1767-brightgreen.svg)](docs/rtlagent2026_official/)
+[![Official Alignment](https://img.shields.io/badge/Official%20Commit-f7a8bd4-brightgreen.svg)](docs/rtlagent2026_official/)
 
 </div>
 
@@ -73,7 +73,7 @@ flowchart TD
 ### 4. AMD 32GB 单卡常驻与 `/workspace` 永久卷体系
 - **显存精算**：`openai/gpt-oss-20b` (MXFP4) 权重仅占 ~13GB，在 32GB 显存红线内留足 KV Cache 预算；
 - **PVC 永久存储**：模型权重持久化存储于 `/workspace/models/gpt-oss-20b`，开机免重复下载；
-- **EDA 临时盘加速**：仿真临时文件强制落在本地高速盘 `/tmp/eda`，避免 NFS 网络卷高频 IO 抖动。
+- **EDA 临时盘**：默认使用本地盘 `/var/tmp/eda`，避免占满4GB的`/tmp`内存盘。
 
 ### 5. 128 核高规格 8 进程并行极速评测
 - 评测器独立沙箱（`judge_{task_id}_{pid}`）物理隔离；
@@ -86,7 +86,7 @@ flowchart TD
 ```
 FPGA_SocChina_2026/
 ├── run.sh                     # 官方评测单题入口 (智能体模式: 解题 -> 验证 -> 自修复)
-├── run_baseline.sh            # 官方评测单题入口 (基线直出模式: 与官方 commit 9df1767 严格一致)
+├── run_baseline.sh            # 官方基线原版入口，版本 f7a8bd4
 ├── baseline.py                # 官方基线求解器源码 (严格保真)
 ├── manifest.json              # 官方交付清单元数据 (模型/量化/端点/技能规范)
 ├── REPORT.md                  # 官方技术报告规范开发稿 (12节完整框架)
@@ -179,7 +179,7 @@ curl -s http://127.0.0.1:8000/v1/models | jq .
 # -------------------------------------------------------------
 # 场景 1：Baseline 一键批量生成全量 145 题 + 8 进程并发判级 (极速 10~15 分钟)
 # -------------------------------------------------------------
-python3 scripts/bench.py --mode baseline --all --grade --workers 8
+python3 scripts/bench.py --mode baseline --all --grade --workers 3
 
 # -------------------------------------------------------------
 # 场景 2：Agent 单题生成 + 立即官方 Vivado 判级 (例如验证第 38 题)
@@ -190,7 +190,7 @@ python3 scripts/bench.py --mode agent --task 38 --grade
 # -------------------------------------------------------------
 # 场景 3：Agent 批量生成 + 边生成边流式实时判级 (Stream Grading)
 # -------------------------------------------------------------
-python3 scripts/bench.py --mode agent --all --grade --stream --workers 8
+python3 scripts/bench.py --mode agent --all --grade --stream --workers 3
 
 # -------------------------------------------------------------
 # 场景 4：指定特定区间题目评测 (例如测试前 20 题)
@@ -200,12 +200,12 @@ python3 scripts/bench.py --mode agent --range 1-20 --grade
 # -------------------------------------------------------------
 # 场景 5：仅对已有求解目录评测判级 (不重新调用大模型，生成报告)
 # -------------------------------------------------------------
-python3 scripts/bench.py --grade-only runs/baseline_all --workers 8 --report
+python3 scripts/bench.py --grade-only runs/baseline_all --workers 4 --report
 
 # -------------------------------------------------------------
 # 场景 6：全自动无人值守闭环 (自动等待/跑完 Baseline -> 接力跑 Agent -> 导出终局报告)
 # -------------------------------------------------------------
-nohup python3 scripts/bench.py --mode auto --workers 8 > /tmp/bench_auto.log 2>&1 &
+nohup python3 scripts/bench.py --mode auto --workers 3 > /var/tmp/bench_auto.log 2>&1 &
 tail -f /tmp/bench_auto.log
 ```
 
@@ -221,7 +221,9 @@ git push origin main
 
 ## 📊 评测分级与计分规则
 
-评测严格依据官方最新口径（Commit `9df1767`）执行：
+当前配置依据官方`f7a8bd4`：单题900秒、服务上下文24576、Agent与baseline统一low思考。
+原版baseline输出上限16384、请求超时840秒；新配置需在云端重启推理服务并实测显存。
+旧版实验仅作历史开发记录，不能沿用为新配置增益结果。评分分级如下：
 
 | 等级 | 判定标准 | 达成条件 | 得分系数 |
 | :---: | :--- | :--- | :---: |

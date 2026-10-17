@@ -11,6 +11,7 @@ import time
 
 from fpga_agent.behavior_coverage import canonical_public_quote
 from fpga_agent.sampled_relations import RELATION_SANITY
+from fpga_agent.semantic_contract import MODULE_SCOPE_GUIDANCE
 
 
 SCENARIO_SYSTEM = """Derive concise tests from ONLY the public specification.
@@ -28,7 +29,10 @@ WITHOUT advancing the clock; cycles=0. Never drive clock yourself.
 For an interface without a clock, omit phase/cycles: the framework supplies
 settled/0. With a clock, phase is required; cycles may be omitted (edge=1,
 settled=0). These are driver scheduling fields, not DUT behavior.
-Use only unsigned integers as values, no expressions, code, X/Z or DUT reads.
+Values are fixed-width bit patterns: use integers or strings like 0x2a,
+0b1010 or 8'h2a. A negative integer within the signed width is encoded as
+two's complement; this does not decide whether the operation is signed.
+No arithmetic expressions, code, X/Z or DUT reads.
 Unspecified state/output means omit that expectation, NOT initialize it to zero.
 Establish state via PUBLIC inputs before asserting expectations. An empty expect
 object permits setup. Do not assert a value for unspecified simultaneous controls.
@@ -37,14 +41,15 @@ trace, 128 total edges. Prefer ONE short, discriminating trace; do not expand
 loops into many rows. cycles>1 checks only the last edge, not each intermediate
 edge. Include a non-palindromic complete transaction when testing transfer order.
 No reference solution, DUT RTL or old reviewer expectation is supplied.
-""" + RELATION_SANITY
+""" + RELATION_SANITY + MODULE_SCOPE_GUIDANCE
 
 
 def scenario_support(contract):
     if (not contract.ports or not any(p.direction=='output' for p in contract.ports)
             or not re.fullmatch(r'[A-Za-z_]\w*',contract.design_top)
-            or any(p.direction=='inout' or not p.width_known or not p.canonical_indexing or p.signed
-                   or p.width>256 or not re.fullmatch(r'[A-Za-z_]\w*',p.name) for p in contract.ports)):
+            or any(p.direction=='inout' or not p.width_known
+                   or (p.packed_range is not None and not re.fullmatch(r'\[\s*-?\d+\s*:\s*-?\d+\s*\]',p.packed_range))
+                   or not 1<=p.width<=4096 or not re.fullmatch(r'[A-Za-z_]\w*',p.name) for p in contract.ports)):
         return False, 'unsupported or ambiguous public interface'
     if len(contract.clock_ports)>1 or (contract.clock_ports and contract.clock_edge not in ('posedge','negedge')):
         return False, 'multiple or unspecified sampling clocks'
@@ -54,13 +59,31 @@ def scenario_support(contract):
 
 
 def normalize_scenarios(value, contract):
-    """Only canonicalize neutral scheduling; never change stimuli/oracles."""
+    """Canonicalize neutral containers/scheduling; never change stimuli/oracles."""
     value=copy.deepcopy(value);changes=[]
     if not isinstance(value,dict) or not isinstance(value.get('traces'),list):return value,changes
+    value.setdefault('limitations',[])
+    widths={p.name:p.width for p in contract.ports}
     for i,trace in enumerate(value['traces']):
         if not isinstance(trace,dict) or not isinstance(trace.get('steps'),list):continue
+        trace.setdefault('name',f'trace_{i}')
         for j,step in enumerate(trace['steps']):
             if not isinstance(step,dict):continue
+            # A setup step can omit checks; this asserts NO output value. Do
+            # not fill missing drives, clock phases or expectation evidence.
+            if 'expect' not in step:
+                step['expect']={}
+                changes.append(dict(trace=i,step=j,field='expect',after={},reason='no_assertion'))
+            if not step.get('expect') and 'spec_quote' not in step:
+                step['spec_quote']=''
+            for field in ('inputs','expect'):
+                if not isinstance(step.get(field),dict):continue
+                for name,number in step[field].items():
+                    if name not in widths:continue
+                    converted=bit_pattern(number,widths[name])
+                    if converted is not None and (type(number) is not int or number!=converted):
+                        step[field][name]=converted
+                        changes.append(dict(trace=i,step=j,field=field,port=name,before=number,after=converted))
             before={k:step[k] for k in ('phase','cycles') if k in step}
             if not contract.clock_ports:
                 step.setdefault('phase','settled')
@@ -73,6 +96,58 @@ def normalize_scenarios(value, contract):
             after={k:step[k] for k in ('phase','cycles') if k in step}
             if before!=after:changes.append(dict(trace=i,step=j,before=before,after=after))
     return value,changes
+
+
+def bit_pattern(value,width):
+    """Encode a public port value without truncation, eval, or behavior inference."""
+    if type(value) is int:
+        return value % (1<<width) if -(1<<(width-1))<=value<(1<<width) else None
+    if not isinstance(value,str):return None
+    match=re.fullmatch(r"(?:(\d+)'([bBhHdD])([0-9a-fA-F_]+)|(0[xX][0-9a-fA-F_]+|0[bB][01_]+))",value.strip())
+    if not match:return None
+    if match[1] and int(match[1])!=width:return None
+    try:
+        number=int(match[3].replace('_',''),{'b':2,'h':16,'d':10}[match[2].lower()]) if match[1] else int(match[4].replace('_',''),0)
+    except ValueError:return None
+    return number if 0<=number<(1<<width) else None
+
+
+def repair_scenario_metadata(value, payload, prompt):
+    """Atomic metadata-only recovery; never replace a stimulus, oracle or schedule."""
+    if not isinstance(payload,dict) or set(payload)!={'updates'} or not isinstance(payload['updates'],list) or not 1<=len(payload['updates'])<=12:
+        raise ValueError('require 1..12 metadata updates')
+    updated=copy.deepcopy(value);seen=set();deletions=[]
+    for row in payload['updates']:
+        if not isinstance(row,dict) or not isinstance(row.get('path'),list):
+            raise ValueError('invalid metadata update')
+        path=row['path']
+        if any(type(p) not in (str,int) for p in path):raise ValueError('invalid path')
+        key=tuple(path)
+        if key in seen:raise ValueError('duplicate path')
+        seen.add(key)
+        if (len(path)==2 and path[0]=='traces' and type(path[1]) is int
+                and set(row)=={'path','delete'} and row['delete'] is True):
+            i=path[1]
+            if not 0<=i<len(updated['traces']) or isinstance(updated['traces'][i],(dict,list)):
+                raise ValueError('cannot delete an actual trace')
+            deletions.append(i);continue
+        if set(row)!={'path','value'}:raise ValueError('invalid metadata value')
+        if path==['limitations']:
+            if not isinstance(row['value'],list) or any(not isinstance(x,str) for x in row['value']):
+                raise ValueError('invalid limitations')
+            updated['limitations']=row['value'];continue
+        if (len(path)==5 and path[0]=='traces' and type(path[1]) is int
+                and path[2]=='steps' and type(path[3]) is int and path[4]=='spec_quote'
+                and isinstance(row['value'],str)):
+            if path[1]<0 or path[3]<0:raise ValueError('negative index')
+            step=updated['traces'][path[1]]['steps'][path[3]]
+            if canonical_public_quote(step.get('spec_quote',''),prompt):
+                raise ValueError('already grounded evidence must be preserved')
+            if not canonical_public_quote(row['value'],prompt):raise ValueError('replacement evidence is not public text')
+            step['spec_quote']=row['value'];continue
+        raise ValueError('only evidence/limitations and invalid scalar traces may be repaired')
+    for i in sorted(deletions,reverse=True):del updated['traces'][i]
+    return updated
 
 
 def validate_scenarios(value, contract, prompt):
@@ -116,7 +191,7 @@ def validate_scenarios(value, contract, prompt):
                     errors.append(f'trace {index} step {j}: missing public expectation evidence')
     if not checks:errors.append('at least one concrete expected output is required')
     if edges>128:errors.append('too many sampling edges')
-    if len(json.dumps(value))>12000:errors.append('scenario representation too large')
+    if len(json.dumps(value))>48000:errors.append('scenario representation too large')
     return errors
 
 
@@ -140,7 +215,9 @@ def render_scenarios(value, contract):
         return result
     for i,trace in enumerate(value['traces']):
         text.append(f'module fpga_agent_case_{i}(output logic {done});')
-        text.extend(f'logic '+(f'[{p.width-1}:0] ' if p.width>1 else '')+p.name+';' for p in contract.ports)
+        text.extend('logic '+('signed ' if p.signed else '')+
+                    ((p.packed_range or f'[{p.width-1}:0]')+' ' if p.width>1 or p.packed_range else '')+p.name+';'
+                    for p in contract.ports)
         text.append(contract.design_top+' dut('+','.join(f'.{p.name}({p.name})' for p in contract.ports)+');')
         text.append(f'integer {cycle};')
         text.extend(['initial begin',f'{done}=0;'])
@@ -170,7 +247,8 @@ def compile_test_driver(*,source,contract,tools,run_dir,timeout_seconds):
     from fpga_agent.vivado import _stage_result
     run_dir.mkdir(parents=True,exist_ok=True)
     stub=run_dir/'interface_only_stub.sv';test=run_dir/'driver.sv'
-    ports=','.join(p.direction+' wire '+(f'[{p.width-1}:0] ' if p.width>1 else '')+p.name for p in contract.ports)
+    ports=','.join(p.direction+' wire '+('signed ' if p.signed else '')+
+                  ((p.packed_range or f'[{p.width-1}:0]')+' ' if p.width>1 or p.packed_range else '')+p.name for p in contract.ports)
     stub.write_text('module '+contract.design_top+'('+ports+'); endmodule\n',encoding='utf-8')
     test.write_text(source,encoding='utf-8')
     result=_stage_result('test_syntax',[str(tools.xvlog),'--sv',str(stub.resolve()),str(test.resolve())],
@@ -186,21 +264,30 @@ def expectation_questions(value):
             for i,trace in enumerate(value['traces'])]
 
 
-def adjudication_agrees(payload,value):
-    if not isinstance(payload,dict) or not isinstance(payload.get('answers'),list):return False
-    expected={(i,j,name):number for i,t in enumerate(value['traces']) for j,s in enumerate(t['steps']) for name,number in s['expect'].items()}
-    answers={}
+def independent_scenarios(payload,value,contract,prompt):
+    """New advisory test from independent answers; never overwrite the old oracle."""
+    if not isinstance(payload,dict) or set(payload)!={'answers'} or not isinstance(payload.get('answers'),list):return None
+    required={(i,j,name) for i,t in enumerate(value['traces']) for j,s in enumerate(t['steps']) for name in s['expect']}
+    rows={};widths={p.name:p.width for p in contract.ports if p.direction=='output'}
+    new=copy.deepcopy(value)
     for row in payload['answers']:
-        if not isinstance(row,dict) or set(row)!={'trace','step','output','value'}:return False
-        if type(row['trace']) is not int or type(row['step']) is not int or type(row['value']) is not int:return False
-        if not isinstance(row['output'],str):return False
+        if not isinstance(row,dict) or set(row)!={'trace','step','output','value','spec_quote'}:return None
+        if type(row['trace']) is not int or type(row['step']) is not int or not isinstance(row['output'],str):return None
         key=(row['trace'],row['step'],row['output'])
-        if key in answers:return False
-        answers[key]=row['value']
-    return answers==expected
+        if key not in required or key in rows or not canonical_public_quote(row['spec_quote'],prompt):return None
+        number=bit_pattern(row['value'],widths[row['output']])
+        if number is None:return None
+        rows[key]=number
+        step=new['traces'][row['trace']]['steps'][row['step']]
+        step['expect'][row['output']]=number
+        # All answer clauses are recorded in the independent response. The
+        # rendered test uses the same public history, not DUT-derived values.
+        step['spec_quote']=row['spec_quote']
+    if set(rows)!=required or validate_scenarios(new,contract,prompt):return None
+    return new
 
 
-def generate_scenarios(*,task,contract,client,model,run_dir,max_tokens,timeout_seconds,seed,syntax_checker=None):
+def generate_scenarios(*,task,contract,client,model,run_dir,max_tokens,timeout_seconds,seed,syntax_checker=None,recovery_feedback=None):
     run_dir.mkdir(parents=True,exist_ok=True)
     deadline=time.monotonic()+timeout_seconds;attempts=[];result={'accepted':False,'reason':'scenario budget unavailable',
         'source':'model_public_scenarios','confidence':'advisory','repair_eligible':False,'testbench_file':None,
@@ -210,17 +297,29 @@ def generate_scenarios(*,task,contract,client,model,run_dir,max_tokens,timeout_s
             remaining=deadline-time.monotonic()
             if remaining<25:break
             prompt='PUBLIC SPECIFICATION:\n'+task.prompt
+            if recovery_feedback:
+                prompt+='\nACTUAL PUBLIC TEST DIAGNOSTIC (not evidence that DUT is wrong):\n'+str(recovery_feedback)[-4000:]
             if index:
-                prompt+='\nCURRENT SCENARIO REPRESENTATION:\n'+json.dumps(value)+'\nMECHANICAL ERRORS:\n'+json.dumps(errors)
-            response=client.generate(model=model,messages=[{'role':'system','content':SCENARIO_SYSTEM},
+                prompt+='\nCURRENT SCENARIO REPRESENTATION:\n'+json.dumps(value)+'\nMECHANICAL ERRORS:\n'+json.dumps(errors)+\
+                    '\nRepair only those representation fields. Preserve already-valid input patterns, expected values and evidence. Do not replace the scenario with a different test.'
+            metadata_repair=index and isinstance(value,dict) and isinstance(value.get('traces'),list)
+            system=SCENARIO_SYSTEM
+            if metadata_repair:
+                system=('Repair scenario metadata only. Return {"updates":[{"path":["traces",0,"steps",0,"spec_quote"],"value":"exact public excerpt"}]}.'
+                    ' Allowed paths: limitations (list of strings), traces/i/steps/j/spec_quote (string).'
+                    ' To remove a stray non-object item in traces use {"path":["traces",i],"delete":true}.'
+                    ' Indices refer to the original representation; never delete a real trace.'
+                    ' Do not change inputs, expected values, timing, or replace the full test. Unsupported repairs return updates:[].')
+            response=client.generate(model=model,messages=[{'role':'system','content':system},
                 {'role':'user','content':prompt}],temperature=0,top_p=0.01,max_tokens=min(2048,max_tokens),
                 reasoning_effort='none',response_format={'type':'json_object'},stream=True,
                 timeout_seconds=min(35.0,remaining*0.55),seed=None if seed is None else seed+index)
             (run_dir/f'scenarios_{index+1}.response.txt').write_text(response.text,encoding='utf-8')
             try:
-                value,normalizations=normalize_scenarios(json.loads(response.text),contract)
+                parsed=json.loads(response.text)
+                value,normalizations=normalize_scenarios(repair_scenario_metadata(value,parsed,task.prompt) if metadata_repair else parsed,contract)
                 errors=validate_scenarios(value,contract,task.prompt)
-            except (ValueError,TypeError):value=None;errors=['one complete scenario JSON required']
+            except (ValueError,TypeError,IndexError,KeyError):value=None;errors=['complete scenario JSON or valid metadata repair required']
             if response.finish_reason in ('timeout','length'):errors=['incomplete scenario response']
             attempts.append({'attempt':index+1,'validation_errors':errors,
                              'scheduling_normalizations':normalizations if value is not None else []})
@@ -239,42 +338,44 @@ def generate_scenarios(*,task,contract,client,model,run_dir,max_tokens,timeout_s
             if syntax.get('status')!='passed':result['reason']='generated scenario driver syntax unavailable/failed';return result
         remaining=deadline-time.monotonic()
         if remaining<15:result['reason']='no scenario semantic-review budget';return result
+        # Replace the oracle-visible critic + disputed-only adjudication with
+        # ONE blind public derivation. Same-model agreement remains advisory.
         response=client.generate(model=model,messages=[{'role':'system','content':
-            'Review MODEL-AUTHORED stimuli and expected values against ONLY the public spec. The framework owns '
-            'drive/edge/NBA-settled scheduling as documented in the scenario schema. '
-            'Return JSON {"accepted":true,"issues":[]} or {"accepted":false,"issues":['
-            '{"spec_quote":"exact public clause","explanation":"concrete distinguishing trace/value defect"}]}. '
-            'Do not invent initial state or reinterpret transfer order as physical insertion index. '+RELATION_SANITY},
-            {'role':'user','content':'PUBLIC SPECIFICATION:\n'+task.prompt+'\nSCENARIO SCHEMA:\n'+SCENARIO_SYSTEM+
-                '\nMODEL SCENARIOS:\n'+json.dumps(value)}],temperature=0,top_p=0.01,max_tokens=1024,
-            reasoning_effort='none',response_format={'type':'json_object'},stream=True,
-            timeout_seconds=min(25.0,remaining*0.6),seed=None if seed is None else seed+104729)
-        (run_dir/'scenario_review.txt').write_text(response.text,encoding='utf-8')
-        try:verdict=json.loads(response.text)
-        except (ValueError,TypeError):verdict={}
-        if not isinstance(verdict,dict):verdict={}
-        issues=verdict.get('issues')
-        clean=(response.finish_reason not in ('timeout','length') and verdict.get('accepted') is True and issues==[])
-        if not clean:
-            # An objection does not edit or delete the proposed expectation.
-            result['review_disputed']=True;remaining=deadline-time.monotonic()
-            if remaining<15:result['reason']='scenario semantic review disputed/unavailable';return result
-            response=client.generate(model=model,messages=[{'role':'system','content':
                 'Independently derive the requested settled output values from ONLY the public specification '
                 'and input histories. Initial hardware state is UNKNOWN. Return JSON '
-                '{"answers":[{"trace":0,"step":0,"output":"public name","value":0}]} '
+                '{"answers":[{"trace":0,"step":0,"output":"public name","value":0,"spec_quote":"exact public clause supporting this value"}]} '
                 'with exactly one answer per requested output/step. Return answers:[] if unknown. '
                 'phase=edge checks after the LAST of cycles active edges with NBA settled; '
                 'phase=settled drives then checks without any clock edge. '
-                'No previous expected values, critic or DUT is supplied. '+RELATION_SANITY},
+                'No previous expected values, critic or DUT is supplied. '+RELATION_SANITY+MODULE_SCOPE_GUIDANCE},
                 {'role':'user','content':'PUBLIC SPECIFICATION:\n'+task.prompt+'\nINPUT HISTORIES AND QUESTIONS:\n'+
-                    json.dumps(expectation_questions(value))}],temperature=0,top_p=0.01,max_tokens=1024,
+                    json.dumps(expectation_questions(value))}],temperature=0,top_p=0.01,max_tokens=min(2048,max_tokens),
                 reasoning_effort='none',response_format={'type':'json_object'},stream=True,
-                timeout_seconds=min(25.0,remaining),seed=None if seed is None else seed+209759)
-            (run_dir/'independent_adjudication.txt').write_text(response.text,encoding='utf-8')
-            if response.finish_reason in ('timeout','length') or not adjudication_agrees(json.loads(response.text),value):
-                result['reason']='independent public expectations disagree or remain unknown; no expected values overwritten';return result
+                timeout_seconds=min(30.0,remaining),seed=None if seed is None else seed+209759)
+        (run_dir/'independent_adjudication.txt').write_text(response.text,encoding='utf-8')
+        payload=json.loads(response.text)
+        if response.finish_reason in ('timeout','length'):
+            result['reason']='independent public expectations remain unknown';return result
+        independent=independent_scenarios(payload,value,contract,task.prompt)
+        if independent is None:
+            result['reason']='independent public expectations incomplete or ungrounded; original test not authorized';return result
+        if all(a['expect']==b['expect'] for x,y in zip(independent['traces'],value['traces'])
+               for a,b in zip(x['steps'],y['steps'])):
             result['independent_adjudication_agrees']=True
+            result['oracle_source']='blind_public_agreement_advisory'
+        else:
+            result['review_disputed']=True
+            # Preserve the original oracle; a different derivation is advisory.
+            (run_dir/'independent_scenarios.json').write_text(json.dumps(independent,indent=2),encoding='utf-8')
+            path=run_dir/'independent_self_test.sv';source=render_scenarios(independent,contract)
+            path.write_text(source,encoding='utf-8')
+            if syntax_checker is not None:
+                remaining=deadline-time.monotonic()
+                if remaining<5:result['reason']='no independent scenario syntax budget';return result
+                syntax=syntax_checker(source,run_dir/'independent_syntax',min(10.0,remaining))
+                result['independent_syntax_check']=syntax
+                if syntax.get('status')!='passed':result['reason']='independent driver syntax unavailable/failed';return result
+            result['oracle_source']='independent_public_derivation'
         result.update(accepted=True,reason='accepted advisory public scenarios',testbench_file=str(path.resolve()))
     except (TimeoutError,ConnectionError,ValueError,TypeError,KeyError,OSError) as error:
         result['reason']='scenario generation/review unavailable: '+type(error).__name__

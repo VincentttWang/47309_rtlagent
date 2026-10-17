@@ -14,6 +14,33 @@ CODE_FENCE_PATTERN = re.compile(
     flags=re.IGNORECASE | re.DOTALL,
 )
 
+IMPLEMENTATION_COMPLETENESS = """
+Implement every required case. Do not use ellipses, TODOs, omitted cases or
+example-only branches in delivered RTL. Prefer a compact expression or bounded
+loop for regular repeated behavior rather than enumerating a large domain.
+Every enum value must fit its declared width and be unique. Procedural variable
+declarations must precede executable statements. On functional repair, preserve
+all previously established public requirements and fix the underlying relation,
+not only the one failing input. Recheck the affected domain and boundary cases.
+"""
+
+
+def rtl_completeness_issues(text: str, design_top: str) -> list[str]:
+    """Detect explicit incomplete output, without guessing its missing logic."""
+    source=extract_rtl(text)
+    comments=re.findall(r'//[^\n]*|/\*[\s\S]*?\*/',source)
+    issues=[]
+    for comment in comments:
+        body=re.sub(r'^//|^/\*|\*/$','',comment).strip()
+        if (re.fullmatch(r'(?:\.\.\.|…)+',body)
+                or re.search(r'\b(?:remaining|other|rest of)\b[^\n]{0,60}\b(?:omitted|not implemented)\b',body,re.I)
+                or re.match(r'TODO\s*:\s*(?:implement|complete)\b',body,re.I)):
+            issues.append('Explicit placeholder omits implementation: '+body[:120])
+    clean=re.sub(r'//[^\n]*|/\*[\s\S]*?\*/','',source)
+    if re.search(r'\bmodule\s+'+re.escape(design_top)+r'\b',clean) and not re.search(r'\bendmodule\b',clean):
+        issues.append('Required top module has no endmodule; response is incomplete.')
+    return issues
+
 
 @dataclass(frozen=True)
 class GenerationConfig:
@@ -27,6 +54,7 @@ class GenerationConfig:
     planning_effort: str = "none"
     planning_max_tokens: int = 192
     planning_timeout_seconds: float = 75.0
+    planning_initial_timeout_seconds: float = 90.0
     complexity_threshold: int = 2
     planning_format: str = "compact_json"
     read_routing: str = "script"

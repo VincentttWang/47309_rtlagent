@@ -25,7 +25,10 @@ fi
 # ==============================================================================
 # 2. 本地 Scratch 盘配置 (严禁在 /workspace NFS 盘上直接运行 Vivado)
 # ==============================================================================
-export EDA_TMP="/tmp/eda"
+export EDA_TMP="${EDA_TMP:-/var/tmp/eda}"
+export AGENT_TMP="${AGENT_TMP:-/var/tmp}"
+export SELFTEST_TMP="${SELFTEST_TMP:-/var/tmp}"
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-16}"
 mkdir -p "$EDA_TMP"
 chmod 777 "$EDA_TMP" 2>/dev/null || true
 
@@ -52,14 +55,14 @@ export PERSISTENT_MODEL_DIR="/workspace/models"
 # 官方发放的 Token，自测时可设为默认值
 export FPGACHINA_TOKEN="${FPGACHINA_TOKEN:-test_token_2026}"
 export TRACK="rtl"
-export FPGA_DEADLINE_S="${FPGA_DEADLINE_S:-360}"
+export FPGA_DEADLINE_S="${FPGA_DEADLINE_S:-900}"
 
 # ==============================================================================
 # 5. Agent 控制流与 Python 路径
 # ==============================================================================
 export PYTHONPATH="$ROOT/agent:${PYTHONPATH:-}"
 export AGENT_MAX_ROUNDS="4"
-export AGENT_MAX_TOKENS="4096"
+export AGENT_MAX_TOKENS="${AGENT_MAX_TOKENS:-${LLM_MAX_TOKENS:-4096}}"
 export PLANNING_MAX_TOKENS="4096"
 
 # 默认关闭 Agent 内部完整综合；独立最终评分仍正常综合。
@@ -67,6 +70,7 @@ export PLANNING_MAX_TOKENS="4096"
 export AGENT_SYNTHESIS="${AGENT_SYNTHESIS:-0}"
 
 # Vivado License 许可文件配置
-export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-/workspace/Xilinx.lic}"
+export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-2100@vivado-lic.fpgachina.svc.cluster.local}"
+export FLEXLM_TIMEOUT="${FLEXLM_TIMEOUT:-300000000}"
 
 echo "[*] 环境加载完毕: Vivado=$(which vivado 2>/dev/null || echo '未检测到，请确认镜像路径'), 模型后端=$LLM_BASE_URL, 临时盘=$EDA_TMP"

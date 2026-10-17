@@ -474,3 +474,97 @@ tests, never evidence that the DUT is wrong. No task-ID or arithmetic-answer rul
 was added. Local regressions cover preservation of a correct initial candidate,
 unavailable/invalid tests despite spare budget, evidence ties, valid functional
 repair, and neutral scheduling. Cloud jobs and source were not modified.
+
+### 2026-10-17: evidence ordering and representation recovery after run5
+
+Candidate ranking now uses contiguous PASSED tool stages, rather than the name
+of the attempted/failed stage. Static validation participates in structural
+progress. A shared structural scope uses the configured public task, interface,
+tool paths and verification settings; it no longer changes because one candidate
+failed before producing toolchain metadata. This allows a repaired compile or
+elaboration failure to advance even if the model test changed. Equal evidence
+still preserves the incumbent. Replaying saved run5 evaluations for 137, 140,
+146 and 150 now selects the structurally repaired candidate; this does not
+establish that those repaired candidates satisfy the full functional contract.
+
+Semantic IR validation resolves constant output bit/part selects against public
+index ranges, checks disjoint full coverage, deduplicates identical input rows,
+and recognizes public sampling clocks separately from data control conditions.
+Conflicting duplicates, invalid indices, uncovered bits and reset contradictions
+remain errors. Explicit wildcard rows are expanded losslessly for state-specific
+semantic review; an exact duplicate of the dedicated reset row is removed.
+The prior narrative-only wildcard prohibition was removed. State-card format or
+truncation failures now share the existing independent public-spec generation
+recovery used by compact JSON plans, within the same total deadline. Failed-card
+content and partial reasoning are not supplied to independent generation.
+Confirmed semantic objections and contract conflicts cannot use that fallback.
+
+Public test scenarios accept bounded fixed-width integer/hex/binary patterns,
+including width-checked two's-complement encoding, signed ports, constant public
+index ranges and widths through 4096 bits. The driver retains original public
+ranges. Missing nonbehavioral trace labels/limitations are supplied by the
+framework. Mechanical retry feedback asks for local representation repairs.
+No stimuli or expected behavior are inferred from these conversions.
+
+When independent public derivation disagrees with a rejected proposed oracle,
+complete answers with valid public clauses may produce a SEPARATE advisory
+scenario/test artifact. Original scenarios and expected values are retained.
+No additional model call is introduced for this handoff. Executed failure and
+the existing counterexample corroboration are still required before functional
+RTL repair; independent model values alone are not authoritative or a pass.
+Unknown, incomplete, ungrounded and out-of-width answers cannot be promoted.
+
+Generation and repair share concise completeness guidance for repeated logic,
+state encoding capacity, declaration placement and full affected-domain repair.
+Explicit omission placeholders and constant enum encoding errors receive static
+diagnostics; scripts never fill in missing behavior. Initial model-test work is
+deferred when static errors already require RTL correction. Existing bounded
+fallback handles explicit incomplete output, without replaying partial thoughts.
+
+Validation includes generic renamed/indexed/width-varied fixtures, preservation
+of real contract failures, same-config structural-key consistency, state-card
+format-only versus semantic-conflict routing, separate independent oracle
+artifacts, and failure repair regression. Six actual local Vivado integration
+checks passed, including wide signed vectors, noncanonical ranges and injected
+wrong designs. Selected legacy checks found two tests requiring superseded
+policies (prefer newest on ties; regenerate when tests are unknown); other
+selected checks passed. No live-model benchmark rerun, cloud upload, service
+restart, commit or push was performed. The 18 regressed tasks still require
+live-model verification, plus regression of the ten newly solved tasks.
+
+### 2026-10-17: official inference/budget configuration
+
+Pinned official reference documents and unmodified baseline to rtlagent2026
+f7a8bd465c2a820e006c7a00ecc7df468974635b. The official baseline SHA-256 is
+17aaa609d4dbd36a94d1390e39f769394448f8588f3ccdd2bd37db9e34ed05e2;
+max_tokens is 16384 and request timeout is 840 seconds. Both packaging paths
+verify those exact bytes. Its generation settings come from manifest.json.
+
+The same manifest now declares reasoning_effort=low. Every real Agent HTTP
+request uses these settings, including planner/reviewer/recovery calls that
+previously requested higher efforts. Requested and actual settings are recorded.
+Adaptive routing and bounded tool/retry policies still operate. low is not
+reasoning-off, and its quality effect versus the previous default-medium
+baseline must be measured; historical scores cannot be reused as current gain.
+
+The active official profile and development GPT profile use a 900-second total
+ceiling. Request deadlines and finalization reserves still bound individual
+tasks. Agent output remains independently bounded; it is not expanded to 16384.
+Service context defaults to 24576, with a startup guard against a baseline
+output-plus-prompt budget that cannot fit. Existing vLLM metadata reporting an
+old smaller context will not be accepted by the startup readiness check.
+Changing local source does not restart an already running cloud model server;
+the new context and 32GB peak VRAM need a cloud restart and measurement.
+
+EDA scratch defaults to /var/tmp/eda, helper scratch to /var/tmp, and OMP threads
+to 16. Explicit environment overrides remain supported. The upload command
+prints the new defaults explicitly to avoid inheriting old interactive-shell
+values. Streaming Agent grading defaults/caps at three workers, reserving one
+EDA slot for the solver; grade-only/baseline grading caps at four. No cloud jobs
+were modified. Baseline and Agent must be rerun in one controlled environment.
+
+Validation: 261 local tests passed (six opt-in EDA tests skipped in this run).
+Tests check actual HTTP payloads for all requested effort levels, official
+baseline constants/hash/settings, 900-second defaults and smaller deadlines,
+service context overrides and detection of an old server context. Source-only
+archive verification passed for 100 files and official-layout export passed.

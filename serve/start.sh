@@ -10,7 +10,12 @@ else
     export MODEL_NAME="${MODEL_NAME:-gpt-oss-20b}"
 fi
 export LLM_BASE_URL="${LLM_BASE_URL:-http://127.0.0.1:8000/v1}"
-export EDA_TMP="${EDA_TMP:-/tmp/eda}"
+export EDA_TMP="${EDA_TMP:-/var/tmp/eda}"
+export AGENT_TMP="${AGENT_TMP:-/var/tmp}"
+export SELFTEST_TMP="${SELFTEST_TMP:-/var/tmp}"
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-16}"
+export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-2100@vivado-lic.fpgachina.svc.cluster.local}"
+export FLEXLM_TIMEOUT="${FLEXLM_TIMEOUT:-300000000}"
 LOG_DIR="${SERVE_LOG_DIR:-/tmp/fpga-agent-serve}"
 mkdir -p "$LOG_DIR" "$EDA_TMP"
 # Serialize startup, but do not leave the lock descriptor with residents.
@@ -41,7 +46,7 @@ api_ready() {
 if ! model_ready; then
     # A live endpoint serving another model must not be silently reused.
     if curl -fsS --max-time 3 "$LLM_BASE_URL/models" >/dev/null 2>&1; then
-        echo "Inference endpoint is up but does not serve MODEL_NAME=$MODEL_NAME" >&2
+        echo "Inference endpoint is up but its model/context is incompatible; check MODEL_NAME and MAX_MODEL_LEN before restarting it." >&2
         exit 1
     fi
     setsid bash "$ROOT/serve/vllm.sh" >"$LOG_DIR/vllm.log" 2>&1 </dev/null 9>&- &

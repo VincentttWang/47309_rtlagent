@@ -60,6 +60,18 @@ def deterministic_cleanup(
 def evaluation_rank(evaluation: dict) -> int:
     if evaluation.get("passed"):
         return PROGRESS_RANK["synthesize"] + 1
+    if not evaluation.get("static_check", {}).get("passed", True):
+        return 0
+    stages = (evaluation.get("verification") or {}).get("stages", {})
+    if stages:
+        # highest_stage names the attempted stage, including failures. Only
+        # contiguous completed stages establish progress.
+        rank = PROGRESS_RANK["input"]
+        for stage in ("compile", "elaborate", "simulate", "synthesize"):
+            if stages.get(stage, {}).get("status") != "passed":
+                break
+            rank = PROGRESS_RANK[stage]
+        return rank
     failure = evaluation.get("failure") or {}
     failure_stage = failure.get("stage")
     if failure_stage in PROGRESS_RANK:
@@ -110,10 +122,25 @@ class CandidateRecord:
     comparison_reason: str = ""
 
 
+def structural_progress(evaluation: dict) -> int:
+    if not evaluation.get("static_check", {}).get("passed", True):
+        return 0
+    stages = (evaluation.get("verification") or {}).get("stages", {})
+    progress = 1
+    for stage in ("compile", "elaborate", "synthesize"):
+        if stages.get(stage, {}).get("status") != "passed":
+            break
+        progress += 1
+    return progress
+
+
 def prefer_candidate(new: CandidateRecord, old: CandidateRecord) -> tuple[bool, str]:
     if new.passed != old.passed:
         return new.passed, "completed_public_verification"
     same_suite = bool(new.verification_key and new.verification_key == old.verification_key)
+    same_structure = bool(new.structural_key and new.structural_key == old.structural_key)
+    if same_structure and new.structural_rank != old.structural_rank:
+        return new.structural_rank > old.structural_rank, "comparable_dut_structure_only"
     if same_suite:
         if new.rank != old.rank:
             return new.rank > old.rank, "same_suite_stage_progress"
@@ -123,9 +150,6 @@ def prefer_candidate(new: CandidateRecord, old: CandidateRecord) -> tuple[bool, 
         if new.mismatch_count is not None or old.mismatch_count is not None:
             return False, "incomparable_preserve_incumbent"
         return False, "same_suite_equal_preserve_incumbent"
-    if new.structural_key and new.structural_key == old.structural_key:
-        if new.structural_rank != old.structural_rank:
-            return new.structural_rank > old.structural_rank, "comparable_dut_structure_only"
     # Legacy records have no suite identity: stage advancement is retained, but
     # diagnostic counts/ratios and recency cannot establish functional progress.
     if not new.verification_key and not old.verification_key and new.rank != old.rank:
@@ -178,8 +202,7 @@ class CandidateLedger:
             wall_time_seconds=float(evaluation.get("wall_time_seconds", 0.0)),
             verification_key=evaluation.get("verification_key"),
             structural_key=evaluation.get("structural_key"),
-            structural_rank=sum((evaluation.get("verification") or {}).get("stages", {}).get(stage, {}).get("status") == "passed"
-                                for stage in ("compile", "elaborate", "synthesize")),
+            structural_rank=structural_progress(evaluation),
         )
         preferred, reason = (True, "first_candidate") if self.best_round is None else prefer_candidate(
             record, next(item for item in self.records if item.round_index == self.best_round))

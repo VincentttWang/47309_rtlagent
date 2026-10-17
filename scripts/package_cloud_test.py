@@ -32,7 +32,7 @@ def package(destination: Path, root: Path = ROOT) -> dict:
             data = data.replace(b"\r\n", b"\n")
         payloads[name] = data
     for name, digest in {
-        "baseline.py": "f2247cf375036af23d7ad2c2f485ff6d9c7fddee3fdedcd856bf4efc9d213d3f",
+        "baseline.py": "17aaa609d4dbd36a94d1390e39f769394448f8588f3ccdd2bd37db9e34ed05e2",
         "run_baseline.sh": "5c46c40d32c0cf4c4e1dc52ae12e60f8396a0deccafaa4e6f69d7316a3482e75",
     }.items():
         if hashlib.sha256(payloads[name]).hexdigest() != digest:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 import time
 from dataclasses import asdict, dataclass, replace
@@ -12,7 +13,7 @@ from fpga_agent.design_contract import (
     extract_design_contract,
     format_design_context,
 )
-from fpga_agent.generation import has_complete_top_module
+from fpga_agent.generation import has_complete_top_module, IMPLEMENTATION_COMPLETENESS, rtl_completeness_issues
 from fpga_agent.llm import OpenAICompatibleClient, reasoning_request_policy, DeadlineClient
 from fpga_agent.public_boundaries import public_boundary_review, format_public_boundary_review
 from fpga_agent.plan_quality import PlanIssue, evaluate_plan
@@ -29,6 +30,7 @@ from fpga_agent.semantic_contract import (
     parse_semantic_plan,
 )
 from fpga_agent.semantic_ir import format_validated_semantic_ir
+from fpga_agent.rtl_edits import InvalidRepairEdit, apply_rtl_edit
 
 
 REPAIR_SYSTEM_PROMPT = """You repair synthesizable SystemVerilog RTL.
@@ -53,7 +55,7 @@ The public specification and its explicit event-priority rules override any
 earlier plan. Check that a lower-priority assignment cannot overwrite a
 higher-priority transition later in the same combinational block.
 The result must compile, simulate, and synthesize in Vivado.
-"""
+""" + IMPLEMENTATION_COMPLETENESS
 
 REGENERATION_SYSTEM_PROMPT = """Generate a fresh synthesizable SystemVerilog implementation from the public specification.
 Do not patch, imitate, or reconstruct the rejected RTL. Re-derive the behavior
@@ -64,7 +66,7 @@ cases that apply. Every signal must have one driver, loop bounds must stay withi
 declared ranges, and procedural declarations must precede executable statements.
 Return only one complete module with no testbench, reference module, Markdown
 fence, or explanation.
-"""
+""" + IMPLEMENTATION_COMPLETENESS
 
 REPAIR_PLANNING_SYSTEM_PROMPT = """Produce a concise repair plan for synthesizable SystemVerilog RTL.
 Identify the concrete cause of the supplied failure. Check drivers, assignments,
@@ -159,6 +161,7 @@ class RepairModelConfig:
     planning_effort: str = "none"
     planning_max_tokens: int = 192
     planning_timeout_seconds: float = 75.0
+    planning_initial_timeout_seconds: float = 90.0
     complexity_threshold: int = 2
 
 
@@ -186,6 +189,10 @@ class LLMRepairProvider:
             directory_name += f"_retry_{request.retry_index:02d}"
         round_dir = self.artifact_dir / directory_name
         round_dir.mkdir(parents=True, exist_ok=True)
+        if (request.repair_protocol == "diagnostic_edit" or
+                not request.regenerate_from_spec and request.failure.get("category") in
+                {"compile_error", "elaboration_error"}):
+            return self._repair_diagnostic_edit(request, round_dir)
         design_contract = extract_design_contract(
             request.task.prompt, design_top=request.task.design_top
         )
@@ -268,7 +275,8 @@ class LLMRepairProvider:
         request_started = time.monotonic()
         plan_budget = planning_time_budget(request_timeout, request_timeout, self.config.planning_timeout_seconds)
         plan_deadline = request_started + plan_budget
-        planning_client = DeadlineClient(self.client, plan_deadline)
+        planning_client = DeadlineClient(self.client, plan_deadline,
+            first_call_timeout_seconds=self.config.planning_initial_timeout_seconds)
         native_r1 = (
             reasoning_request_policy(self.config.model, "none")["mode"]
             == "native_r1_reasoning"
@@ -566,7 +574,7 @@ class LLMRepairProvider:
         fallback_metadata: dict | None = None
         if not has_complete_top_module(
             primary_response.text, request.task.design_top
-        ):
+        ) or rtl_completeness_issues(primary_response.text,request.task.design_top):
             (round_dir / "response_primary_raw.txt").write_text(
                 primary_response.text, encoding="utf-8"
             )
@@ -577,13 +585,7 @@ class LLMRepairProvider:
             elapsed = time.monotonic() - request_started
             fallback_timeout = max(0.0, request_timeout - elapsed)
             if fallback_timeout > 1.0:
-                partial_analysis = (primary_response.reasoning or "").strip()[-6000:]
                 fallback_prompt = user_prompt
-                if partial_analysis:
-                    fallback_prompt += (
-                        "\n\nPARTIAL ANALYSIS FROM THE PREVIOUS ATTEMPT:\n"
-                        + partial_analysis
-                    )
                 fallback_prompt += (
                     "\n\nThe previous code-generation attempt did not emit a complete module. "
                     "Do not think further. Return only one complete corrected "
@@ -662,6 +664,80 @@ class LLMRepairProvider:
             encoding="utf-8",
         )
         return response.text
+
+    def _repair_diagnostic_edit(self, request: RepairRequest, round_dir: Path) -> str:
+        """Replace the old whole-file/extra-planning loop for compiler errors."""
+        source = request.candidate
+        base_hash = hashlib.sha256(source.encode()).hexdigest()
+        protocol = ('anchored_edits' if request.retry_index == 0 and request.failure_repetition <= 1
+                    else 'range_replacement')
+        shape = ({'schema_version': 1, 'base_sha256': base_hash,
+                  'edits': [{'old': 'exact unique source fragment', 'new': 'corrected source fragment'}]}
+                 if protocol == 'anchored_edits' else
+                 {'schema_version': 1, 'base_sha256': base_hash, 'replacement': {
+                     'start_line': 1, 'end_line': 1,
+                     'new': 'complete replacement lines'}})
+        system = ('Repair the supplied concrete RTL compiler/elaborator diagnostic using model-authored source edits. '
+            'Return ONLY one JSON object with this schema: ' + json.dumps(shape) + '\n'
+            'Copy base_sha256 exactly. Do not output a whole module outside JSON. '
+            'For edits, old must match exactly once and multiple edits must be disjoint in the original source. '
+            'For a range replacement, use 1-based inclusive line numbers; new replaces exactly those complete lines. '
+            'Do not repeat the old range: its contents are bound by base_sha256. '
+            'Make the smallest substantive correction; preserve public ports and unrelated behavior. '
+            'If a local attempt failed, reconstruct the complete affected statement/declaration/process block, '
+            'not the entire design merely to change its appearance. '
+            'A changed edit is NOT verified: the complete candidate will be checked and compiled again. '
+            + IMPLEMENTATION_COMPLETENESS)
+        numbered = '\n'.join(f'{i}: {line}' for i, line in enumerate(source.splitlines(), 1))
+        prompt = ('PUBLIC SPECIFICATION:\n' + request.task.prompt + '\nCURRENT SOURCE (verbatim):\n' + source
+            + '\nLINE NUMBER REFERENCE (numbers are NOT source text):\n' + numbered
+            + '\nSOURCE SHA256: ' + base_hash + '\nACTUAL DIAGNOSTIC:\n'
+            + json.dumps(request.failure, ensure_ascii=False)
+            + '\nSTATIC ISSUES:\n' + json.dumps(request.static_issues, ensure_ascii=False)
+            + '\nPENDING VERIFICATION OF EARLIER COMPILER FAILURE (not a current-source verdict):\n'
+            + json.dumps(request.pending_verification, ensure_ascii=False)
+            + '\nAn edit that removes a newly introduced error must not simply restore the original failing source. '
+              'Check declaration/use order, owners and the original causal statement together. '
+              'Historical line numbers refer to the origin source, not necessarily this edited source.'
+            + '\nAn edit representation failure is NOT a new DUT error. Retain the actual compiler diagnosis.')
+        (round_dir / 'candidate_before.sv').write_text(source, encoding='utf-8')
+        (round_dir / 'request.txt').write_text(system + '\n\n' + prompt, encoding='utf-8')
+        remaining = min(float(getattr(self.client, 'timeout_seconds', 300)),
+                        300 if request.remaining_seconds is None else max(0, request.remaining_seconds))
+        metadata = {'protocol': protocol, 'base_sha256': base_hash, 'applied': False,
+                    'verification': 'not_run', 'retry_index': request.retry_index,
+                    'pending_verification': request.pending_verification}
+        try:
+            if remaining <= 1:
+                raise TimeoutError('No remaining diagnostic-edit budget.')
+            response = self.client.generate(model=self.config.model,
+                messages=[{'role': 'system', 'content': system}, {'role': 'user', 'content': prompt}],
+                temperature=self.config.temperature, top_p=self.config.top_p,
+                max_tokens=self.config.max_tokens,
+                seed=None if self.config.seed is None else self.config.seed + request.round_index*100 + request.retry_index,
+                reasoning_effort=self.config.reasoning_effort, response_format={'type': 'json_object'},
+                timeout_seconds=min(90.0, remaining * 0.6))
+            (round_dir / 'response_raw.txt').write_text(response.text, encoding='utf-8')
+            metadata.update(finish_reason=response.finish_reason, usage=response.usage,
+                            elapsed_seconds=response.elapsed_seconds, request_policy=response.request_policy)
+            if response.finish_reason in ('length', 'timeout'):
+                raise InvalidRepairEdit('Incomplete edit response; no partial edit applied.')
+            changed = apply_rtl_edit(source, response.text, protocol=protocol)
+            if not has_complete_top_module(changed, request.task.design_top):
+                raise InvalidRepairEdit('Applied edit removes or truncates the required top module.')
+            (round_dir / 'candidate_after.sv').write_text(changed, encoding='utf-8')
+            metadata.update(applied=True, candidate_sha256=hashlib.sha256(changed.encode()).hexdigest())
+            return changed
+        except (ValueError, TimeoutError, OSError) as error:
+            metadata.update(error_type=type(error).__name__, error=str(error))
+            partial = getattr(error, 'partial_response', None)
+            if partial is not None:
+                (round_dir / 'response_partial.txt').write_text(partial.text, encoding='utf-8')
+                metadata['partial_finish_reason'] = partial.finish_reason
+            raise
+        finally:
+            (round_dir / 'edit_result.json').write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding='utf-8')
+            record('diagnostic_rtl_edit', **metadata)
 
 
 def _format_packing_observations(observations) -> str:

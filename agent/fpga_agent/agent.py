@@ -10,12 +10,13 @@ from fpga_agent.candidate_review import review_candidate
 from fpga_agent.counterexample_review import review_counterexample
 from fpga_agent.sampled_relations import RELATION_SANITY, sampled_assignments, audit_sampled_relations
 from fpga_agent.test_scenarios import compile_test_driver
+from fpga_agent.rtl_checks import check_candidate
 
 from fpga_agent.controller import ControllerConfig, run_controller
 from fpga_agent.design_contract import extract_design_contract, format_design_context
 from fpga_agent.public_boundaries import public_boundary_review, format_public_boundary_review
 from fpga_agent.fsm_table import extract_explicit_moore_table
-from fpga_agent.generation import GenerationConfig, extract_rtl, has_complete_top_module
+from fpga_agent.generation import GenerationConfig, extract_rtl, has_complete_top_module, IMPLEMENTATION_COMPLETENESS, rtl_completeness_issues
 from fpga_agent.knowledge import VivadoKnowledgeBase
 from fpga_agent.llm import GenerationResponse, GenerationTimeoutError, OpenAICompatibleClient, reasoning_request_policy, DeadlineClient
 from fpga_agent.models import VivadoTools
@@ -37,7 +38,6 @@ from fpga_agent.semantic_contract import (
 from fpga_agent.semantic_review import review_semantic_plan, unconfirmed_plan_can_continue, behavior_scenarios
 from fpga_agent.self_test import generate_public_self_test
 from fpga_agent.semantic_ir import (
-    SemanticIRIssue,
     format_semantic_card_plan,
     format_validated_semantic_ir,
     semantic_ir_schema_prompt,
@@ -54,7 +54,7 @@ verify old-state semantics and control priority; for arithmetic, verify widths
 and signedness. Do not mistake textual concatenation order for bit mapping.
 Return one complete implementation with no testbench, reference module, Markdown, or explanation.
 Prefer simple, standard constructs supported by Vivado.
-"""
+""" + IMPLEMENTATION_COMPLETENESS
 
 PLANNING_SYSTEM_PROMPT = """Produce a concise implementation plan for synthesizable SystemVerilog RTL.
 Analyze the exact port widths, combinational versus sequential behavior, state
@@ -216,37 +216,6 @@ def _build_compact_semantic_card(
             quality.write_json(quality_path)
             return None, None, quality.to_dict()
         validation = validate_semantic_ir(card, design_contract, semantic_contract)
-        if (
-            validation.accepted
-            and getattr(semantic_contract, "profile", None)
-            == "narrative_state_machine"
-        ):
-            wildcard_transitions = [
-                transition
-                for transition in (validation.ir or {}).get("transitions", [])
-                if isinstance(transition, dict) and transition.get("from") == "*"
-                and transition.get("to") != "hold"
-            ]
-            if wildcard_transitions:
-                validation.issues.append(
-                    SemanticIRIssue(
-                        "error",
-                        "semantic_card_wildcard_transition",
-                        "A simple narrative FSM card must enumerate concrete source states; "
-                        "do not use from='*' for state-dependent behavior.",
-                    )
-                )
-            elif validation.ir is not None:
-                # '*' -> hold is an identity transition, not an inferred
-                # destination. Expand it losslessly for state-specific review.
-                expanded = []
-                for transition in validation.ir.get("transitions", []):
-                    if transition.get("from") == "*" and transition.get("to") == "hold":
-                        expanded.extend({**transition, "from": state["id"], "to": state["id"]}
-                                        for state in validation.ir.get("states", []))
-                    else:
-                        expanded.append(transition)
-                validation.ir["transitions"] = expanded
         metadata = validation.to_dict()
         quality = PlanQualityResult(
             issues=[PlanIssue(issue.severity, issue.code, issue.message) for issue in validation.issues]
@@ -305,8 +274,6 @@ def _build_compact_semantic_card(
             planning_context
             + "\n\nREJECTED SEMANTIC CARD:\n"
             + (initial_card or "<empty>")
-            + "\n\nPARTIAL PUBLIC-SPEC ANALYSIS (may be incomplete; preserve only facts supported by the public specification):\n"
-            + (initial_response.reasoning or "<none>")[-6000:]
             + "\n\nVALIDATION ISSUES:\n"
             + issue_text
             + "\n\nReturn the corrected semantic card only."
@@ -668,9 +635,12 @@ def run_agent(
     plan_budget = planning_time_budget(controller_config.total_timeout_seconds,
                                       controller_config.total_timeout_seconds - elapsed_before_planning,
                                       generation_config.planning_timeout_seconds)
-    planning_client = DeadlineClient(client, time.monotonic() + plan_budget)
+    planning_client = DeadlineClient(client, time.monotonic() + plan_budget,
+        first_call_timeout_seconds=generation_config.planning_initial_timeout_seconds)
     trace_record("planning_policy", **effort_decision.to_dict(), planning_enabled=decision.enabled,
                  budget_seconds=plan_budget, reading_limit_seconds=60.0,
+                 initial_call_limit_seconds=min(plan_budget, generation_config.planning_initial_timeout_seconds),
+                 stage_deadline_shared_by_revision=True,
                  reserved_for_implementation_seconds=max(0.0, controller_config.total_timeout_seconds - elapsed_before_planning - plan_budget))
     planning_metadata: dict | None = None
     implementation_plan: str | None = None
@@ -786,7 +756,7 @@ def run_agent(
                     "stream_callback": persist_planning_stream,
                 }
                 try:
-                    planning_response = client.generate(**planning_request)
+                    planning_response = planning_client.generate(**planning_request)
                 except ConnectionError as transport_error:
                     remaining_for_retry = (
                         controller_config.total_timeout_seconds
@@ -807,7 +777,7 @@ def run_agent(
                         generation_config.planning_timeout_seconds,
                         remaining_for_retry,
                     )
-                    planning_response = client.generate(**planning_request)
+                    planning_response = planning_client.generate(**planning_request)
                     planning_transport_retry["succeeded"] = True
                     (initial_dir / "planning_transport_retry.json").write_text(
                         json.dumps(planning_transport_retry, ensure_ascii=False, indent=2),
@@ -905,7 +875,7 @@ def run_agent(
                             - elapsed_before_revision,
                         )
                         revision_response = revise_rejected_plan(
-                            client=client,
+                            client=planning_client,
                             model=generation_config.model,
                             public_context=planning_context,
                             rejected_plan=proposed_plan,
@@ -1018,7 +988,7 @@ def run_agent(
                             - elapsed_before_review,
                         )
                         review = review_semantic_plan(
-                            client=client,
+                            client=planning_client,
                             model=generation_config.model,
                             public_prompt=task.prompt,
                             semantic_contract=semantic_contract,
@@ -1068,7 +1038,7 @@ def run_agent(
                                 - elapsed_before_semantic_revision,
                             )
                             semantic_revision = revise_rejected_plan(
-                                client=client,
+                                client=planning_client,
                                 model=generation_config.model,
                                 public_context=planning_context,
                                 rejected_plan=rejected_semantic_plan,
@@ -1119,7 +1089,7 @@ def run_agent(
                                         - (time.monotonic() - started),
                                     )
                                     second_review = review_semantic_plan(
-                                        client=client,
+                                        client=planning_client,
                                         model=generation_config.model,
                                         public_prompt=task.prompt,
                                         semantic_contract=semantic_contract,
@@ -1201,7 +1171,7 @@ def run_agent(
                                 - (time.monotonic() - started),
                             )
                             ir_revision = revise_rejected_plan(
-                                client=client,
+                                client=planning_client,
                                 model=generation_config.model,
                                 public_context=planning_context,
                                 rejected_plan=implementation_plan,
@@ -1364,7 +1334,8 @@ def run_agent(
             planning_failure_reason = "semantic_planning_failed"
 
     independent_planning_recovery = bool(
-        planning_failure_reason == "compact_planning_failed" and format_only_failure(planning_metadata)
+        planning_failure_reason in {"compact_planning_failed", "semantic_card_rejected"}
+        and format_only_failure(planning_metadata)
         and generation_config.self_test_enabled
         and any(p.direction == "output" for p in design_contract.ports)
         and controller_config.total_timeout_seconds - (time.monotonic() - started) >= 60)
@@ -1484,7 +1455,7 @@ def run_agent(
     fallback_metadata: dict | None = None
     if not has_complete_top_module(
         primary_response.text, task.design_top
-    ):
+    ) or rtl_completeness_issues(primary_response.text, task.design_top):
         (initial_dir / "response_primary_raw.txt").write_text(
             primary_response.text, encoding="utf-8"
         )
@@ -1585,10 +1556,12 @@ def run_agent(
     remaining_before_self_test = (
         controller_config.total_timeout_seconds - elapsed_before_self_test
     )
+    initial_static=check_candidate(initial_candidate.read_text(encoding='utf-8'),prompt=task.prompt,design_top=task.design_top)
+    initial_static.write_json(initial_dir/'initial_static_check.json')
     # Audit observable updates while time is still available, not after a long
     # model test has exhausted the controller. Cache only this exact source.
     early_review_cache = {}
-    if (generation_config.self_test_enabled and remaining_before_self_test >= 90
+    if (generation_config.self_test_enabled and initial_static.passed and remaining_before_self_test >= 90
             and sampled_assignments(initial_candidate.read_text(encoding='utf-8'), design_contract)):
         source=initial_candidate.read_text(encoding='utf-8')
         early_budget=min(60.0, remaining_before_self_test*0.25)
@@ -1618,7 +1591,8 @@ def run_agent(
                          remaining_seconds=model_test_budget['remaining'],scope='initial_and_all_recovery_calls')
 
     early_conflict=any(r.get('status')=='grounded_model_conflict' for r in early_review_cache.values())
-    if generation_config.self_test_enabled and remaining_before_self_test > 5.0 and not early_conflict:
+    if (generation_config.self_test_enabled and initial_static.passed
+            and remaining_before_self_test > 5.0 and not early_conflict):
         self_test_dir = run_dir / "public_self_test"
         try:
             generated_self_test = budgeted_public_test(
@@ -1683,6 +1657,7 @@ def run_agent(
                 planning_effort=generation_config.planning_effort,
                 planning_max_tokens=generation_config.planning_max_tokens,
                 planning_timeout_seconds=generation_config.planning_timeout_seconds,
+                planning_initial_timeout_seconds=generation_config.planning_initial_timeout_seconds,
                 complexity_threshold=generation_config.complexity_threshold,
             ),
             artifact_dir=run_dir / "model_repairs",

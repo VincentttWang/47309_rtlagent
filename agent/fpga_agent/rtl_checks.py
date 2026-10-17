@@ -1247,6 +1247,31 @@ def check_candidate(
         expected_ports=expected_ports,
         declared_modules=modules,
     )
+    from fpga_agent.generation import rtl_completeness_issues
+    result.issues.extend(CheckIssue('error','incomplete_implementation',message)
+                         for message in rtl_completeness_issues(source,design_top))
+    # Check constant enum encodings only. Unsupported constant expressions are
+    # left to Vivado; no state meanings or transitions are generated here.
+    for enum in re.finditer(r'\benum\s+(?:(?:logic|bit|reg)\s+)?\[\s*(\d+)\s*:\s*(\d+)\s*\]\s*\{([^{}]+)\}',clean_source,re.S):
+        width=abs(int(enum[1])-int(enum[2]))+1
+        seen={};next_value=0
+        for item in enum[3].split(','):
+            entry=re.fullmatch(r"\s*([A-Za-z_]\w*)(?:\s*=\s*(\d+|\d+'[sS]?[bBoOdDhH][0-9a-fA-F_]+))?\s*",item)
+            if not entry:break
+            literal=entry[2]
+            try:
+                if literal and "'" in literal:
+                    size,digits=literal.split("'");digits=digits.lstrip('sS')
+                    number=int(digits[1:].replace('_',''),{'b':2,'o':8,'d':10,'h':16}[digits[0].lower()])
+                    if number>=2**int(size):
+                        result.issues.append(CheckIssue('error','enum_encoding_overflow',f'Enum {entry[1]} value {literal} is truncated by its literal width.'))
+                else:number=int(literal) if literal else next_value
+            except ValueError:break
+            if number>=2**width:
+                result.issues.append(CheckIssue('error','enum_encoding_overflow',f'Enum {entry[1]} value {number} does not fit its {width}-bit type.'))
+            if number in seen:
+                result.issues.append(CheckIssue('error','enum_duplicate_encoding',f'Enum {entry[1]} repeats encoding {number} already used by {seen[number]}.'))
+            seen[number]=entry[1];next_value=number+1
     # A replication is a complete concatenation item. A following comma
     # requires an enclosing concatenation, not a sibling inside its braces.
     # Narrow literal-count recognition avoids guessing arbitrary expressions.

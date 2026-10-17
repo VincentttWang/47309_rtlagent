@@ -233,10 +233,9 @@ def evaluate_public_candidate(
                 "whole_spec_coverage": "not_proven"}
     def fingerprint(value):
         return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
-    structural_basis = {"schema": 1, "prompt_sha256": hashlib.sha256(task.prompt.encode()).hexdigest(),
+    structural_basis = {"schema": 2, "prompt_sha256": hashlib.sha256(task.prompt.encode()).hexdigest(),
                         "top": task.design_top, "part": part, "clock_period_ns": clock_period_ns,
                         "tools": asdict(tools) if tools is not None else None,
-                        "toolchain": (evaluation.get("verification") or {}).get("toolchain"),
                         "compile_timeout": compile_timeout, "synthesis_timeout": synthesis_timeout,
                         "synthesis_policy": "delivery_gate" if defer_synthesis else "full"}
     evaluation["structural_key"] = fingerprint(structural_basis)

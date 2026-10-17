@@ -33,15 +33,16 @@ Write-Host "Uploaded and verified. No service restarted and no test launched."
 Write-Host "UPDATED_CODE_DIR=$remoteCode"
 Write-Host "Run only after the old generation AND grading jobs have finished:"
 $commands = @'
-(
+bash <<'BASH'
 set -e
 cd 'REMOTE_CODE'
+export FPGA_DEADLINE_S=900 EDA_TMP=/var/tmp/eda AGENT_TMP=/var/tmp SELFTEST_TMP=/var/tmp MAX_MODEL_LEN=24576
 source ./env.sh
 out="$(python3 -c 'from pathlib import Path; from scripts.bench import allocate_run_directory; print(allocate_run_directory(Path("runs")))')"
-nohup python3 -u scripts/bench.py --mode agent TASK_ARGUMENTS --grade --stream --workers 8 --tasks-dir /workspace/FPGA_SocChina_2026/tasks_veval --output-dir "$out" > "$out/pipeline.log" 2>&1 < /dev/null &
+nohup python3 -u scripts/bench.py --mode agent TASK_ARGUMENTS --grade --stream --workers 3 --tasks-dir /workspace/FPGA_SocChina_2026/tasks_veval --output-dir "$out" > "$out/pipeline.log" 2>&1 < /dev/null &
 echo "Run output: $out"
 tail -n 50 -f "$out/pipeline.log"
-)
+BASH
 '@
 Write-Host 'Results stay in this code directory under runs/run1, runs/run2, ...; old runs are never overwritten.'
 Write-Host ($commands.Replace('REMOTE_CODE', $remoteCode).Replace('TASK_ARGUMENTS', $taskArguments))

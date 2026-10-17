@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import copy
 from dataclasses import asdict, dataclass, field
 
 from fpga_agent.design_contract import DesignContract
@@ -49,7 +50,7 @@ def semantic_ir_schema_prompt() -> str:
  "outputs":[{"signal":"public_output","kind":"state_decode|combinational|registered|transition|datapath","latency_cycles":0,"asserted_in":["state_id"]}],
  "history":[{"id":"storage_id","captures":"condition","holds":"condition","restores":"condition"}],
  "reset":{"signal":"public_reset","active_value":0_or_1,"asynchronous":true_or_false,"state":"state_id"}}
-Use only public port names and states derived from the public specification. Cover every listed semantic input and output exactly once in inputs/outputs. Represent reset in the dedicated reset field, not as wildcard or duplicate normal transitions. Normal transitions apply when reset is inactive. Do not invent a reset state; derive it from public wording. Use reset:null when the public interface has no reset. Use an empty list only when that concept truly does not apply. Do not encode reference RTL, hidden tests, task IDs, or implementation-specific signal names."""
+Use only public port names and states derived from the public specification. Outputs may use a whole public port or disjoint constant bit/part selects covering that port's required bits. Sampling clocks are events, not data transition conditions. Represent reset in the dedicated reset field; do not duplicate it in normal transitions. Normal transitions apply when reset is inactive. Do not invent a reset state; derive it from public wording. Use reset:null when the public interface has no reset. Use an empty list only when that concept truly does not apply. Do not encode reference RTL, hidden tests, task IDs, or implementation-specific signal names."""
 
 
 def _balanced_json_object(text: str, start: int) -> str | None:
@@ -134,6 +135,77 @@ def _event_pair(value: object) -> tuple[str | None, int | None]:
     )
 
 
+def public_selection(signal, ports):
+    """Resolve a constant selection against original public indices, not width alone."""
+    if not isinstance(signal, str):
+        return None
+    match = re.fullmatch(r"([A-Za-z_]\w*)(?:\[\s*(-?\d+)\s*(?::\s*(-?\d+)\s*)?\])?", signal)
+    if not match or match[1] not in ports:
+        return None
+    port = ports[match[1]]
+    if not port.width_known:
+        return (port.name, None) if match[2] is None else None
+    bounds = re.fullmatch(r"\[\s*(-?\d+)\s*:\s*(-?\d+)\s*\]", port.packed_range or "")
+    left, right = (int(bounds[1]), int(bounds[2])) if bounds else (port.width-1, 0)
+    if match[2] is None:
+        return port.name, set(range(min(left,right),max(left,right)+1))
+    first, last = int(match[2]), int(match[3] or match[2])
+    if not min(left,right)<=min(first,last)<=max(first,last)<=max(left,right):
+        return None
+    if match[3] is not None and first!=last and (first>last)!=(left>right):
+        return None
+    return port.name, set(range(min(first,last),max(first,last)+1))
+
+
+def selection_coverage(names, required_names, ports):
+    """One range-aware coverage rule for input/output/condition selections."""
+    covered, unknown, duplicate = {}, [], []
+    for name in names:
+        selection = public_selection(name, ports)
+        if selection is None:
+            unknown.append(name)
+            continue
+        base, bits = selection
+        if base in covered and (bits is None or covered[base] is None or covered[base] & bits):
+            duplicate.append(name)
+        covered[base] = None if bits is None else (covered.get(base) or set()) | bits
+    missing = []
+    for name in required_names:
+        required = public_selection(name, ports)
+        if (required is None or required[0] not in covered or
+                required[1] is not None and covered[required[0]] is not None
+                and not required[1] <= covered[required[0]]):
+            missing.append(name)
+    return missing, duplicate, unknown
+
+
+def normalize_semantic_ir(ir):
+    """Lossless representation changes; behavior remains subject to semantic review."""
+    ir=copy.deepcopy(ir)
+    inputs=ir.get('inputs')
+    if isinstance(inputs,list):
+        unique=[]
+        for item in inputs:
+            if item not in unique: unique.append(item)
+        ir['inputs']=unique
+    reset=ir.get('reset');transitions=ir.get('transitions')
+    states=_objects(ir.get('states'))
+    if isinstance(transitions,list):
+        expanded=[]
+        for row in transitions:
+            if not isinstance(row,dict):expanded.append(row);continue
+            if row.get('from')=='*':
+                # A reset row exactly restating the dedicated reset is redundant.
+                if (isinstance(reset,dict) and row.get('to')==reset.get('state')
+                        and row.get('when')==[{'signal':reset.get('signal'),'value':reset.get('active_value')}]
+                        and not row.get('updates')):
+                    continue
+                expanded.extend({**row,'from':state['id']} for state in states if isinstance(state.get('id'),str))
+            else: expanded.append(row)
+        ir['transitions']=expanded
+    return ir
+
+
 def validate_semantic_ir(
     plan: str,
     design_contract: DesignContract,
@@ -144,6 +216,8 @@ def validate_semantic_ir(
     if not semantic_contract.enabled:
         return SemanticIRValidationResult(ir=None)
     ir = extract_semantic_ir(plan)
+    if ir is not None:
+        ir = normalize_semantic_ir(ir)
     result = SemanticIRValidationResult(ir=ir)
     if ir is None:
         _error(
@@ -156,13 +230,6 @@ def validate_semantic_ir(
     if ir.get("version") != 1:
         _error(result, "semantic_ir_version", "SEMANTIC_IR_JSON version must be 1.")
 
-    public_inputs = {
-        port.name for port in design_contract.ports if port.direction == "input"
-    }
-    public_outputs = {
-        port.name for port in design_contract.ports if port.direction == "output"
-    }
-
     states = _objects(ir.get("states"))
     state_ids = [item.get("id") for item in states if isinstance(item.get("id"), str)]
     if not state_ids:
@@ -173,9 +240,9 @@ def validate_semantic_ir(
 
     inputs = _objects(ir.get("inputs"))
     input_names = [item.get("signal") for item in inputs if isinstance(item.get("signal"), str)]
-    missing_inputs = sorted(set(semantic_contract.semantic_inputs) - set(input_names))
-    duplicate_inputs = sorted({name for name in input_names if input_names.count(name) > 1})
-    unknown_inputs = sorted(set(input_names) - public_inputs)
+    input_ports = {p.name: p for p in design_contract.ports if p.direction == 'input'}
+    missing_inputs, duplicate_inputs, unknown_inputs = selection_coverage(
+        input_names, semantic_contract.semantic_inputs, input_ports)
     if missing_inputs:
         _error(result, "semantic_ir_inputs_uncovered", "IR inputs omit: " + ", ".join(missing_inputs) + ".")
     if duplicate_inputs:
@@ -193,9 +260,9 @@ def validate_semantic_ir(
 
     outputs = _objects(ir.get("outputs"))
     output_names = [item.get("signal") for item in outputs if isinstance(item.get("signal"), str)]
-    missing_outputs = sorted(set(semantic_contract.semantic_outputs) - set(output_names))
-    duplicate_outputs = sorted({name for name in output_names if output_names.count(name) > 1})
-    unknown_outputs = sorted(set(output_names) - public_outputs)
+    output_ports={p.name:p for p in design_contract.ports if p.direction=='output'}
+    missing_outputs, duplicate_outputs, unknown_outputs = selection_coverage(
+        output_names, semantic_contract.semantic_outputs, output_ports)
     if missing_outputs:
         _error(result, "semantic_ir_outputs_uncovered", "IR outputs omit: " + ", ".join(missing_outputs) + ".")
     if duplicate_outputs:
@@ -235,7 +302,7 @@ def validate_semantic_ir(
         conditions = _objects(transition.get("when"))
         for condition in conditions:
             signal, level = _event_pair(condition)
-            if signal not in public_inputs:
+            if public_selection(signal, input_ports) is None:
                 _error(result, "semantic_ir_transition_input", f"Transition {index} uses non-public input {signal!r}.")
             if level is None:
                 _error(result, "semantic_ir_transition_level", f"Transition {index} requires a binary condition value.")
@@ -251,7 +318,7 @@ def validate_semantic_ir(
     for index, priority in enumerate(priorities):
         higher_signal, higher_value = _event_pair(priority.get("higher"))
         lower_signal, lower_value = _event_pair(priority.get("lower"))
-        if higher_signal not in public_inputs or lower_signal not in public_inputs:
+        if public_selection(higher_signal, input_ports) is None or public_selection(lower_signal, input_ports) is None:
             _error(result, "semantic_ir_priority_input", f"Priority {index} must use public input ports.")
         if higher_value is None or lower_value is None:
             _error(result, "semantic_ir_priority_level", f"Priority {index} must preserve binary event levels.")
@@ -266,12 +333,13 @@ def validate_semantic_ir(
         # A reset is represented by the dedicated IR reset field. Requiring
         # it again in ordinary transitions would reject correct async resets.
         event_signals.add(reset["signal"])
+    event_signals.update(design_contract.clock_ports)
     uncovered_controls = sorted(
         item.get("signal")
         for item in inputs
         if item.get("role") in {"event", "control"}
         and isinstance(item.get("signal"), str)
-        and item.get("signal") not in event_signals
+        and selection_coverage(event_signals, [item.get("signal")], input_ports)[0]
     )
     if uncovered_controls:
         _error(

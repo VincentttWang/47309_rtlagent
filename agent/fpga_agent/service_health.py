@@ -23,7 +23,11 @@ def ready(kind: str) -> bool:
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=3) as response:
             data = json.load(response)
         if kind == "model":
-            return model in [row.get("id") for row in data.get("data", []) if isinstance(row, dict)]
+            from fpga_agent.provenance import selected_service_profile
+            required=int(os.environ.get('MAX_MODEL_LEN',selected_service_profile(os.environ)['service']['max_model_len']))
+            return any(row.get('id')==model and
+                       (row.get('max_model_len') is None or int(row['max_model_len'])>=required)
+                       for row in data.get('data',[]) if isinstance(row,dict))
         return data.get("ready") is True and data.get("track") == "rtl" and data.get("model") == model
     except (OSError, ValueError, TypeError, AttributeError):
         return False

@@ -25,6 +25,12 @@ def memory_utilization(environ, total_bytes: int) -> str:
 def service_command(environ, *, total_bytes: int | None = None) -> list[str]:
     profile = selected_service_profile(environ)
     service = profile["service"]
+    context_length=int(environ.get("MAX_MODEL_LEN",str(service['max_model_len'])))
+    manifest=json.loads((Path(__file__).resolve().parents[2]/'manifest.json').read_text(encoding='utf-8'))
+    context=manifest['context']
+    required=context['baseline_max_output_tokens']+context['prompt_reserve_tokens']
+    if context_length<required:
+        raise ValueError(f'Model context {context_length} cannot fit baseline output plus prompt reserve ({required})')
     model_dir = environ.get("MODEL_DIR", "/workspace/models/" + profile["model"]["served_name"])
     memory = memory_utilization(environ, total_bytes) if total_bytes is not None else environ.get("GPU_MEMORY_UTILIZATION")
     if not model_dir or not memory:
@@ -40,7 +46,7 @@ def service_command(environ, *, total_bytes: int | None = None) -> list[str]:
             "--host", "127.0.0.1", "--port", environ.get("PORT", "8000"),
             "--dtype", service["dtype"], "--quantization", service["quantization"],
             "--reasoning-parser", service["reasoning_parser"],
-            "--max-model-len", environ.get("MAX_MODEL_LEN", str(service["max_model_len"])),
+            "--max-model-len", str(context_length),
             "--max-num-seqs", str(service["max_num_seqs"]), "--gpu-memory-utilization", memory,
             "--enforce-eager"]
     if "enable_thinking" in service:

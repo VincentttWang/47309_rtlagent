@@ -12,7 +12,10 @@ COPY run.sh run_baseline.sh baseline.py manifest.json REPORT.md ./
 ENV PYTHONPATH=/opt/agent/agent \
     MODEL_NAME=gpt-oss-20b \
     LLM_BASE_URL=http://127.0.0.1:8000/v1 \
-    EDA_TMP=/tmp/eda
+    EDA_TMP=/var/tmp/eda \
+    AGENT_TMP=/var/tmp \
+    SELFTEST_TMP=/var/tmp \
+    OMP_NUM_THREADS=16
 RUN chmod +x run.sh run_baseline.sh serve/*.sh
 # Mount pre-downloaded weights and tokenizer tables before offline execution.
 # No package installation, model download, or online knowledge search at startup.

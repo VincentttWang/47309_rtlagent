@@ -8,7 +8,8 @@ import urllib.parse
 from dataclasses import asdict, dataclass, field
 
 from fpga_agent.llm import GenerationTimeoutError, OpenAICompatibleClient, reasoning_request_policy
-from fpga_agent.semantic_contract import SemanticContract
+from fpga_agent.semantic_contract import SemanticContract, MODULE_SCOPE_GUIDANCE
+from fpga_agent.design_contract import extract_design_contract
 from fpga_agent.plan_consistency import compact_plan_conflicts
 from fpga_agent.public_boundaries import public_boundary_review, format_public_boundary_review
 from fpga_agent.review_evidence import verify_objections, packed_plan_observations, index_witness_conflicts, index_witness_audit
@@ -39,6 +40,16 @@ counterexample; use the supplied rule ID rather than copying its whole sentence.
 With no assigned rules, use an empty rule_checks list and check remaining public
 behavior. Reject missing or conflicting behavior with specific issues.
 Interpret introductory wording using its specific clauses and exceptions.
+For an assigned clause describing upstream/downstream context only, mark the
+check consistent if the plan fulfills this module's actual responsibility;
+explain the interface/specific-clause evidence for that scope. Do not demand
+an upstream operation absent from the module contract. This never excuses a
+wrong cycle count, output equation or terminal behavior in the local module.
+In each rule_check, optionally record responsibility as local, upstream,
+downstream or uncertain. In reason, first explain the interface/public-clause
+basis for that responsibility, then compare the actual local behavior.
+An absent port alone does not waive behavior that must be generated internally.
+Uncertain responsibility is not evidence of either a defect or correctness.
 For a rejection, identify a concrete public condition or sampling trace and
 the conflicting planned effect. State both pre-edge state/input and post-edge
 output when comparing clock timing. A start predicate is not a payload filter
@@ -50,7 +61,7 @@ is explicit. A combinational expression may read a register without itself
 being registered. latency=0 never makes an old-state RHS use a new value.
 An acceptance is review evidence, not proof that generated RTL will pass.
 Do not include Markdown or repeated entries.
-"""
+""" + MODULE_SCOPE_GUIDANCE
 
 
 @dataclass(frozen=True)
@@ -538,6 +549,10 @@ def _review_single_batch(
     prompt = (
         "ASSIGNED SCOPE: " + scope_instruction + "\n\nPUBLIC SPECIFICATION:\n"
         + public_prompt
+        + "\n\nPUBLIC INTERFACE FACTS (not inferred module responsibilities):\n"
+        + json.dumps([{"name":p.name,"direction":p.direction,"range":p.packed_range,
+                       "width":p.width if p.width_known else None}
+                      for p in extract_design_contract(public_prompt).ports], ensure_ascii=False)
         + "\n\n" + format_public_boundary_review(public_boundary_review(public_prompt))
         + "\n\nDERIVED SEMANTIC OBLIGATIONS:\n"
         + json.dumps({"profile": semantic_contract.profile,

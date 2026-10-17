@@ -16,6 +16,10 @@ chat/completions 而非 completions，以便模型自带的 chat template 在服
 
 trace.jsonl 首行记录本脚本的 SHA-256 与服务端报出的模型名，供赛事方核验。
 基线的 trace 须只有一次 llm 调用、零次工具调用。
+
+思考设置：读取同目录 manifest.json 的 "generation" 段，随请求一并发出，使基线与
+方案使用同一套思考设置（是否开启思考、思考强度）。只认 GENERATION_KEYS 中的两项，
+其余字段一律忽略；没有这一段时不附加任何参数。
 """
 import hashlib
 import json
@@ -29,10 +33,13 @@ import urllib.request
 # ── 以下常量构成基线口径，不要改 ────────────────────────────────────────────
 TEMPERATURE = 0.0
 TOP_P = 1.0
-MAX_TOKENS = 8192
-TIMEOUT_S = 300
-# MAX_TOKENS 取 8192：混合推理模型会先产出思考 token，预算过小会截断输出。
-# 请求仅使用 OpenAI 标准字段，不含厂商专有参数。
+MAX_TOKENS = 16384
+TIMEOUT_S = 840
+# MAX_TOKENS 取 16384：混合推理模型会先产出思考 token，预算过小会截断输出。
+# TIMEOUT_S 取 840 秒：32B 级模型在单卡上约 28 token/s，写满 16384 需近 10 分钟，
+# 仍在 900 秒的单题时限之内。
+# 请求除 OpenAI 标准字段外，只附加 manifest.json 中声明的思考设置。
+GENERATION_KEYS = ("chat_template_kwargs", "reasoning_effort")
 
 SYS = {
     "rtl": ("You are an expert Verilog designer. Reply with a single synthesizable "
@@ -48,6 +55,32 @@ SYS = {
 
 OUT_NAME = {"rtl": "solution.v", "hls": "solution.cpp"}
 BASE_URL = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8000/v1").rstrip("/")
+
+
+def load_generation():
+    """读取 manifest.json 中声明的思考设置，只保留 GENERATION_KEYS 中的两项。
+
+    chat_template_kwargs 的值只接受布尔、数字与字符串（如 enable_thinking），
+    reasoning_effort 只接受字符串。采样参数、输出上限等不在此列，队伍无法借此
+    改变基线口径。
+    """
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "manifest.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            gen = json.load(f).get("generation") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    out = {}
+    kw = gen.get("chat_template_kwargs")
+    if isinstance(kw, dict):
+        kw = {k: v for k, v in kw.items()
+              if isinstance(k, str) and isinstance(v, (bool, int, float, str))}
+        if kw:
+            out["chat_template_kwargs"] = kw
+    effort = gen.get("reasoning_effort")
+    if isinstance(effort, str) and effort:
+        out["reasoning_effort"] = effort
+    return out
 
 
 def self_sha256():
@@ -123,11 +156,12 @@ def main():
     if interface:
         prompt += "\n\nInterface:\n" + interface
 
+    generation = load_generation()
     trace = [{"tool": "baseline_meta",
               "script_sha256": self_sha256(),
               "served_model": served_model(),
               "temperature": TEMPERATURE, "top_p": TOP_P,
-              "max_tokens": MAX_TOKENS, "track": track}]
+              "max_tokens": MAX_TOKENS, "generation": generation, "track": track}]
 
     code, err = "", None
     t0 = time.time()
@@ -140,6 +174,7 @@ def main():
             "temperature": TEMPERATURE,
             "top_p": TOP_P,
             "max_tokens": MAX_TOKENS,
+            **generation,
         })
         choice = d["choices"][0]
         usage = d.get("usage", {})

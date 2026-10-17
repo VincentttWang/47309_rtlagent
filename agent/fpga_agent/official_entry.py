@@ -25,7 +25,7 @@ def preserve_diagnostics(scratch: Path, output_dir: Path) -> None:
     """Keep bounded text evidence, not tool workdirs or an answer cache."""
     destination = output_dir / "diagnostics"
     copied, skipped, total = [], [], 0
-    for name in ("initial_generation", "public_self_test", "controller"):
+    for name in ("initial_generation", "public_self_test", "controller", "model_repairs"):
         for source in sorted((scratch / name).rglob("*")):
             if not source.is_file() or source.is_symlink() or source.suffix not in {".json", ".txt", ".sv"}:
                 continue
@@ -83,13 +83,13 @@ class TracedClient(OpenAICompatibleClient):
 
 
 def _integer(name: str, default: int) -> int:
-    return int(os.getenv(name, str(runtime_profiles()["official_legacy_budget"].get(name, default))))
+    return int(os.getenv(name, str(runtime_profiles()["official_20261017"].get(name, default))))
 
 
 def _seconds(name: str, default: float) -> float:
     if name == "FPGA_DEADLINE_S" and name not in os.environ and "AGENT_DEADLINE_S" in os.environ:
         return float(os.environ["AGENT_DEADLINE_S"])
-    return float(os.getenv(name, str(runtime_profiles()["official_legacy_budget"].get(name, default))))
+    return float(os.getenv(name, str(runtime_profiles()["official_20261017"].get(name, default))))
 
 
 def solve(input_dir: Path, output_dir: Path) -> None:
@@ -111,7 +111,7 @@ def solve(input_dir: Path, output_dir: Path) -> None:
                 if interface:
                     prompt += "\n\nInterface:\n" + interface
             model = os.environ.get("MODEL_NAME", "").strip() or "gpt-oss-20b"
-            deadline_s = _seconds("FPGA_DEADLINE_S", 360.0)
+            deadline_s = _seconds("FPGA_DEADLINE_S", 900.0)
             if deadline_s <= 5:
                 raise ValueError("FPGA_DEADLINE_S must exceed 5 seconds")
             budget = deadline_s - 5.0
@@ -132,20 +132,21 @@ def solve(input_dir: Path, output_dir: Path) -> None:
                 deadline=deadline,
                 base_url=os.getenv("LLM_BASE_URL", "http://127.0.0.1:8000/v1"),
                 api_key=os.getenv("LOCAL_LLM_API_KEY"),
-                timeout_seconds=min(_seconds("MODEL_TIMEOUT_S", 1800.0), budget),
+                timeout_seconds=min(_seconds("MODEL_TIMEOUT_S", 840.0), budget),
             )
             generation = GenerationConfig(
                 model=model,
-                temperature=runtime_profiles()["official_legacy_budget"]["temperature"],
-                top_p=runtime_profiles()["official_legacy_budget"]["top_p"],
-                max_tokens=_integer("AGENT_MAX_TOKENS", 4096),
+                temperature=runtime_profiles()["official_20261017"]["temperature"],
+                top_p=runtime_profiles()["official_20261017"]["top_p"],
+                max_tokens=_integer("LLM_MAX_TOKENS", _integer("AGENT_MAX_TOKENS",4096)),
                 seed=0,
                 reasoning_effort=reasoning_request_policy(model, "none")["sent_effort"],
                 reasoning_mode="adaptive",
                 read_routing="hybrid",
-                planning_effort="high",
+                planning_effort="low",
                 planning_max_tokens=_integer("PLANNING_MAX_TOKENS", 4096),
-                planning_timeout_seconds=min(_seconds("PLANNING_TIMEOUT_S", 900.0), budget),
+                planning_timeout_seconds=min(_seconds("PLANNING_TIMEOUT_S", 240.0), budget),
+                planning_initial_timeout_seconds=min(_seconds("PLANNING_INITIAL_TIMEOUT_S", 90.0), 90.0),
                 complexity_threshold=2,
                 self_test_enabled=True,
                 self_test_max_tokens=_integer("SELF_TEST_MAX_TOKENS", 4096),

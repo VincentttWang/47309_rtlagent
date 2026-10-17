@@ -1169,7 +1169,8 @@ def generate_public_self_test(
         (run_dir/'scenario_support.json').write_text(json.dumps({'supported':supported,'reason':reason}),encoding='utf-8')
         if supported:
             data=generate_scenarios(task=task,contract=contract,client=client,model=model,run_dir=run_dir,
-                max_tokens=max_tokens,timeout_seconds=timeout_seconds,seed=seed,syntax_checker=syntax_checker)
+                max_tokens=max_tokens,timeout_seconds=timeout_seconds,seed=seed,syntax_checker=syntax_checker,
+                recovery_feedback=recovery_feedback)
             result=SelfTestGenerationResult(**{k:v for k,v in data.items() if k in SelfTestGenerationResult.__dataclass_fields__})
             (run_dir/'result.json').write_text(json.dumps({**result.to_dict(),'scenario_metadata':data},indent=2),encoding='utf-8')
             record('public_scenario_validation',accepted=result.accepted,reason=result.reason,

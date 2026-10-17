@@ -12,9 +12,31 @@ HLS track 另有仓库 `hlsagent2026`，两个 track 独立排名、独立评奖
 | 文档 | 内容 |
 | --- | --- |
 | [docs/FAQ.md](./docs/FAQ.md) | 常见问题 |
-| [docs/SUBMISSION.md](./docs/SUBMISSION.md) | 代码封存与 Gitee 提交 |
+| [docs/SUBMISSION.md](./docs/SUBMISSION.md) | 代码封存与仓库提交（Gitee 或 GitHub） |
 | [docs/API_CONTRACT.md](./docs/API_CONTRACT.md) | 投题接口契约、运行环境与已知问题 |
 | [SCORING.md](./SCORING.md) | 评分细则 |
+
+
+> **重要：在 Radeon Cloud 实例上先设置 Vivado / Vitis 授权变量。** 当前镜像没有预设授权
+> 服务地址，不设置时仿真、综合与 HLS 签不出授权，判定会全部卡在最低几级，且不报明显错误。
+> 实例重启后 `~/.bashrc` 会还原为镜像默认（见 FAQ「实例配置」一问），所以变量写进持久盘上的
+> `/workspace/env.sh`，`~/.bashrc` 只负责加载它：
+>
+> ```bash
+> cat > /workspace/env.sh <<'EOF'
+> export XILINXD_LICENSE_FILE=${XILINXD_LICENSE_FILE:-2100@vivado-lic.fpgachina.svc.cluster.local}
+> export FLEXLM_TIMEOUT=${FLEXLM_TIMEOUT:-300000000}
+> export EDA_TMP=/var/tmp/eda AGENT_TMP=/var/tmp SELFTEST_TMP=/var/tmp
+> EOF
+> echo 'source /workspace/env.sh' >> ~/.bashrc    # 每次实例重启后重新执行这一行
+> source /workspace/env.sh
+> ```
+>
+> 第三行把 EDA 工作目录从 `/tmp` 移到本地盘 `/var/tmp`：实例上的 `/tmp` 是 4 GB 内存盘，连续
+> 运行容易写满。令牌 `FPGACHINA_TOKEN` 等需要长期保留的变量也写进 `/workspace/env.sh`。
+> notebook 第 0 步会自动设置，但只对 notebook 内有效；在终端里运行 `run.sh`、投题服务与
+> 自测脚本时须用上面的命令。投题服务启动前就要设好，服务会把这两个变量传给智能体调用的
+> EDA 工具。用镜像自带的 llama.cpp 时另需一个变量，见 FAQ「llama.cpp」一问。
 
 ---
 
@@ -24,13 +46,14 @@ HLS track 另有仓库 `hlsagent2026`，两个 track 独立排名、独立评奖
 | -------- | -------------------------------- | -------------------------------------------------------------- |
 | 竞赛报名 | 9 月 22 日截止                   |                                                                |
 | 作品设计 | 9 月 22 日 — 10 月 15 日         | 开发阶段不限平台，可自备算力                                   |
-| 验证窗口 | 10 月 16 日 — 10 月 30 日        | 在 Radeon Cloud 上验证方案可运行，完成 Gitee 仓库邀请          |
-| 代码封存 | **10 月 31 日 10:00**            | 赛事方拉取各队 Gitee 私有仓库，此后的推送不计入                |
+| 验证窗口 | 10 月 16 日 — 10 月 30 日        | 在 Radeon Cloud 上验证方案可运行，完成仓库协作者邀请           |
+| 令牌发放 | 10 月 20 日（预计）              | 投题令牌发到各队注册 Radeon Cloud 时登记的邮箱，用于提前测通 |
+| 代码封存 | **10 月 31 日 10:00**            | 赛事方拉取各队 Gitee / GitHub 私有仓库，此后的推送不计入       |
 | 评测投题 | 10 月 31 日 10:00 起             | 封存后随即开始，所有队伍同时、按轮投题，服务须在此前就绪       |
-| 作品提交 | **11 月 4 日 18:00**             | 设计报告与系统提交，系统中须填写 Gitee 仓库链接                |
+| 作品提交 | **11 月 4 日 18:00**             | 设计报告与系统提交，系统中须填写仓库链接                       |
 | 竞赛决赛 | 另行公告                         |                                                                |
 
-代码封存与 Gitee 提交的具体做法见 [docs/SUBMISSION.md](./docs/SUBMISSION.md)。
+代码封存与仓库提交的具体做法见 [docs/SUBMISSION.md](./docs/SUBMISSION.md)。
 
 未注明的节点以大赛官方公布为准，见 http://www.fpgachina.cn/ 。
 
@@ -112,7 +135,7 @@ L1 可编译（xvlog + xelab）  →  L2 仿真通过（xsim，逐拍比对）  
 │      LLM_BACKEND=mock ./run.sh ../tasks/ex03_lfsr8 /tmp/out           │
 └───────────────────────────────────────────────────────────────────────┘
                                     │
-                     代码一行不动，只换 3 个环境变量
+                       改环境变量，指向本地模型
                                     ▼
 ┌─ [2] 验 证    本地开源权重 + Vivado ──────────────────────────────────┐
 │  LLM_BASE_URL=http://localhost:8000/v1       <-- 本机 vLLM，开源权重  │
@@ -277,15 +300,32 @@ python3 veval_import.py \
 
 ### 4. 代码封存与评测（必须）
 
-- 10 月 31 日 10:00 前，方案推送到 Gitee 私有仓库，并邀请 `Vickyiii`（`daisycw@126.com`）
-  为协作者。赛事方在该时刻拉取的版本即为封存版本
-- 同一时刻之前，按封存版本启动投题服务，并报送服务端点网址。投题令牌由赛事方按队
-  私下发放，令牌发放与网址报送的方式另行通知
-- 11 月 4 日 18:00 前，在大赛系统中提交设计报告与 Gitee 仓库链接
+- 10 月 31 日 10:00 前，方案推送到 Gitee 或 GitHub 的私有仓库，并邀请赛事方账号为协作者：
+  Gitee 为 `Vickyiii`（`daisycw@126.com`），GitHub 为 `vickyiii`。赛事方在该时刻拉取的版本即为封存版本
+- 同一时刻之前，按封存版本启动投题服务，并报送服务端点网址。投题令牌预计 10 月 20 日
+  发到各队注册 Radeon Cloud 时登记的邮箱
+- 11 月 4 日 18:00 前，在大赛系统中提交设计报告与仓库链接
 
 详见 [docs/SUBMISSION.md](./docs/SUBMISSION.md)。
 
 接口格式见 [docs/API_CONTRACT.md](./docs/API_CONTRACT.md)。该契约于赛前固定，此后不再变更。
+
+### 5. 演示视频（必须）
+
+在 Radeon Cloud 实例的界面上演示自己的作品：智能体的工作流如何构建（服务如何启动、一道题
+如何从投题走到产出代码与判级）、设计的创新点是什么、为什么这样设计。时长与格式按大赛官方
+要求，随作品一并在大赛系统中提交。
+
+### 6. 大模型协作记录（必须）
+
+按大赛统一要求提交，写入设计报告的「大模型协作记录」一节（`REPORT_TEMPLATE.md` 第 12 节），
+需要涵盖：
+
+- 协助开发所用的大模型与工具的名称、版本
+- 设计创新点的来源：哪些来自大模型的建议，哪些来自队伍自己的判断
+- 大模型给出正确建议的地方
+- 大模型给出错误建议的地方，以及是怎样发现的
+- 如何验证与判别，最终达成设计（用了哪些工具、测试、对拍或实测数据）
 
 ---
 
@@ -305,8 +345,10 @@ python3 veval_import.py \
 - [ ] 智能体源码与技能包齐全，技能包含 `README.md`
 - [ ] 设计报告含模型选择理由、智能体设计说明与**失败分析**
 - [ ] 已用 `selftest/` 在本地跑通一轮
-- [ ] Gitee 仓库为私有，已邀请 `Vickyiii` 为协作者，默认分支即为要提交的版本
+- [ ] 仓库为私有，已邀请赛事方账号为协作者（Gitee `Vickyiii` / GitHub `vickyiii`），默认分支即为要提交的版本
 - [ ] `MODEL.md` 已写明权重的仓库地址与版本号（revision），该地址可公开访问
+- [ ] 演示视频已录制，时长与格式符合大赛官方要求
+- [ ] 设计报告含「大模型协作记录」一节
 - [ ] 目录名与文件名全为英文
 
 ---
@@ -335,7 +377,7 @@ rtlagent2026/
 ├── docs/
 │   ├── API_CONTRACT.md         # /v1/health、/v1/solve、/v1/jobs、trace.jsonl 格式
 │   ├── FAQ.md                  # 常见问题
-│   └── SUBMISSION.md           # 代码封存与 Gitee 提交
+│   └── SUBMISSION.md           # 代码封存与仓库提交
 ├── example/               # 最小示范方案，按提交结构写，可直接作起点
 ├── tasks/                 # 3 道示例题目，题面为英文，与评测题集同形
 ├── notebooks/             # Radeon Cloud 上手 notebook
@@ -366,7 +408,7 @@ rtlagent2026/
 | AMD 中文技术论坛   | https://forums.xilinx.com/cn         |
 | AMD 中国开发者平台 | https://developer.amd.com.cn/radeon/ |
 | 赛道交流 QQ 群     | 1087309750                           |
-| 邮箱咨询           | fpgacamp.cn@outlook.com              |
+| 邮箱咨询           | wenc@amd.com                         |
 
 ---
 

@@ -7,6 +7,18 @@ from fpga_agent.design_contract import DesignContract
 from fpga_agent.fsm_table import extract_explicit_moore_table
 
 
+MODULE_SCOPE_GUIDANCE = """
+Derive the responsibility of THIS module from the complete public interface
+and the specific behavior clauses. System/application introductions may
+describe upstream detection or downstream work; do not require this module to
+implement those components without public support. Do not silently discard a
+requirement just because it is hard: explain the scope using the actual ports
+and the more specific clauses. Never invent a port, trigger, clock or reset.
+Count temporal requirements with a concrete cycle trace from the specified
+trigger, including the terminal hold behavior, rather than a counter label.
+"""
+
+
 @dataclass(frozen=True)
 class SemanticContract:
     """Planning obligations derived only from the public natural-language task.

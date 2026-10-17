@@ -10,16 +10,18 @@ from fpga_agent.semantic_contract import SemanticContract, extract_semantic_cont
 
 VALID_REASONING_MODES = ("off", "adaptive", "always")
 VALID_PLANNING_EFFORTS = ("none", "low", "medium", "high")
+PLANNING_STAGE_CAP_SECONDS = 240.0
 
 
 def planning_time_budget(total_seconds: float, remaining_seconds: float, requested_seconds: float) -> float:
     """Reserve generation, execution and repair time, not a plan acceptance shortcut.
 
-    The reserve scales with the task deadline; there is no minimum that could
-    exceed the actual remaining time. A budget of zero does not validate a plan.
+    The whole stage (including reviews/recovery) is capped at 240 seconds.
+    Smaller explicit limits and the implementation reserve still win. A zero
+    budget does not validate a plan or authorize a semantic-conflict bypass.
     """
     reserve = min(180.0, max(30.0, total_seconds * 0.4))
-    return max(0.0, min(requested_seconds, remaining_seconds - reserve))
+    return max(0.0, min(PLANNING_STAGE_CAP_SECONDS, requested_seconds, remaining_seconds - reserve))
 
 
 FAST_FAILURE_CATEGORIES = {

@@ -3,12 +3,12 @@
 
 Supports flexible task selection and full-stack execution:
   - Baseline or Agent generation across all 145 tasks or a single task (e.g. task 38).
-  - Optional official Vivado 2026.1 L0~L3 grading (single task or 8-worker parallel).
+  - Optional official Vivado 2026.1 L0~L3 grading (default 3 workers).
   - Stream grading (grade concurrently while generating).
   - Automatic comparison report generation.
 
 Examples:
-  1. Generate all 145 baseline tasks and grade with 8 workers:
+  1. Generate all 145 baseline tasks and grade with 3 workers:
      python3 scripts/bench.py --mode baseline --all --grade
 
   2. Run Agent on a single task (task 38) and immediately grade it:
@@ -18,13 +18,13 @@ Examples:
      python3 scripts/bench.py --mode agent --task tasks/ex01_popcount8 --grade
 
   4. Run Agent across all tasks with realtime stream grading:
-     python3 scripts/bench.py --mode agent --all --grade --stream --workers 8
+     python3 scripts/bench.py --mode agent --all --grade --stream --workers 3
 
   5. Grade an existing solution folder without re-generating:
-     python3 scripts/bench.py --grade-only runs/agent_all --workers 8 --report
+     python3 scripts/bench.py --grade-only runs/agent_all --workers 4 --report
 
   6. Full auto pipeline (finish baseline -> run agent -> stream grade -> export report):
-     python3 scripts/bench.py --mode auto --workers 8
+     python3 scripts/bench.py --mode auto --workers 3
 """
 
 from __future__ import annotations
@@ -76,7 +76,13 @@ def ensure_environment() -> None:
     if "LLM_BASE_URL" not in os.environ:
         os.environ["LLM_BASE_URL"] = "http://127.0.0.1:8000/v1"
     if "EDA_TMP" not in os.environ:
-        os.environ["EDA_TMP"] = "/tmp/eda"
+        os.environ["EDA_TMP"] = "/var/tmp/eda"
+    os.environ.setdefault('AGENT_TMP','/var/tmp')
+    os.environ.setdefault('SELFTEST_TMP','/var/tmp')
+    os.environ.setdefault('OMP_NUM_THREADS','16')
+    os.environ.setdefault('FPGA_DEADLINE_S','900')
+    os.environ.setdefault('XILINXD_LICENSE_FILE','2100@vivado-lic.fpgachina.svc.cluster.local')
+    os.environ.setdefault('FLEXLM_TIMEOUT','300000000')
     if "TRACK" not in os.environ:
         os.environ["TRACK"] = "rtl"
 
@@ -189,7 +195,7 @@ def run_single_generation(
     runner_script: Path,
     task_dir: Path,
     out_dir: Path,
-    timeout_s: float = 600.0,
+    timeout_s: float = 900.0,
 ) -> tuple[int, float, int]:
     """Run runner script for a single task and return (rc, elapsed_s, size_bytes)."""
     task_out = out_dir / task_dir.name
@@ -260,6 +266,12 @@ def format_grade_line(idx: int, total: int, res: dict) -> str:
 
 def execute_pipeline(args: argparse.Namespace) -> int:
     ensure_environment()
+    # Streaming Agent generation may run its own Vivado alongside graders.
+    limit=3 if args.mode.lower() in ('agent','auto') and args.stream and not args.grade_only else 4
+    if args.workers<1:raise ValueError('workers must be positive')
+    if args.workers>limit:
+        print(f'[*] EDA resource limit: grading workers {args.workers} -> {limit}',flush=True)
+        args.workers=limit
     tasks_dir = Path(args.tasks_dir)
     all_valid_tasks = resolve_task_pool(tasks_dir)
     target_tasks = select_target_tasks(all_valid_tasks, args.task, args.range)
@@ -345,11 +357,15 @@ def execute_pipeline(args: argparse.Namespace) -> int:
     default_out = REPO_ROOT / "runs" / ("agent_all" if mode == "agent" else "baseline_all")
     output_dir = Path(args.output_dir) if args.output_dir else default_out
     output_dir.mkdir(parents=True, exist_ok=True)
+    declared=json.loads((REPO_ROOT/'manifest.json').read_text(encoding='utf-8'))
     (output_dir / "run_manifest.json").write_text(json.dumps({
         "mode": mode, "task_ids": [task.name for task in target_tasks],
         "tasks_total": total_tasks, "tasks_dir": str(tasks_dir.resolve()),
         "output_dir": str(output_dir.resolve()), "stream_grading": bool(args.grade and args.stream),
         "workers": args.workers,
+        "official_revision":declared['official_revision'],"generation":declared.get('generation',{}),
+        "configured_context":declared['context'],"deadline_s":float(os.environ.get('FPGA_DEADLINE_S','900')),
+        "solver_timeout_s":args.timeout,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 
     mode_title = "智能体 (Agent)" if mode == "agent" else "基线 (Baseline)"
@@ -511,8 +527,8 @@ def main() -> int:
         help="边生成边并发判级 (生成一道立即评测一道)",
     )
     parser.add_argument(
-        "--workers", type=int, default=8,
-        help="Vivado 并行评测进程数 (默认: 8)",
+        "--workers", type=int, default=3,
+        help="Vivado评分进程数（默认3，为Agent内部EDA预留1个名额）",
     )
     parser.add_argument(
         "--grade-only", type=str, default=None,
@@ -531,7 +547,7 @@ def main() -> int:
         help="输出产物目录路径 (默认: runs/baseline_all 或 runs/agent_all)",
     )
     parser.add_argument(
-        "--timeout", type=float, default=600.0,
+        "--timeout", type=float, default=900.0,
         help="单题超时上限 (秒)",
     )
 
