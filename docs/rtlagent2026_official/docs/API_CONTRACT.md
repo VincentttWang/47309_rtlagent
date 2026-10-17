@@ -87,7 +87,7 @@ Content-Type: application/json
   "mode":       "agent",
   "prompt":     "实现一个模块 TopModule，在串行输入位流中检测序列 1101 ...",
   "interface":  "module TopModule (input clk, input reset, input in, output detected);",
-  "deadline_s": 360
+  "deadline_s": 900
 }
 ```
 
@@ -139,7 +139,7 @@ Authorization: Bearer <令牌>
 | `mode`       | `agent` 走完整方案，`baseline` 绕过智能体与技能包                      |
 | `prompt`     | 题面，纯文本                                                           |
 | `interface`  | 模块声明。**评测题集下为空串**，接口写在题面里，见下 |
-| `deadline_s` | 单题墙钟上限，队伍应在此之前自行停止                                   |
+| `deadline_s` | 单题墙钟上限，正式评测为 900 秒（15 分钟），队伍应在此之前自行停止     |
 | `solution`   | 产出的 Verilog / SystemVerilog 代码。**做不出来返回空字符串，不要报错**           |
 | `trace`      | 工具调用记录，JSONL 格式，见第五节                                     |
 | `elapsed_s`  | 队伍自报耗时。**不用于计分**，仅与赛事方计时交叉核对             |
@@ -165,8 +165,8 @@ Authorization: Bearer <令牌>
 
 ### `interface` 在 RTL 评测题集下是空串
 
-接口信息**已经写在题面里**了。评测题集取自 VerilogEval v2 的 `dataset_spec-to-rtl`，
-它的题面本身就是一份含接口的规格说明：
+接口信息**已经写在题面里**了。评测题集的题面沿用 VerilogEval v2 `dataset_spec-to-rtl`
+的格式，题面本身就是一份含接口的规格说明：
 
 ```
 I would like you to implement a module named TopModule with the following
@@ -310,10 +310,12 @@ env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
 1024–65535，且需避开平台保留端口，7860 与 8000 都在范围内。平台只支持 HTTP 与
 WebSocket，不支持 TCP / UDP / SSH / 数据库端口。
 
-### 工程文件落本地盘
+### 工程文件落本地目录
 
-工程与中间文件请落在**节点本地盘**（如 `/tmp`），不要落在网络存储上。Vivado 综合会产生
+工程与中间文件请落在本地目录，不要落在网络存储上。Vivado 综合会产生
 大量小文件，写网络存储极慢。这不是优化建议。
+Radeon Cloud 实例上的 `/tmp` 是 4 GB 内存盘，连续运行容易写满，请按 README 开头的 `env.sh`
+把 `EDA_TMP`、`AGENT_TMP` 设到本地盘 `/var/tmp`。
 
 ---
 
@@ -381,7 +383,7 @@ WebSocket，不支持 TCP / UDP / SSH / 数据库端口。
 那样增益项（40 分）的基线被抬高，整项失真。**基线里模型只能拿到题面文本。**
 
 推理服务本身在方案与基线之间必须完全一致——同一个模型、同一份量化、同一套上下文
-配置。赛事方会在同一次运行中先后调用两者，远程投题下以 `mode` 字段区分。
+配置，以及 `manifest.json` 中声明的同一套思考设置。赛事方会在同一次运行中先后调用两者，远程投题下以 `mode` 字段区分。
 
 ---
 
@@ -407,14 +409,15 @@ EDA_TMP         /tmp/eda            临时工作区的根
 ```
 /tools/Xilinx/     EDA 工具本体    只读，来自镜像层，同节点多容器共用一份
 /workspace/        队伍工作区      ★ 网络存储（NFS），持久，有配额
-/tmp/eda/<id>/     Vivado 工作目录 ★ 节点本地盘，快，不持久
+/  (含 /root)      容器根目录      节点本地盘，实例重启后清空，见 FAQ「实例配置」
+$EDA_TMP/<id>/     Vivado 工作目录 ★ 本地，快，不持久；实例上设为 /var/tmp/eda
 ```
 
 `xsim.dir`、`.Xil` 都是几万个小文件。在 NFS 上创建几万个小文件是最慢的一种 IO
-模式，而且会吃掉 100 GB 的持久化配额。镜像里提供了 `eda-workdir` 代劳：
+模式，而且会吃掉 25 GB 的持久化配额。镜像里提供了 `eda-workdir` 代劳：
 
 ```bash
-WORK=$(eda-workdir prob001 s3)      # 建 /tmp/eda/prob001-s3-XXXXXX
+WORK=$(eda-workdir prob001 s3)      # 建 $EDA_TMP/prob001-s3-XXXXXX
 cd "$WORK"
 # ... 跑 Vivado ...
 cp solution.v *.log /workspace/runs/prob001/s3/    # 只把小文件搬回去
@@ -424,11 +427,14 @@ cp solution.v *.log /workspace/runs/prob001/s3/    # 只把小文件搬回去
 采样序号。不能共用是因为 Vivado 把 `.Xil/`、`vivado.log`、`vivado.jou` 都写进 cwd
 （见第十节），两次运行共用一个目录会互相覆盖，并发时尤其明显。
 
-`/tmp/eda/` 下**整棵子树**超过两小时没有任何改动的目录，由后台循环每十分钟清理一次。
+`$EDA_TMP` 下**整棵子树**超过两小时没有任何改动的目录，由后台循环每十分钟清理一次。
 这个循环由镜像入口启动；但 Radeon Cloud 会把容器的启动命令换成 JupyterLab，镜像入口
 未必运行，所以 `serve/start.sh` 也会启动一份，同一时刻只保留一份。判定「有没有改动」看整棵子树而不是顶层目录，所以跑了两小时以上的任务
 不会被误删——目录自身的 mtime 只在增删直接条目时更新，而 Vivado 开头建好
 `xsim.dir/`、`.Xil/` 之后就只往里写，顶层看着会一直是「旧」的。
+
+两小时清理只是兜底。智能体应在每次运行结束后删除自己的工作目录，示范方案即如此；否则连续
+投题时容易写满，之后的题全部失败。
 
 ---
 
