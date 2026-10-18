@@ -13,7 +13,7 @@ import itertools
 from pathlib import Path
 
 from fpga_agent.llm import GenerationTimeoutError
-from fpga_agent.review_evidence import _packing_source_widths, literal, packed_value, expression_observation
+from fpga_agent.review_evidence import _packing_source_widths, literal, packed_value, assigned_value, expression_observation
 from fpga_agent.index_relations import INDEX_RELATION_PROTOCOL, check_index_relation, index_example_context
 from fpga_agent.sampled_relations import RELATION_SANITY, sampled_assignments, audit_sampled_relations
 from fpga_agent.design_contract import extract_design_contract
@@ -65,6 +65,13 @@ def candidate_assignment_observations(source: str) -> dict:
     """Bounded implemented assignment facts; never infer public expected behavior."""
     executable, widths = _packing_source_widths(source)
     assignments = []
+    from fpga_agent.rtl_frontend import analyze_interface
+    facts = analyze_interface(source)
+    if facts['status'] == 'parsed':
+        return {"scope": "actual model code only; expected behavior NOT supplied",
+                "backend": "pyslang", "signal_widths": widths,
+                "assignments": [dict(row, actual_expression_observation=expression_observation(
+                    row['expression'], widths, target=row['destination'])) for row in facts['assignments']]}
     for match in re.finditer(
         r'\b(?P<destination>[A-Za-z_]\w*(?:\[[^\]\n]+\])?)\s*'
         r'(?:<=|(?<![=!<>])=(?!=))\s*(?P<rhs>[^;\n]{1,2048});', executable,
@@ -143,8 +150,8 @@ def audit_output_relations(*, client, model, task, source, run_dir, timeout_seco
                         probes.append({**zero,name:1<<bit})
             for values in probes:
                 try:
-                    actual,_=packed_value(assignment['expression'],widths,values)
-                    required,_=packed_value(expected,widths,values)
+                    actual,_=assigned_value(assignment['expression'],widths,values,assignment['destination'])
+                    required,_=assigned_value(expected,widths,values,assignment['destination'])
                     if actual==required:
                         continue
                     # Feed the same strict witness validator; expected relations
@@ -220,11 +227,11 @@ def validate_candidate_verdict(raw: str, source: str, public_prompt: str) -> dic
                 index_check = check_index_relation(public_prompt,destination,required_expression,relation,widths)
                 if index_check['status'] == 'unknown':
                     raise ValueError(index_check['reason'])
-                computed, expression_width = packed_value(expression, widths, issue["values"])
+                computed, expression_width = assigned_value(expression, widths, issue["values"], destination)
                 actual, required = literal(issue["actual"]), literal(issue["required"])
                 if computed != actual or actual == required or required >= (1 << expression_width):
                     raise ValueError("miscomputed or non-distinguishing witness")
-                expected, _ = packed_value(required_expression, widths, issue['values'])
+                expected, _ = assigned_value(required_expression, widths, issue['values'], destination)
                 if expected != required:
                     raise ValueError("public required expression contradicts required value")
                 explanation = issue.get("explanation")
@@ -292,7 +299,7 @@ def confirm_public_conflicts(*, client, model, task, source, result, timeout_sec
             index_check = check_index_relation(task.prompt,evidence['destination'],row['expression'],relation,widths)
             if index_check['status'] == 'unknown':
                 continue
-            value, _ = packed_value(row['expression'], widths, evidence['values'])
+            value, _ = assigned_value(row['expression'], widths, evidence['values'], evidence['destination'])
             if value == literal(row['value']) == literal(evidence['required']):
                 # Agreement on one saturated input does not confirm a mapping:
                 # different indices often agree at all-ones. Check the two
@@ -309,8 +316,8 @@ def confirm_public_conflicts(*, client, model, task, source, result, timeout_sec
                         bits = range(widths[name]) if widths[name] <= 32 else sorted(
                             {0, widths[name] // 2, widths[name] - 1})
                         probes.extend({**zero, name: 1 << bit} for bit in bits)
-                agreement = all(packed_value(row['expression'], widths, values)[0] ==
-                    packed_value(evidence['required_expression'], widths, values)[0]
+                agreement = all(assigned_value(row['expression'], widths, values, evidence['destination'])[0] ==
+                    assigned_value(evidence['required_expression'], widths, values, evidence['destination'])[0]
                     for values in probes)
                 if agreement:
                     confirmed.append(dict(evidence, independent_confirmation=row,
@@ -347,7 +354,8 @@ def replay_public_witnesses(source: str, task, witnesses: list[dict]) -> dict:
     residue = re.sub(r'\bassign\s+[A-Za-z_]\w*\s*=\s*[^;]+;', '', residue)
     residue = re.sub(r'\b(?:input|output|inout|wire|logic|reg|bit)\b[^;=]*;', '', residue)
     residue = re.sub(r'\bendmodule\b', '', residue)
-    supported = not residue.strip() and len(re.findall(r'\bmodule\b', executable)) == 1
+    supported = (not residue.strip() and len(re.findall(r'\bmodule\b', executable)) == 1
+                 and all(p.canonical_indexing and not p.signed for p in contract.ports))
     for witness in witnesses:
         identity = witness['id']
         destination, values = witness['destination'], witness['values']
@@ -358,8 +366,7 @@ def replay_public_witnesses(source: str, task, witnesses: list[dict]) -> dict:
                            for k, v in values.items())):
                 raise ValueError('unsupported public relation')
             # No internal aliases/free state may be smuggled through values.
-            actual, _ = packed_value(matches[0], {**inputs, **outputs}, values)
-            actual &= (1 << outputs[destination]) - 1
+            actual, _ = assigned_value(matches[0], {**inputs, **outputs}, values, destination)
             result['passed' if actual == witness['required'] else 'failed'].append(identity)
         except (ValueError, TypeError, KeyError, RecursionError):
             result['unknown'].append(identity)
@@ -409,9 +416,6 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
                      sampled_review: dict | None = None) -> dict:
     run_dir.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + max(0.0, timeout_seconds)
-    if sampled_review is None and timeout_seconds >= 30 and sampled_assignments(source, extract_design_contract(task.prompt)):
-        sampled_review = audit_sampled_relations(client=client,model=model,task=task,source=source,
-            run_dir=run_dir/'sampled_relations',timeout_seconds=min(60.0,timeout_seconds*0.6),seed=seed)
     if sampled_review and sampled_review.get('status')=='grounded_model_conflict':
         (run_dir/'result.json').write_text(json.dumps(sampled_review,indent=2),encoding='utf-8')
         return sampled_review
@@ -424,6 +428,8 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
               'are not reference answers, internal signal names or semantic proof. '
               'Unsupported temporal checks remain unknown.')
     public_input += "\nIMPLEMENTED ASSIGNMENT OBSERVATIONS (NOT EXPECTED ANSWERS):\n" + json.dumps(observations)
+    public_input += "\nIMPLEMENTED GUARDED SAMPLED UPDATES (NOT EXPECTED ANSWERS):\n" + json.dumps(
+        sampled_assignments(source, extract_design_contract(task.prompt)))
     public_input += '\nLITERAL PUBLIC NUMERIC EXAMPLE SENTENCES (not inferred answers):\n' + json.dumps(
         index_example_context(task.prompt,[a['destination'] for a in observations['assignments']],
             observations['signal_widths']))
@@ -435,19 +441,17 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
     attempts = []
     result = {"status": "unknown", "diagnostics": [], "reason": "review budget exhausted"}
     messages = [{"role": "system", "content": REVIEW_SYSTEM + INDEX_RELATION_PROTOCOL + RELATION_SANITY}, {"role": "user", "content": public_input}]
-    for attempt_index in range(2):
-        remaining = deadline - time.monotonic()
-        if remaining <= 1:
-            break
-        attempt_dir = run_dir / f"attempt_{attempt_index + 1:02d}"
+    remaining = deadline - time.monotonic()
+    if remaining > 1:
+        attempt_dir = run_dir / "attempt_01"
         attempt_dir.mkdir(parents=True, exist_ok=True)
         (attempt_dir / "request.json").write_text(json.dumps({"messages": messages}, ensure_ascii=False, indent=2), encoding="utf-8")
         try:
             response = client.generate(model=model, messages=messages, temperature=0.0, top_p=0.01,
                 max_tokens=4096, reasoning_effort="none", response_format={"type": "json_object"},
-                # First complete verdict gets half the shared budget; preserve
-                # time for independent confirmation or one protocol retry.
-                timeout_seconds=min(remaining, timeout_seconds / 2) if attempt_index == 0 else remaining,
+                # Keep the other half for independent confirmation OR one
+                # supported relation derivation, never another full critique.
+                timeout_seconds=min(remaining, timeout_seconds / 2),
                 seed=seed, stream=True)
             result = (validate_candidate_verdict(response.text, source, task.prompt)
                       if response.finish_reason not in ("timeout", "length") else
@@ -459,20 +463,8 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
         except (GenerationTimeoutError, ConnectionError, ValueError, TypeError) as error:
             result = {"status": "unknown", "diagnostics": [], "reason": type(error).__name__}
         (attempt_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-        attempts.append({"attempt": attempt_index + 1, "status": result['status'],
+        attempts.append({"attempt": 1, "status": result['status'],
                          "reason": result.get('reason'), "invalid_evidence": result.get('evidence', [])})
-        # Reserve part of the deadline for independent relation coverage, rather
-        # than repeating the same incomplete critique on continuous datapaths.
-        if result['status'] != 'unknown' or re.search(r'\bassign\s+', source):
-            break
-        # Retry evidence construction, not speculative RTL edits. Re-derive from
-        # original public text; invalid expected values are not carried forward.
-        errors = [item.get('reason', '') for item in result.get('evidence', []) if not item.get('grounded')]
-        messages = [{"role": "system", "content": REVIEW_SYSTEM + INDEX_RELATION_PROTOCOL}, {"role": "user", "content": public_input +
-            "\nPREVIOUS REVIEW WAS UNUSABLE. Protocol diagnostics only:\n" + json.dumps([result.get('reason')] + errors) +
-            "\nRecheck actual destination/source mappings against original PUBLIC examples independently. "
-            "Return only one or two real differing-value defects with whole-signal numeric inputs. "
-            "Do not repeat correct statements as errors or copy any rejected expected value."}]
     if result['status'] == 'grounded_model_conflict':
         remaining = deadline - time.monotonic()
         result = (confirm_public_conflicts(client=client, model=model, task=task, source=source,
@@ -484,14 +476,23 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
     if result['status'] == 'unknown' and 'independent_confirmation' not in result:
         remaining=deadline-time.monotonic()
         if remaining>5:
-            coverage=audit_output_relations(client=client,model=model,task=task,source=source,
-                run_dir=run_dir/'relation_coverage',timeout_seconds=remaining/2,seed=seed)
-            remaining=deadline-time.monotonic()
-            if coverage['status']=='grounded_model_conflict' and remaining>1:
-                result=confirm_public_conflicts(client=client,model=model,task=task,source=source,
-                    result=coverage,timeout_seconds=remaining,seed=seed,run_dir=run_dir/'relation_coverage')
+            sampled_supported = sampled_assignments(source, extract_design_contract(task.prompt))
+            if sampled_supported and sampled_review is None:
+                coverage = audit_sampled_relations(client=client,model=model,task=task,source=source,
+                    run_dir=run_dir/'sampled_relations',timeout_seconds=remaining,seed=seed)
+                # This derivation already performs two blind independent checks.
+                result = dict(result, sampled_relation_coverage=coverage)
+                if coverage['status'] == 'grounded_model_conflict':
+                    result = coverage
             else:
-                result['relation_coverage']=coverage
+                coverage=audit_output_relations(client=client,model=model,task=task,source=source,
+                    run_dir=run_dir/'relation_coverage',timeout_seconds=remaining/2,seed=seed)
+                remaining=deadline-time.monotonic()
+                if coverage['status']=='grounded_model_conflict' and remaining>1:
+                    result=confirm_public_conflicts(client=client,model=model,task=task,source=source,
+                        result=coverage,timeout_seconds=remaining,seed=seed,run_dir=run_dir/'relation_coverage')
+                else:
+                    result['relation_coverage']=coverage
     result['attempts'] = attempts
     if sampled_review is not None:result['sampled_relation_coverage']=sampled_review
     (run_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

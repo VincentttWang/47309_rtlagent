@@ -1,5 +1,10 @@
 # FPGA_SocChina_2026
 
+> 2026-10-18 当前工程状态：读题—规划—RTL—自测—修复主路径、统一 low、900 秒及原版 baseline 不变。
+> 已整合验证范围、逐点候选证据和审查去重，并接入离线 pyslang；说明见
+> [验证与解析变更](docs/coverage_and_evidence.md)。下文历史跑分不代表本次修改后的实测。
+> 云端仅上传源码不会自动安装新依赖；需构建 Docker 镜像或预先离线安装 frontend 依赖。
+
 <div align="center">
 
 ### 2026 全国大学生嵌入式芯片与系统设计竞赛 · FPGA 赛道（AMD）

@@ -36,7 +36,9 @@ No arithmetic expressions, code, X/Z or DUT reads.
 Unspecified state/output means omit that expectation, NOT initialize it to zero.
 Establish state via PUBLIC inputs before asserting expectations. An empty expect
 object permits setup. Do not assert a value for unspecified simultaneous controls.
-Every nonempty expect needs a public spec_quote. At most 3 traces, 24 steps per
+Every nonempty expect needs a public spec_quote. A trace may supply spec_quote
+once for its steps sharing that exact clause; a step may override it with its
+own clause. Do not repeat long excerpts on every step. At most 3 traces, 24 steps per
 trace, 128 total edges. Prefer ONE short, discriminating trace; do not expand
 loops into many rows. cycles>1 checks only the last edge, not each intermediate
 edge. Include a non-palindromic complete transaction when testing transfer order.
@@ -73,8 +75,12 @@ def normalize_scenarios(value, contract):
     for i,trace in enumerate(value['traces']):
         if not isinstance(trace,dict) or not isinstance(trace.get('steps'),list):continue
         trace.setdefault('name',f'trace_{i}')
+        common_quote = trace.pop('spec_quote', None)
         for j,step in enumerate(trace['steps']):
             if not isinstance(step,dict):continue
+            if common_quote is not None and step.get('expect') and 'spec_quote' not in step:
+                step['spec_quote'] = common_quote
+                changes.append(dict(trace=i,step=j,field='spec_quote',reason='explicit_trace_evidence'))
             # A setup step can omit checks; this asserts NO output value. Do
             # not fill missing drives, clock phases or expectation evidence.
             if 'expect' not in step:
@@ -245,7 +251,8 @@ def render_scenarios(value, contract):
     def checks(step,i,j,widths):
         result=[]
         for name,number in step['expect'].items():
-            result.extend([f"if ({name} !== {widths[name]}'d{number}) begin",
+            result.extend([f'$display("SCENARIO_POINT {i} {j} {name} %0d", ({name} === {widths[name]}\'d{number}));',
+                f"if ({name} !== {widths[name]}'d{number}) begin",
                 f'$display("SELFTEST_FAIL trace={i} step={j} output={name} expected={number} actual=%h", {name});',
                 '$finish;','end'])
         return result
@@ -285,8 +292,14 @@ def compile_test_driver(*,source,contract,tools,run_dir,timeout_seconds):
     stub=run_dir/'interface_only_stub.sv';test=run_dir/'driver.sv'
     ports=','.join(p.direction+' wire '+('signed ' if p.signed else '')+
                   ((p.packed_range or f'[{p.width-1}:0]')+' ' if p.width>1 or p.packed_range else '')+p.name for p in contract.ports)
-    stub.write_text('module '+contract.design_top+'('+ports+'); endmodule\n',encoding='utf-8')
+    stub_source='`timescale 1ns/1ps\nmodule '+contract.design_top+'('+ports+'); endmodule\n'
+    stub.write_text(stub_source,encoding='utf-8')
     test.write_text(source,encoding='utf-8')
+    from fpga_agent.rtl_frontend import analyze_interface
+    parsed=analyze_interface(stub_source+source,top='fpga_agent_selftest')
+    if parsed['status']=='parsed' and not any(d['error'] for d in parsed['diagnostics']):
+        return dict(status='passed',backend='pyslang',version=parsed['version'],
+                    scope='framework test syntax/interface only; not AMD acceptance or oracle verification')
     result=_stage_result('test_syntax',[str(tools.xvlog),'--sv',str(stub.resolve()),str(test.resolve())],
                          run_dir,timeout_seconds)
     return dict(asdict(result),scope='test syntax/interface only; stub has no design behavior and is never delivered')

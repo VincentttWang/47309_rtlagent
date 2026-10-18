@@ -45,6 +45,7 @@ def source_snapshot(root: Path = ROOT) -> dict:
             selected.extend(p for p in folder.rglob("*") if p.is_file() and p.suffix in {".py", ".json", ".md", ".sh", ".ps1"}
                             and "__pycache__" not in p.parts)
     selected.extend(root / name for name in ("manifest.json", "Dockerfile", "run.sh", "run_baseline.sh", "baseline.py", "pyproject.toml") if (root / name).is_file())
+    selected.extend(p for p in (root / 'agent').glob('*requirements.txt') if p.is_file())
     hashes = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(set(selected))}
     commit = None
     try:
@@ -59,7 +60,14 @@ def source_snapshot(root: Path = ROOT) -> dict:
 
 
 def capture_run(*, task, generation_config, controller_config, tools, client, knowledge_base) -> dict:
+    from importlib.metadata import version, PackageNotFoundError
+    try:
+        frontend_version = version('pyslang')
+    except PackageNotFoundError:
+        frontend_version = None
     return {"schema_version": 1, "source": source_snapshot(),
+            "rtl_frontend": {"pyslang": frontend_version, "network_required": False,
+                             "scope": "typed facts and arithmetic; Vivado acceptance unchanged"},
             "public_prompt_sha256": hashlib.sha256(task.prompt.encode()).hexdigest(),
             "generation": asdict(generation_config), "controller": asdict(controller_config),
             "knowledge_sha256": hashlib.sha256(json.dumps([asdict(x) for x in knowledge_base.entries], sort_keys=True).encode()).hexdigest(),

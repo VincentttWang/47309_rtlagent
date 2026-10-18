@@ -137,6 +137,11 @@ def structural_progress(evaluation: dict) -> int:
 
 
 def prefer_candidate(new: CandidateRecord, old: CandidateRecord) -> tuple[bool, str]:
+    if set(old.witness_passed) & set(new.witness_failed):
+        return False, "confirmed_public_witness_regression"
+    if new.passed and not old.passed and (old.witness_passed or old.witness_failed):
+        if not set(old.witness_passed + old.witness_failed) <= set(new.witness_passed):
+            return False, "new_suite_does_not_resolve_retained_witnesses"
     if new.passed != old.passed:
         return new.passed, "completed_public_verification"
     same_suite = bool(new.verification_key and new.verification_key == old.verification_key)
@@ -151,6 +156,8 @@ def prefer_candidate(new: CandidateRecord, old: CandidateRecord) -> tuple[bool, 
         if (old_fail & new_pass and old_pass <= new_pass and new_fail <= old_fail
                 and old_fail <= new_pass | new_fail):
             return True, "confirmed_public_witness_progress"
+        if any(point.startswith("sim:") for point in old_pass | old_fail | new_pass | new_fail):
+            return False, "executed_points_no_monotonic_progress"
     if same_suite:
         if new.rank != old.rank:
             return new.rank > old.rank, "same_suite_stage_progress"
@@ -179,8 +186,8 @@ class CandidateLedger:
 
     def refresh_public_witnesses(self, round_index: int, replay: dict) -> None:
         """Compare both candidates under the SAME accumulated public points."""
-        self.records = [replace(item, witness_passed=tuple(replay.get('passed', [])),
-            witness_failed=tuple(replay.get('failed', []))) if item.round_index == round_index else item
+        self.records = [replace(item, witness_passed=tuple(p for p in item.witness_passed if p.startswith('sim:')) + tuple(replay.get('passed', [])),
+            witness_failed=tuple(p for p in item.witness_failed if p.startswith('sim:')) + tuple(replay.get('failed', []))) if item.round_index == round_index else item
             for item in self.records]
 
     def record(
@@ -219,8 +226,10 @@ class CandidateLedger:
             verification_key=evaluation.get("verification_key"),
             structural_key=evaluation.get("structural_key"),
             structural_rank=structural_progress(evaluation),
-            witness_passed=tuple((evaluation.get('public_witness_replay') or {}).get('passed', [])),
-            witness_failed=tuple((evaluation.get('public_witness_replay') or {}).get('failed', [])),
+            witness_passed=tuple((evaluation.get('public_witness_replay') or {}).get('passed', []))
+                + tuple((evaluation.get('executed_public_points') or {}).get('passed', [])),
+            witness_failed=tuple((evaluation.get('public_witness_replay') or {}).get('failed', []))
+                + tuple((evaluation.get('executed_public_points') or {}).get('failed', [])),
         )
         preferred, reason = (True, "first_candidate") if self.best_round is None else prefer_candidate(
             record, next(item for item in self.records if item.round_index == self.best_round))

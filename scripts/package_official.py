@@ -42,6 +42,7 @@ def export_package(source: Path, destination: Path, *, team_name: str) -> Path:
     files["knowledge/vivado_errors.json"] = source / "knowledge/vivado_errors.json"
     files["knowledge/README.md"] = source / "knowledge/README.md"
     files["model/runtime_profiles.json"] = source / "model/runtime_profiles.json"
+    files["agent/frontend-requirements.txt"] = source / "agent/frontend-requirements.txt"
     for name in ("Dockerfile", "manifest.json", "REPORT.md", "baseline.py", "run_baseline.sh", "run.sh"):
         files[name] = source / name
     for relative, path in files.items():

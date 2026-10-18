@@ -144,6 +144,8 @@ def combine_deterministic_tests(checks: list[tuple[str, str]]) -> str:
         source = re.sub(header, f"module coverage_check_{index}(output reg completed);\ninitial completed=0;", source)
         source = re.sub(marker, "completed = 1'b1; wait (1'b0);", source)
         source = source.replace('"SELFTEST_FAIL', f'"SELFTEST_FAIL [{reason}]')
+        source = source.replace('"PUBLIC_POINT ', f'"PUBLIC_POINT check_{index}_')
+        source = source.replace('"PUBLIC_POINTS_DONE ', f'"PUBLIC_POINTS_DONE check_{index}_')
         modules.append(source)
     count = len(modules)
     coordinator = ["module fpga_agent_selftest;", f"wire [{count-1}:0] completed;"]

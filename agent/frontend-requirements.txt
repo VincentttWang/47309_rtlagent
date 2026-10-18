@@ -1,0 +1,3 @@
+# Build/install time only. Runtime is offline; Vivado remains authoritative.
+pyslang==12.0.0
+nanobind-backend==1.0.0

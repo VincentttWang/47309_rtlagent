@@ -137,6 +137,7 @@ def test_executed_failure_with_list_history_reaches_repair_not_test_recovery(tmp
         self_test_repair_eligible=False, require_behavioral_verification=True,
         repair_provider=Repair(), counterexample_review_provider=corroborate,
         test_recovery_provider=lambda *a:pytest.fail('Corroborated DUT defect must route to RTL repair'))
-    assert len(calls) == 2 and len(repairs) == 1 and result['passed']
+    assert len(calls) == 2 and len(repairs) == 1 and not result['passed']
+    assert result['termination_reason'] == 'behavior_unverified'
     assert repairs[0].failure['category'] == 'functional_mismatch'
     assert repairs[0].public_test_source is None  # do not trust the whole advisory test

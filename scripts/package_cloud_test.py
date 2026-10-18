@@ -11,7 +11,7 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTORIES = ("agent/fpga_agent", "knowledge", "model", "skill", "serve", "scripts", "tools/official_selftest")
-FILES = ("run.sh", "run_baseline.sh", "baseline.py", "env.sh", "manifest.json", "README.md")
+FILES = ("run.sh", "run_baseline.sh", "baseline.py", "env.sh", "manifest.json", "README.md", "agent/frontend-requirements.txt")
 
 
 def package(destination: Path, root: Path = ROOT) -> dict:

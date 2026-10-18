@@ -63,7 +63,7 @@ def test_advisory_simulation_preserves_evidence_without_authorizing_rtl_repair(t
     assert result['advisory_counterexample']['failure']['category']=='functional_mismatch'
     assert result['tool_diagnosis']['rtl_repair_allowed'] is False
     assert result['self_test']['status']=='advisory_failed'
-    assert result['validation_scope']=='structural_only'
+    assert result['validation_scope']=='failed_public_checks'
 
 
 @pytest.mark.parametrize('status',['rtl_defect','test_defect','unknown'])
@@ -82,7 +82,8 @@ def test_corroborated_failure_routes_repair_but_unknown_does_not(tmp_path,stages
         self_test_repair_eligible=False,require_behavioral_verification=True,
         repair_provider=Repair(),counterexample_review_provider=review,test_recovery_provider=recover)
     if status=='rtl_defect':
-        assert len(requests)==1 and result['passed']
+        assert len(requests)==1 and not result['passed']
+        assert result['termination_reason']=='behavior_unverified'  # partial witness is not whole-test authority
         assert requests[0].failure['category']=='functional_mismatch'
         assert requests[0].public_test_source is None  # no blanket test authority
         assert not recoveries
@@ -122,7 +123,7 @@ def test_passing_model_test_does_not_add_witness_review(tmp_path,stages):
         tools=TOOLS,config=ControllerConfig(total_timeout_seconds=100),
         knowledge_base=VivadoKnowledgeBase([]),self_testbench_file=tb,
         require_behavioral_verification=True,counterexample_review_provider=unexpected)
-    assert result['passed']
+    assert not result['passed'] and result['termination_reason']=='behavior_unverified'
 
 
 @pytest.mark.parametrize('status',['test_defect','unknown'])

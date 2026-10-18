@@ -8,7 +8,7 @@ from pathlib import Path
 from fpga_agent.compact_plan import build_compact_plan, format_only_failure, recover_behavior_checklist
 from fpga_agent.candidate_review import review_candidate
 from fpga_agent.counterexample_review import review_counterexample
-from fpga_agent.sampled_relations import RELATION_SANITY, sampled_assignments, audit_sampled_relations
+from fpga_agent.sampled_relations import RELATION_SANITY
 from fpga_agent.test_scenarios import compile_test_driver
 from fpga_agent.rtl_checks import check_candidate
 
@@ -1562,24 +1562,11 @@ def run_agent(
     )
     initial_static=check_candidate(initial_candidate.read_text(encoding='utf-8'),prompt=task.prompt,design_top=task.design_top)
     initial_static.write_json(initial_dir/'initial_static_check.json')
-    # Audit observable updates while time is still available, not after a long
-    # model test has exhausted the controller. Cache only this exact source.
-    early_review_cache = {}
-    if (generation_config.self_test_enabled and initial_static.passed and remaining_before_self_test >= 90
-            and sampled_assignments(initial_candidate.read_text(encoding='utf-8'), design_contract)):
-        source=initial_candidate.read_text(encoding='utf-8')
-        early_budget=min(60.0, remaining_before_self_test*0.25)
-        early_started = time.monotonic()
-        early_review=audit_sampled_relations(client=client,model=generation_config.model,task=task,
-            source=source,run_dir=initial_dir/'early_sampled_review',timeout_seconds=early_budget,
-            seed=generation_config.seed)
-        early_review['elapsed_seconds'] = round(time.monotonic() - early_started, 3)
-        # This audit covers only bounded sampled assignments. UNKNOWN and a
-        # lack of detected conflicts never replace a whole-candidate review.
-        early_review_cache[source.strip()]=early_review
-        initial_metadata['early_sampled_review']=early_review
-        trace_record('early_sampled_review',status=early_review['status'],budget_seconds=early_budget)
-        remaining_before_self_test=controller_config.total_timeout_seconds-(time.monotonic()-started)
+    # A single whole-candidate review owns semantic coverage. Do not run a
+    # separate sampled audit before the independent public test is even known.
+    # Targeted relation derivation is a fallback inside that review, not an
+    # additional mandatory layer for every sequential design.
+    candidate_review_cache = {}
     model_test_budget={'remaining':min(90.0,generation_config.self_test_timeout_seconds,
         max(0.0,remaining_before_self_test-min(120.0,remaining_before_self_test*0.4)))}
 
@@ -1598,9 +1585,8 @@ def run_agent(
             trace_record('model_test_budget',allocated_seconds=allocated,
                          remaining_seconds=model_test_budget['remaining'],scope='initial_and_all_recovery_calls')
 
-    early_conflict=any(r.get('status')=='grounded_model_conflict' for r in early_review_cache.values())
     if (generation_config.self_test_enabled and initial_static.passed
-            and remaining_before_self_test > 5.0 and not early_conflict):
+            and remaining_before_self_test > 5.0):
         self_test_dir = run_dir / "public_self_test"
         try:
             generated_self_test = budgeted_public_test(
@@ -1757,13 +1743,21 @@ def run_agent(
             }, ensure_ascii=False)
 
         def review_public_candidate(source, plan, evidence_dir, review_budget):
-            cached = early_review_cache.get(source.strip())
-            # Early arithmetic probing and the ordinary review share the
-            # existing per-candidate review cap; UNKNOWN does not buy more time.
-            remaining_review = max(0.0, review_budget - float((cached or {}).get('elapsed_seconds', 0)))
-            return review_candidate(client=client, model=generation_config.model, task=task,
-                source=source, plan=plan, run_dir=evidence_dir, timeout_seconds=remaining_review,
-                seed=generation_config.seed, coverage_scenarios=review_scenarios, sampled_review=cached)
+            # Per-run cache: task/model/settings/cues are fixed by this closure;
+            # source bytes and plan metadata must also agree. UNKNOWN is reused
+            # as UNKNOWN, never promoted to acceptance or retried without change.
+            key = (source, json.dumps(plan, sort_keys=True, default=str))
+            if key in candidate_review_cache:
+                evidence_dir.mkdir(parents=True, exist_ok=True)
+                cached = candidate_review_cache[key]
+                (evidence_dir / 'result.json').write_text(json.dumps(cached, indent=2), encoding='utf-8')
+                trace_record('candidate_review_cache_hit', status=cached['status'])
+                return cached
+            result = review_candidate(client=client, model=generation_config.model, task=task,
+                source=source, plan=plan, run_dir=evidence_dir, timeout_seconds=review_budget,
+                seed=generation_config.seed, coverage_scenarios=review_scenarios)
+            candidate_review_cache[key] = result
+            return result
 
         controller_result = run_controller(
             task=task,

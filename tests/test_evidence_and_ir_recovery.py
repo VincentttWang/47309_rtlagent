@@ -134,7 +134,6 @@ def test_state_card_failure_routes_by_cause_not_planner_encoding(tmp_path,monkey
     meta={'status':'semantic_card_rejected','initial':{'validation':{'issues':[{'code':issue}]}}}
     monkeypatch.setattr(module,'_uses_compact_semantic_card',lambda **kw:True)
     monkeypatch.setattr(module,'_build_compact_semantic_card',lambda **kw:(None,None,meta,'semantic_card_rejected'))
-    monkeypatch.setattr(module,'sampled_assignments',lambda *a:[])
     monkeypatch.setattr(module,'generate_public_self_test',lambda **kw:SelfTestGenerationResult(False,'unavailable',None))
     monkeypatch.setattr(module,'run_controller',lambda **kw:dict(passed=False,termination_reason='behavior_unverified',
         best_candidate_file=str(best),behavioral_verification='unverified'))

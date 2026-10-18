@@ -18,6 +18,7 @@ from fpga_agent.rtl_checks import check_candidate
 from fpga_agent.verilog_eval import PublicRTLTask
 from fpga_agent.vivado_lint import lint_repair_guidance
 from fpga_agent.rtl_edits import InvalidRepairEdit, executable_fingerprint
+from fpga_agent.verification_evidence import retain_scenario_witnesses
 
 
 @dataclass(frozen=True)
@@ -175,6 +176,7 @@ def run_controller(
     deferred_synthesis = evaluator is evaluate_public_candidate
     synthesis_cache: dict = {}
     public_witnesses: list[dict] = []
+    scenario_witnesses: set[tuple[str, str]] = set()
     run_dir.mkdir(parents=True, exist_ok=True)
     raw = initial_candidate_file.read_text(encoding="utf-8", errors="replace")
     cleanup = deterministic_cleanup(
@@ -279,7 +281,8 @@ def run_controller(
         if (candidate_review_provider is not None
                 and evaluation.get("static_check", {}).get("passed")
                 and (evaluation.get("failure") or {}).get("rtl_repair_allowed") is not False
-                and evaluation.get("behavioral_verification") != "public_self_test_passed"
+                and evaluation.get("requires_candidate_review",
+                    evaluation.get("behavioral_verification") != "public_self_test_passed")
                 and not evaluation.get("counterexample_review")
                 and (evaluation.get("self_test") or {}).get("status") != "invalid_discarded"
                 and evaluation.get("stop_reason") not in ("compile_failed", "elaborate_failed")):
@@ -309,7 +312,10 @@ def run_controller(
             if test_recovery_provider is not None and not test_recovery_attempted:
                 test_recovery_attempted = True
                 recovery_records = []
-                for recovery_index in range(2):
+                # A valid advisory pass needs the independent candidate review
+                # above, not another attempt to certify the same model oracle.
+                recovery_slots = 0 if evaluation.get("behavioral_verification") == "advisory_checks_passed" else 2
+                for recovery_index in range(recovery_slots):
                     recovery_budget = config.total_timeout_seconds - (time.monotonic() - started)
                     if recovery_budget < max(5.0, minimum_test_recovery_budget_seconds):
                         recovery_records.append({"attempt": recovery_index+1,
@@ -370,6 +376,9 @@ def run_controller(
         retain_public_witnesses(evaluation.get('candidate_semantic_review') or {}, current_source,
                                 task, public_witnesses)
         evaluation['public_witness_replay'] = replay_public_witnesses(current_source, task, public_witnesses)
+        scenario_points = retain_scenario_witnesses(evaluation, scenario_witnesses)
+        for status in ('passed', 'failed'):
+            evaluation['public_witness_replay'][status].extend(scenario_points[status])
         if ledger.best_round is not None and public_witnesses:
             incumbent = next(item for item in ledger.records if item.round_index == ledger.best_round)
             ledger.refresh_public_witnesses(incumbent.round_index, replay_public_witnesses(
@@ -466,8 +475,11 @@ def run_controller(
                 json.dumps(attempt, ensure_ascii=False, indent=2), encoding="utf-8")
             break
         if record.passed:
-            termination_reason = "passed"
-            attempt["next_action"] = "stop_passed"
+            # A new suite may pass while failing to resolve retained evidence.
+            # Do not announce success for a candidate the ledger did not select.
+            delivered = ledger.best_round == record.round_index
+            termination_reason = "passed" if delivered else "retained_evidence_unresolved"
+            attempt["next_action"] = "stop_" + termination_reason
             (round_dir / "repair_context.json").write_text(
                 json.dumps(attempt, ensure_ascii=False, indent=2),
                 encoding="utf-8",
@@ -900,7 +912,7 @@ def run_controller(
 
     result = {
         "task_id": task.task_id,
-        "passed": any(attempt["passed"] for attempt in attempts),
+        "passed": next((item.passed for item in ledger.records if item.round_index == ledger.best_round), False),
         "termination_reason": termination_reason,
         "rounds_completed": len(attempts),
         "max_rounds": config.max_rounds,

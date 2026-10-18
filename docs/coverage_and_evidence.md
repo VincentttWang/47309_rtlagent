@@ -1,5 +1,74 @@
 # Coverage and candidate evidence (2026-10-14)
 
+## 2026-10-18: scoped verification loop and native frontend (supersedes acceptance details below)
+
+- Model test success is `advisory_checks_passed`, not `public_self_test_passed`.
+  It gets one independent candidate review, not repeated test recertification.
+  Unknown verification preserves the candidate; it is neither L0 nor proof of L3.
+- Trusted tests report checked cases, never whole-spec proof. Non-exhaustive
+  trusted tests no longer automatically suppress independent candidate review.
+  The complete labelled public binary matrix records every input point even on
+  failure. IDs include exact test bytes, and execution binds candidate bytes.
+  Incomplete/duplicate/timed-out records cannot establish comparative progress.
+- Known point regressions block replacement even when aggregate mismatch count
+  decreases. A different suite passing cannot erase unresolved retained points.
+  The final verdict belongs to the selected/delivered candidate, not to any
+  discarded attempt that happened to pass a different suite.
+- Framework-generated scenarios emit per-assertion observations. Only the
+  independently corroborated executed failing point is retained as a repair
+  constraint. Replayed success on that same fixed history can establish local
+  progress; the rest of the model oracle stays advisory. Arbitrary model-written
+  test code cannot forge this authority: framework source is regenerated and
+  compared before interpreting point records.
+- Whole-candidate review includes existing guarded-update observations and public
+  coverage cues. The mandatory early sampled review and repeat full critique
+  are removed. Unknown gets at most one supported relation-recovery path;
+  concrete objections retain independent confirmation. Per-run exact-source and
+  plan keys reuse only that run's fixed task/model/settings/cues. No persistent
+  cross-task verdict cache is introduced.
+- Trace-level explicit public quotes can be shared by steps; numeric values,
+  timing, history and expected behavior are not inferred by normalization.
+
+### pyslang boundary and deployment
+
+`rtl_frontend.py` uses pinned pyslang 12.0.0 / nanobind-backend 1.0.0 (Python 3.11+).
+Typed facts
+replace the supported candidate/header/assignment parsing and width extraction;
+SV constant evaluation includes the assignment destination width, not Python
+integer semantics. It does not execute a DUT or derive a correct public answer.
+Signed or noncanonical indices are not fed into the old unsigned expression
+interpreter. Unsupported types, missing/incompatible dependency and incomplete
+syntax are explicit unknown/fallback states, not rejection or guessed scalars.
+Existing higher-level behavior checks have NOT all become AST-based.
+
+Framework driver syntax is checked against an interface-only stub by pyslang;
+unsupported/error cases fall back to the existing AMD compile check. Actual DUT
+compile/elaboration/simulation and final official AMD grading are unchanged.
+The parser cache holds plain immutable copies, has a bounded size, and is local
+to the solve process. Includes are disabled and native elaboration is bounded.
+
+Docker installs `agent/frontend-requirements.txt` at build time. For source-only
+cloud deployments, prepare target-specific wheels in advance, then explicitly
+run `bash serve/install_frontend.sh /absolute/wheelhouse` while no solve is active.
+The installer uses `--no-index`; no entrypoint downloads or installs anything.
+Source upload alone does not enable this dependency. `run_provenance.json`
+records the installed version and dependency-file hashes; static evidence records
+which backend actually ran. A missing frontend keeps AMD checks available, but
+must not be reported as a successful pyslang deployment.
+
+Local tests cover renamed interfaces, parameter/range fidelity, context-sized
+arithmetic, malformed/stale/partial evidence, bad-oracle isolation, no-regression
+selection, review call counts and real AMD simulation of complete public vectors.
+They do not establish a score gain or quantify end-to-end LLM wall-clock savings.
+Fewer independent critique attempts can miss a defect an extra sampled audit
+previously happened to find. Broader typed syntax support can expose new native /
+AMD compatibility differences. Monotonic selection can keep a still-wrong
+incumbent when a proposed repair improves many points but regresses a known one.
+These are explicit regression risks, not reasons to claim universal coverage or
+silently weaken the evidence rules. Measure them with same-config paired runs.
+The target Linux image still needs offline integration and same-config paired
+benchmark runs, including previously correct cases, before performance claims.
+
 ## Unchanged main path
 
 Public reading -> direct RTL / general planning / state card -> RTL -> public

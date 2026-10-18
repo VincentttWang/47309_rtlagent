@@ -97,7 +97,8 @@ def test_combinational_and_asynchronous_settled_steps_do_not_add_clock_edges():
         dict(inputs={'source':1},phase='settled',cycles=0,expect={'result':1},spec_quote='Result equals source.')])])
     assert scenario_support(contract)[0] and not validate_scenarios(value,contract,prompt)
     source=render_scenarios(value,contract)
-    assert '#1;\nif (result' in source and 'clk=' not in source
+    assert source.index('#1;') < source.index('SCENARIO_POINT') < source.index('if (result')
+    assert 'clk=' not in source
 
 
 def test_independent_questions_withhold_original_values_and_preserve_full_history():
@@ -152,10 +153,10 @@ def test_syntax_stub_is_interface_only_and_never_simulated(tmp_path,monkeypatch)
     monkeypatch.setattr('fpga_agent.vivado._stage_result',stage)
     result=compile_test_driver(source=render_scenarios(scenario(),CONTRACT),contract=CONTRACT,
         tools=SimpleNamespace(xvlog='xvlog'),run_dir=tmp_path,timeout_seconds=5)
-    assert result['status']=='passed' and len(calls)==1
+    assert result['status']=='passed' and not calls and result['backend']=='pyslang'
     stub=(tmp_path/'interface_only_stub.sv').read_text()
     assert 'always' not in stub and 'assign' not in stub and "3'd2" not in stub
-    assert calls[0][1][0]=='xvlog' and 'xelab' not in str(calls)
+    assert 'not AMD acceptance' in result['scope']
 
 
 def test_unsupported_interface_never_forces_a_single_clock_driver():
@@ -164,7 +165,7 @@ def test_unsupported_interface_never_forces_a_single_clock_driver():
     assert not scenario_support(replace(CONTRACT,clock_edge=None))[0]
 
 
-def test_agent_checks_sampled_relations_before_tests_and_reuses_exact_source_review(tmp_path,monkeypatch):
+def test_agent_uses_one_review_cache_bound_to_exact_source(tmp_path,monkeypatch):
     from fpga_agent.agent import run_agent
     from fpga_agent.controller import ControllerConfig
     from fpga_agent.generation import GenerationConfig
@@ -173,22 +174,20 @@ def test_agent_checks_sampled_relations_before_tests_and_reuses_exact_source_rev
     from test_public_relation_generalization import STATE_PROMPT,state_source
     events=[];source=state_source();best=tmp_path/'best.sv';best.write_text(source)
     client=SimpleNamespace(generate=lambda **kw:(events.append('code') or GenerationResponse(source,'local',0,'stop')))
-    def audit(**kw):events.append('early');return dict(status='unknown',diagnostics=[])
     def test(**kw):
         events.append('test');return SelfTestGenerationResult(False,'fixture',None)
     def controller(**kw):
         events.append('controller')
         first=kw['candidate_review_provider'](source,None,tmp_path/'review',60)
+        assert kw['candidate_review_provider'](source,None,tmp_path/'cached',60)==first
         second=kw['candidate_review_provider'](source+'\n',None,tmp_path/'review2',60)
         assert first==second=={'status':'unknown','diagnostics':[]}
         return dict(passed=False,termination_reason='behavior_unverified',best_candidate_file=str(best),
                     behavioral_verification='unverified')
-    monkeypatch.setattr('fpga_agent.agent.audit_sampled_relations',audit)
     monkeypatch.setattr('fpga_agent.agent.generate_public_self_test',test)
     monkeypatch.setattr('fpga_agent.agent.run_controller',controller)
     def review(**kw):
-        assert kw['sampled_review']['status']=='unknown'
-        assert kw['sampled_review']['diagnostics']==[]
+        assert 'sampled_review' not in kw  # no mandatory early audit
         assert kw['timeout_seconds']<=60
         events.append('full_review')
         return dict(status='unknown',diagnostics=[])
@@ -196,7 +195,7 @@ def test_agent_checks_sampled_relations_before_tests_and_reuses_exact_source_rev
     run_agent(task=PublicRTLTask('unseen',STATE_PROMPT),run_dir=tmp_path/'run',tools=None,
         client=client,generation_config=GenerationConfig('local',self_test_enabled=True),
         controller_config=ControllerConfig(total_timeout_seconds=355),knowledge_base=VivadoKnowledgeBase([]))
-    assert events==['code','early','test','controller','full_review','full_review']
+    assert events==['code','test','controller','full_review','full_review']
 
 
 def test_initial_and_recovery_model_tests_share_one_actual_time_budget(tmp_path,monkeypatch):

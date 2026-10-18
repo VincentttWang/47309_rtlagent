@@ -4,6 +4,8 @@ ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 WORKDIR /opt/agent
 COPY agent/ agent/
+RUN python3 -m pip install --no-cache-dir -r agent/frontend-requirements.txt \
+    && python3 -c "import pyslang; assert pyslang.__version__ == '12.0.0'"
 COPY skill/ skill/
 COPY knowledge/ knowledge/
 COPY serve/ serve/

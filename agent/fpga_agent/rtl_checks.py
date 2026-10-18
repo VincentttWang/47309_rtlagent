@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from fpga_agent.trace import record
+from fpga_agent.rtl_frontend import analyze_interface
 
 
 PORT_BULLET = re.compile(
@@ -68,6 +69,7 @@ class StaticCheckResult:
     declared_modules: list[str] = field(default_factory=list)
     candidate_ports: list[str] = field(default_factory=list)
     issues: list[CheckIssue] = field(default_factory=list)
+    frontend: dict = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
@@ -115,6 +117,9 @@ def extract_port_contract(prompt: str) -> list[PortContract]:
     embedded_header = PROMPT_TOP_MODULE_HEADER.search(prompt)
     if not embedded_header:
         return ports
+    facts = analyze_interface(embedded_header.group(0) + "\nendmodule")
+    if facts["status"] == "parsed":
+        return [PortContract(**port) for port in facts["ports"]]
     embedded_contracts = _header_port_contracts(embedded_header.group("header"))
     signedness = _header_signedness(embedded_header.group("header"))
     return [
@@ -1249,6 +1254,7 @@ def check_candidate(
         expected_ports=expected_ports,
         declared_modules=modules,
     )
+    result.frontend = analyze_interface(source, design_top)
     from fpga_agent.generation import rtl_completeness_issues
     result.issues.extend(CheckIssue('error','incomplete_implementation',message)
                          for message in rtl_completeness_issues(source,design_top))
@@ -1318,7 +1324,11 @@ def check_candidate(
     header = _top_module_header(clean_source, design_top)
     declared_contracts: dict[str, tuple[str | None, int | None, str | None]] = {}
     if header is not None:
-        result.candidate_ports = _header_port_names(header)
+        native_ports = (result.frontend["ports"] if result.frontend["status"] == "parsed" else None)
+        result.candidate_ports = ([p["name"] for p in native_ports] if native_ports is not None
+                                  else _header_port_names(header))
+        candidate_signedness = ({p["name"]: p["signed"] for p in native_ports}
+                                if native_ports is not None else _header_signedness(header))
         if expected_ports:
             expected_names = {port.name for port in expected_ports}
             actual_names = set(result.candidate_ports)
@@ -1330,7 +1340,9 @@ def check_candidate(
                 result.issues.append(
                     CheckIssue("error", "extra_port", f"Unexpected port {name!r} is declared.")
                 )
-            declared_contracts = _header_port_contracts(header)
+            declared_contracts = ({p["name"]: (p["direction"], p["width"], p["packed_range"])
+                                   for p in native_ports} if native_ports is not None
+                                  else _header_port_contracts(header))
             for expected in expected_ports:
                 if (PORT_BULLET.search(prompt) and expected.width > 1
                         and re.search(rf"\b{re.escape(expected.name)}\s*\[", header)):
@@ -1389,8 +1401,8 @@ def check_candidate(
                         result.issues.append(CheckIssue("warning", "port_range_unresolved",
                             f"Port {expected.name!r} has public range {expected.packed_range}; width and equivalence are unresolved, not assumed scalar."))
                 if (not embedded_buggy_contract and expected.signed is not None
-                        and expected.name in _header_signedness(header)
-                        and _header_signedness(header)[expected.name] != expected.signed):
+                        and expected.name in candidate_signedness
+                        and candidate_signedness[expected.name] != expected.signed):
                     result.issues.append(CheckIssue("error", "port_signedness_mismatch",
                         f"Port {expected.name!r} must preserve public signedness ({expected.signed})."))
         else:

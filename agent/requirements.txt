@@ -5,8 +5,9 @@ tenacity>=8.3.0       # 调用失败重试与指数退避
 fastapi>=0.110.0      # 官方在线投题接口服务 (API_CONTRACT)
 uvicorn>=0.28.0       # ASGI 服务器
 
+-r frontend-requirements.txt
+
 # 说明：
-# - 标准库已覆盖其余需求：re（代码块提取）、logging（轨迹落盘）、
-#   concurrent.futures（批量并发）、json / pathlib / argparse。
+# - RTL前端依赖单独锁定；镜像构建/部署时安装，做题运行时不联网安装。
 # - 后续接入本地推理（vLLM / Ollama）时，本文件只需删掉云端相关项，
 #   推理栈依赖写入 serve/ 下对应子目录的 requirements。

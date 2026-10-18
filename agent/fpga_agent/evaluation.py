@@ -16,6 +16,7 @@ from fpga_agent.verilog_eval import EvaluationBundle, PublicRTLTask
 from fpga_agent.vivado import verify_rtl, verify_rtl_structure, verify_rtl_synthesis, detect_clock_name
 from fpga_agent.vivado_lint import run_public_lint
 from fpga_agent.trace import record
+from fpga_agent.verification_evidence import executed_points, scoped_behavior, scenario_observations
 
 
 VERILOG_EVAL_FAIL_PATTERNS = (
@@ -113,6 +114,8 @@ def evaluate_public_candidate(
                 "repair_eligible": self_test_repair_eligible,
                 "status": "passed" if verification.passed else "failed",
             }
+            evaluation['scenario_observations'] = scenario_observations(
+                verification.to_dict(), testbench=self_testbench_file, task=task)
             original_failure = classify_failure(verification)
             evaluation["tool_diagnosis"] = asdict(original_failure) if original_failure else None
             # Preserve the executed public evidence before DUT-only isolation.
@@ -217,13 +220,14 @@ def evaluate_public_candidate(
             }
         )
     test_status = (evaluation.get("self_test") or {}).get("status")
-    evaluation["behavioral_verification"] = (
-        "public_self_test_passed" if test_status == "passed"
-        else "public_self_test_failed" if test_status in ("failed", "advisory_failed")
-        else "unverified"
-    )
-    evaluation["validation_scope"] = "public_self_test" if test_status == "passed" else "structural_only"
+    evaluation["behavioral_verification"], evaluation["validation_scope"] = scoped_behavior(
+        test_status, self_test_repair_eligible)
+    evaluation["whole_spec_coverage"] = "not_proven"
+    evaluation["requires_candidate_review"] = True
     if self_testbench_file:
+        evaluation["executed_public_points"] = executed_points(
+            evaluation.get("verification") or {}, testbench=self_testbench_file,
+            candidate_sha256=evaluation["candidate_sha256"], authoritative=self_test_repair_eligible)
         inventory_file = self_testbench_file.parent / "coverage_inventory.json"
         if inventory_file.is_file():
             inventory = json.loads(inventory_file.read_text(encoding="utf-8"))
@@ -231,6 +235,14 @@ def evaluate_public_candidate(
                 "checks": [{"check": check, "status": "passed_in_suite" if test_status == "passed" else "not_confirmed"}
                            for check in inventory.get("selected_checks", [])],
                 "whole_spec_coverage": "not_proven"}
+            # Capability comes from the framework's complete, explicitly
+            # labelled public input/output matrix, not a model coverage claim.
+            # Other trusted tests may be correct but cover only some behavior.
+            points = evaluation["executed_public_points"]
+            evaluation["requires_candidate_review"] = not (
+                test_status == "passed" and self_test_repair_eligible
+                and inventory.get("selected_checks") == ["complete_public_karnaugh_map"]
+                and points["status"] == "complete" and not points["failed"])
     def fingerprint(value):
         return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
     structural_basis = {"schema": 2, "prompt_sha256": hashlib.sha256(task.prompt.encode()).hexdigest(),

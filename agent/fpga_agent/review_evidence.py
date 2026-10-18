@@ -30,6 +30,21 @@ def literal(value) -> int:
     raise ValueError('unsupported numeric witness')
 
 
+def assigned_value(expression: str, widths: dict, values: dict, destination: str) -> tuple[int, int]:
+    """Context-sized assignment arithmetic, not a whole DUT simulation."""
+    match = re.fullmatch(r'([A-Za-z_]\w*)(?:\[(\d+)(?::(\d+))?\])?', destination)
+    if not match or match[1] not in widths:
+        raise ValueError('unsupported destination type')
+    width = widths[match[1]]
+    if match[2] is not None:
+        hi, lo = int(match[2]), int(match[3] or match[2])
+        if not 0 <= lo <= hi < width:
+            raise ValueError('invalid destination slice')
+        width = hi-lo+1
+    from fpga_agent.rtl_frontend import constant_expression
+    return constant_expression(expression, widths, {name: literal(value) for name, value in values.items()}, context_width=width)
+
+
 def packed_value(expression: str, widths: dict, values: dict) -> tuple[int, int]:
     """Return actual value and width of a literal/word/slice/concatenation."""
     if not isinstance(expression, str) or len(expression) > 8192:
@@ -120,7 +135,11 @@ def packed_value(expression: str, widths: dict, values: dict) -> tuple[int, int]
         if sized:
             return literal(text),int(sized[1])
         raise ValueError('unsupported expression')
-    return visit(expression)
+    try:
+        return visit(expression)
+    except ValueError:
+        from fpga_agent.rtl_frontend import constant_expression
+        return constant_expression(expression, widths, {name: literal(value) for name, value in values.items()})
 
 
 def packed_plan_observations(plan: str) -> tuple[dict, ...]:
@@ -183,6 +202,10 @@ def _packing_source_widths(candidate: str) -> tuple[str, dict[str, int]]:
     """Shared conservative declaration parser for observations and conflicts."""
     source = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', ' ', candidate,
                     flags=re.DOTALL)
+    from fpga_agent.rtl_frontend import analyze_interface
+    facts = analyze_interface(candidate)
+    if facts['status'] == 'parsed':
+        return source, facts['signal_widths']
     widths = {}
     ambiguous = set()
     declarations = re.finditer(
