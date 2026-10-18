@@ -6,6 +6,7 @@ No task classification, stored answers, testbench or private feedback is used.
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 import time
 import itertools
@@ -16,12 +17,20 @@ from fpga_agent.review_evidence import _packing_source_widths, literal, packed_v
 from fpga_agent.index_relations import INDEX_RELATION_PROTOCOL, check_index_relation, index_example_context
 from fpga_agent.sampled_relations import RELATION_SANITY, sampled_assignments, audit_sampled_relations
 from fpga_agent.design_contract import extract_design_contract
+from fpga_agent.semantic_ir import public_selection
 
 
 REVIEW_SYSTEM = """Review the ACTUAL RTL against the PUBLIC specification, not its intent.
-Use the plan only as a fallible cross-check; public text is authoritative.
+No prior implementation plan is supplied; public text is authoritative.
 Check each output and state update independently, including source/destination
 indices, operation, boundary, controls, old-state sampling and visibility.
+For each state-table output include every asserted row. For each target state
+include every incoming row; a one-hot interface may permit multiple active bits,
+so do not silently replace independent equations with a priority encoder.
+Read each declared index literally when mapping concatenations and aliases.
+Evaluate sized constants at their declared widths before evaluating conditions.
+Check input changes while a waveform clock is constant, not only active edges.
+For sequence detection include near-matches and overlaps, not just the named word.
 Do not require initial values, reset, clocks or endpoint values that are unspecified.
 Do not mistake a correct prose plan for a correct implementation.
 Return JSON {"accepted":true,"issues":[]} or {"accepted":false,"issues":[...]}
@@ -73,16 +82,18 @@ def candidate_assignment_observations(source: str) -> dict:
 def audit_output_relations(*, client, model, task, source, run_dir, timeout_seconds, seed):
     """Model derives relations without RTL; scripts search bounded witnesses only."""
     executable, widths = _packing_source_widths(source)
+    public_outputs={p.name:p for p in extract_design_contract(task.prompt).ports if p.direction=='output'}
     assignments = [{'destination': m[1], 'expression': m[2].strip()} for m in re.finditer(
         r'\bassign\s+([A-Za-z_]\w*(?:\[[^\]\n]+\])?)\s*=\s*([^;]+);', executable)]
     # Sampling is deliberately bounded. Duplicate/multiple drivers cannot be
     # interpreted as one unconditional assignment; procedural logic abstains.
     counts = {a['destination']:sum(b['destination']==a['destination'] for b in assignments) for a in assignments}
-    assignments = [a for a in assignments if counts[a['destination']]==1][:16]
+    assignments = [a for a in assignments if counts[a['destination']]==1
+                   and public_selection(a['destination'],public_outputs) is not None][:16]
     result = {'status':'unknown','diagnostics':[], 'evidence':[],
               'scope':'model public relation derivation plus bounded arithmetic probes'}
-    if not assignments:
-        return dict(result, reason='no supported continuous assignments')
+    if not assignments or re.search(r'\b(?:always|always_ff|always_comb|always_latch|initial)\b',executable):
+        return dict(result, reason='pure continuous public-output relations unsupported for this source')
     destinations = [a['destination'] for a in assignments]
     messages = [{'role':'system','content':
         'Independently derive each requested destination from ONLY the public specification. '
@@ -316,18 +327,94 @@ def confirm_public_conflicts(*, client, model, task, source, result, timeout_sec
                 independent_confirmation=True, reason=None if confirmed else 'public derivations disagree or unavailable')
 
 
+def replay_public_witnesses(source: str, task, witnesses: list[dict]) -> dict:
+    """Replay confirmed combinational public-input points, without model calls.
+
+    Not a simulator or a public pass verdict. Stateful logic, internal signals,
+    slices, multiple drivers and unsupported arithmetic abstain. In particular
+    a changed expression alone never establishes that an old defect is fixed.
+    """
+    result = {"passed": [], "failed": [], "unknown": [],
+              "scope": "bounded confirmed public-input witnesses; not full verification"}
+    contract = extract_design_contract(task.prompt)
+    inputs = {p.name: p.width for p in contract.ports if p.direction == 'input'}
+    outputs = {p.name: p.width for p in contract.ports if p.direction == 'output'}
+    executable, widths = _packing_source_widths(source)
+    assignments = re.findall(r'\bassign\s+([A-Za-z_]\w*)\s*=\s*([^;]+);', executable)
+    # Recognize a complete, deliberately limited module grammar. Merely
+    # finding one assign would miss another driver in a gate/instance/slice.
+    residue = re.sub(r'\bmodule\s+[A-Za-z_]\w*\s*\([^;]*?\)\s*;', '', executable)
+    residue = re.sub(r'\bassign\s+[A-Za-z_]\w*\s*=\s*[^;]+;', '', residue)
+    residue = re.sub(r'\b(?:input|output|inout|wire|logic|reg|bit)\b[^;=]*;', '', residue)
+    residue = re.sub(r'\bendmodule\b', '', residue)
+    supported = not residue.strip() and len(re.findall(r'\bmodule\b', executable)) == 1
+    for witness in witnesses:
+        identity = witness['id']
+        destination, values = witness['destination'], witness['values']
+        matches = [rhs for lhs, rhs in assignments if lhs == destination]
+        try:
+            if (witness.get('disputed') or not supported or destination not in outputs or len(matches) != 1
+                    or any(k not in inputs or type(v) is not int or not 0 <= v < 2**inputs[k]
+                           for k, v in values.items())):
+                raise ValueError('unsupported public relation')
+            # No internal aliases/free state may be smuggled through values.
+            actual, _ = packed_value(matches[0], {**inputs, **outputs}, values)
+            actual &= (1 << outputs[destination]) - 1
+            result['passed' if actual == witness['required'] else 'failed'].append(identity)
+        except (ValueError, TypeError, KeyError, RecursionError):
+            result['unknown'].append(identity)
+    return result
+
+
+def retain_public_witnesses(review: dict, source: str, task, witnesses: list[dict]) -> None:
+    """Retain only independently confirmed, revalidated public conflicts."""
+    if review.get('status') != 'grounded_model_conflict' or review.get('independent_confirmation') is not True:
+        return
+    if len(witnesses) >= 16:
+        return
+    for evidence in review.get('evidence', []):
+        if not isinstance(evidence, dict) or not evidence.get('grounded'):
+            continue
+        checked = validate_candidate_verdict(json.dumps({'accepted': False, 'issues': [evidence],
+            'indexed_relations': {evidence.get('destination', '').split('[', 1)[0]: evidence.get('index_relation')}}),
+            source, task.prompt)
+        if checked['status'] != 'grounded_model_conflict':
+            continue
+        point = {'destination': evidence['destination'],
+                 'values': {name: literal(value) for name, value in evidence['values'].items()},
+                 'required': literal(evidence['required'])}
+        identity = hashlib.sha256(json.dumps(point, sort_keys=True).encode()).hexdigest()
+        if any(w['id'] == identity for w in witnesses):
+            continue
+        proposed = dict(point, id=identity, origin_sha256=hashlib.sha256(source.encode()).hexdigest(),
+                        spec_quote=evidence['spec_quote'])
+        # Require replay to reproduce the original failure before retaining it.
+        if identity in replay_public_witnesses(source, task, [proposed])['failed']:
+            conflicts = [w for w in witnesses if w['destination'] == point['destination']
+                         and w['values'] == point['values'] and w['required'] != point['required']]
+            if conflicts:
+                # Conflicting model-derived expectations are uncertainty, not
+                # a reason to prefer either candidate or silently replace an oracle.
+                proposed['disputed'] = True
+                for witness in conflicts:
+                    witness['disputed'] = True
+            witnesses.append(proposed)
+        if len(witnesses) >= 16:
+            break
+
+
 def review_candidate(*, client, model: str, task, source: str, plan: dict | None,
                      run_dir: Path, timeout_seconds: float, seed: int | None,
-                     coverage_scenarios: list[dict] | None = None) -> dict:
+                     coverage_scenarios: list[dict] | None = None,
+                     sampled_review: dict | None = None) -> dict:
     run_dir.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + max(0.0, timeout_seconds)
-    sampled_review = None
-    if timeout_seconds >= 30 and sampled_assignments(source, extract_design_contract(task.prompt)):
+    if sampled_review is None and timeout_seconds >= 30 and sampled_assignments(source, extract_design_contract(task.prompt)):
         sampled_review = audit_sampled_relations(client=client,model=model,task=task,source=source,
             run_dir=run_dir/'sampled_relations',timeout_seconds=min(60.0,timeout_seconds*0.6),seed=seed)
-        if sampled_review['status']=='grounded_model_conflict':
-            (run_dir/'result.json').write_text(json.dumps(sampled_review,indent=2),encoding='utf-8')
-            return sampled_review
+    if sampled_review and sampled_review.get('status')=='grounded_model_conflict':
+        (run_dir/'result.json').write_text(json.dumps(sampled_review,indent=2),encoding='utf-8')
+        return sampled_review
     observations = candidate_assignment_observations(source)
     public_input = "PUBLIC SPECIFICATION:\n" + task.prompt + "\nACTUAL RTL:\n" + source
     if coverage_scenarios:
@@ -392,7 +479,9 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
             result=result, timeout_seconds=remaining, seed=seed, run_dir=run_dir) if remaining > 1 else
             dict(result, status='unknown', diagnostics=[], evidence=[],
                  independent_confirmation=False, reason='no independent confirmation budget'))
-    if result['status'] in ('unknown','no_conflict_reported'):
+    # A complete clean verdict is still advisory, but not a reason to stack
+    # another model review. Relation derivation is a recovery for UNKNOWN only.
+    if result['status'] == 'unknown' and 'independent_confirmation' not in result:
         remaining=deadline-time.monotonic()
         if remaining>5:
             coverage=audit_output_relations(client=client,model=model,task=task,source=source,

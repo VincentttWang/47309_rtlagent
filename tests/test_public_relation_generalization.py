@@ -115,6 +115,67 @@ def test_unsupported_sampled_code_is_not_silently_interpreted():
     assert not sampled_assignments(state_source().replace('state <= state;','state <= state; word <= 0;'),contract)
 
 
+def test_complete_clean_rtl_review_does_not_stack_another_model_review(tmp_path,monkeypatch):
+    import fpga_agent.candidate_review as review
+    prompt='Implement TopModule(input a, output z). The output z equals input a.'
+    source='module TopModule(input a,output z); assign z=a; endmodule';calls=[]
+    def generate(**kw):
+        calls.append(kw);return GenerationResponse('{"accepted":true,"issues":[]}','local',0,'stop')
+    monkeypatch.setattr(review,'audit_output_relations',lambda **kw:pytest.fail('Do not stack a clean verdict'))
+    result=review.review_candidate(client=SimpleNamespace(generate=generate),model='local',
+        task=PublicRTLTask('unseen',prompt),source=source,plan={'old_answer':'not supplied'},
+        run_dir=tmp_path,timeout_seconds=90,seed=0)
+    assert result['status']=='no_conflict_reported' and len(calls)==1
+    assert 'old_answer' not in json.dumps(calls[0]['messages'])
+
+
+def test_unusable_rtl_review_retains_one_relation_recovery(tmp_path,monkeypatch):
+    import fpga_agent.candidate_review as review
+    calls=[];recoveries=[]
+    def generate(**kw):calls.append(kw);return GenerationResponse('bad JSON','local',0,'stop')
+    def recover(**kw):recoveries.append(kw);return {'status':'unknown','diagnostics':[]}
+    monkeypatch.setattr(review,'audit_output_relations',recover)
+    result=review.review_candidate(client=SimpleNamespace(generate=generate),model='local',
+        task=PublicRTLTask('unseen','Implement TopModule(input a,output z).'),
+        source='module TopModule(input a,output z); assign z=a; endmodule',plan=None,
+        run_dir=tmp_path,timeout_seconds=90,seed=0)
+    assert result['status']=='unknown' and len(calls)==len(recoveries)==1
+
+
+@pytest.mark.parametrize('confirmed',[True,False])
+def test_actual_conflict_still_requires_confirmation_without_another_review_cascade(tmp_path,monkeypatch,confirmed):
+    import fpga_agent.candidate_review as review
+    calls=[];confirmations=[]
+    def generate(**kw):calls.append(kw);return GenerationResponse('{}','local',0,'stop')
+    monkeypatch.setattr(review,'validate_candidate_verdict',lambda *a:{'status':'grounded_model_conflict',
+        'diagnostics':['model claim'],'evidence':[]})
+    def confirm(**kw):
+        confirmations.append(kw)
+        return {'status':'grounded_model_conflict' if confirmed else 'unknown',
+                'diagnostics':['corroborated claim'] if confirmed else [],'independent_confirmation':True}
+    monkeypatch.setattr(review,'confirm_public_conflicts',confirm)
+    monkeypatch.setattr(review,'audit_output_relations',lambda **kw:pytest.fail('No cascade after confirmation'))
+    result=review.review_candidate(client=SimpleNamespace(generate=generate),model='local',
+        task=PublicRTLTask('unseen','Implement TopModule(input a,output z).'),
+        source='module TopModule(input a,output z); assign z=a; endmodule',plan=None,
+        run_dir=tmp_path,timeout_seconds=90,seed=0)
+    assert len(calls)==len(confirmations)==1
+    assert bool(result['diagnostics'])==confirmed
+
+
+@pytest.mark.parametrize('source',[
+    'module TopModule(input clk,a,output reg z); always @(posedge clk) z<=a; wire hidden; assign hidden=a; endmodule',
+    'module TopModule(input a,output z); wire hidden; assign hidden=a; endmodule',
+    'module TopModule(input clk,a,output z); reg q; always @(posedge clk) q<=a; assign z=q; endmodule'])
+def test_continuous_relation_recovery_never_treats_internal_or_stored_alias_as_comb_output(tmp_path,source):
+    from fpga_agent.candidate_review import audit_output_relations
+    def forbidden(**kw):pytest.fail('Unsupported relation scope must not call model')
+    result=audit_output_relations(client=SimpleNamespace(generate=forbidden),model='local',
+        task=PublicRTLTask('unseen','Implement TopModule(input clk,a,output z).'),source=source,
+        run_dir=tmp_path,timeout_seconds=30,seed=0)
+    assert result['status']=='unknown' and not result['diagnostics']
+
+
 def test_tiny_test_recovery_budget_does_not_make_futile_calls(tmp_path):
     calls=[]
     def generate(**kw):calls.append(kw);pytest.fail('No useful generation/review budget')

@@ -22,8 +22,8 @@ def recover_behavior_checklist(*, task, semantic_contract, client, config,
                                run_dir: Path, timeout_seconds: float):
     """One independent alternate representation, never a patch to rejected intent.
 
-    Only callers with exclusively representation failures may use this path.
-    A confirmed semantic rejection blocks subsequent format-only fallbacks.
+    A rejection binds the rejected proposal, not a new public-only derivation.
+    The new checklist must pass its own review; this is never a format bypass.
     """
     result = {"status": "unavailable", "plan_accepted": False,
               "rejected_plan_supplied": False, "behavioral_verification_required": True}
@@ -170,7 +170,7 @@ not unfinished thinking, is required. Schema validity is not semantic proof.
 """
 
 
-def _normalize_unspecified_metadata(card: dict) -> list[str]:
+def _normalize_unspecified_metadata(card: dict, contract: DesignContract | None = None) -> list[str]:
     """Canonicalize missing uncertainty markers, never equations or timing."""
     normalized = []
     for collection, field in (("outputs", "latency_cycles"), ("registers", "initial")):
@@ -181,6 +181,24 @@ def _normalize_unspecified_metadata(card: dict) -> list[str]:
             if isinstance(row, dict) and field not in row:
                 row[field] = None
                 normalized.append(f"{collection}[{index}].{field}: missing -> null (unspecified)")
+    cr = card.get('clock_reset')
+    if contract is not None and isinstance(cr, dict) and isinstance(cr.get('reset'), str):
+        signal = cr['reset']
+        level = {'active_high': 1, 'active_low': 0}.get(contract.reset_polarity)
+        # Expand a scalar spelling only if a model-written rule ALREADY gives
+        # its exact active condition and effect. Never invent reset values.
+        if signal in contract.reset_ports and level is not None:
+            conditions = {signal if level else '!' + signal,
+                          signal + '==' + str(level), signal + "==1'b" + str(level)}
+            rules = card.get('rules')
+            effects = [row.get('effect') for row in (rules if isinstance(rules, list) else [])
+                if isinstance(row, dict) and isinstance(row.get('condition'), str)
+                and re.sub(r'\s+', '', row['condition']) in conditions
+                and isinstance(row.get('effect'), str) and row['effect'].strip()]
+            if len(effects) == 1:
+                cr['reset'] = dict(signal=signal, style=contract.reset_style,
+                    polarity=contract.reset_polarity, effect=effects[0])
+                normalized.append('clock_reset.reset: scalar -> object using public event metadata and existing reset rule')
     return normalized
 
 
@@ -222,7 +240,7 @@ def validate_compact_plan(text: str, contract: DesignContract) -> tuple[dict | N
         return None, ["compact_plan_invalid_json: require one complete final JSON object"]
     if not isinstance(card, dict):
         return None, ["compact_plan_invalid_schema: root must be an object"]
-    _normalize_unspecified_metadata(card)
+    _normalize_unspecified_metadata(card, contract)
     required = {"schema_version", "design_type", "ports", "clock_reset", "registers",
                 "outputs", "rules", "states", "boundary_checks"}
     for field in sorted(required - set(card)):
@@ -355,6 +373,10 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
     """Five semantic proposals, each with two format repairs, under ONE deadline."""
     started = time.monotonic()
     attempts, feedback = [], []
+    # Reserve a different representation inside the same planning budget,
+    # instead of spending every second on repairing the same JSON structure.
+    recovery_reserve = min(60.0, timeout_seconds * 0.25) if config.self_test_enabled and timeout_seconds >= 120 else 0.0
+    proposal_budget = timeout_seconds - recovery_reserve
     endpoint = getattr(client, "endpoint", "")
     native_r1 = reasoning_request_policy(config.model, None)["mode"] == "native_r1_reasoning"
     qwen_switch = "qwen3" in config.model.lower() and not native_r1 and urllib.parse.urlparse(endpoint).port != 11434
@@ -369,7 +391,7 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
     for index in range(max_draft_calls):
         if proposal_index >= MAX_SEMANTIC_PROPOSALS:
             break
-        remaining = timeout_seconds - (time.monotonic() - started)
+        remaining = proposal_budget - (time.monotonic() - started)
         if remaining <= 0:
             break
         prompt = public_context + "\n" + MODULE_SCOPE_GUIDANCE
@@ -479,7 +501,7 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
             try:
                 source_card = json.loads(response.text)
                 if isinstance(source_card, dict):
-                    record["metadata_normalizations"] = _normalize_unspecified_metadata(source_card)
+                    record["metadata_normalizations"] = _normalize_unspecified_metadata(source_card, contract)
             except (ValueError, TypeError):
                 pass
         record["knowledge_entry_ids"] = [entry.entry_id for entry in guidance]
@@ -500,7 +522,7 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
                 feedback = list(rejected_behaviors[signature])
                 format_repairs, previous_content, last_format_issues = 0, None, None
                 continue
-            remaining = max(0, timeout_seconds - (time.monotonic() - started))
+            remaining = max(0, proposal_budget - (time.monotonic() - started))
             review = review_semantic_plan(
                 client=client, model=config.model, public_prompt=task.prompt,
                 semantic_contract=semantic_contract, plan=plan, top_p=config.top_p,
@@ -569,8 +591,8 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
     # A rejection applies to its candidate, not every future proposal. If a
     # DIFFERENT candidate stalls on representation, allow a fresh, independently
     # reviewed representation under this SAME deadline. Never pass the old plan.
-    if (rejected_behaviors and attempts
-            and format_only_failure({"attempts": [attempts[-1]]})):
+    if attempts and (config.self_test_enabled or (rejected_behaviors
+            and format_only_failure({'attempts': [attempts[-1]]}))):
         remaining = max(0.0, timeout_seconds - (time.monotonic() - started))
         fresh, recovery = recover_behavior_checklist(task=task,
             semantic_contract=semantic_contract, client=client, config=config,

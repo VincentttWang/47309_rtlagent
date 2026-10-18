@@ -56,9 +56,20 @@ output when comparing clock timing. A start predicate is not a payload filter
 unless the text says so. Null initialization without a specified power-up value
 is not a defect. Redundant but equivalent updates are not bugs.
 Do not mark a rule inconsistent while its explanation says it is satisfied.
-Registered RHS expressions use pre-edge values unless next-state evaluation
-is explicit. A combinational expression may read a register without itself
-being registered. latency=0 never makes an old-state RHS use a new value.
+Evaluate a clock event in three phases: sample inputs/old registers; compute
+all register next values from that snapshot; commit them together, then settle
+combinational outputs. A registered RHS uses the old snapshot. A combinational
+decode of registers AFTER the event reads the committed new registers, not
+stale pre-edge values. Simultaneously updated data and valid registers may be
+visible together; do not infer an extra pipeline stage from the word registered.
+If the plan is ambiguous about an extra register, request clarification rather
+than assert an ungrounded cycle conflict. For history, distinct states may encode
+retained information: check capture, ignored events and restoration across paths,
+not the existence of a separately named history register or field.
+Quantify normal transitions over applicable public control combinations, including
+isolated and explicitly simultaneous events. Implicit hold must not hide a missing
+transition. Check each output against every specified table row. Near-miss and
+overlapping input sequences must not falsely trigger or lose a valid detection.
 An acceptance is review evidence, not proof that generated RTL will pass.
 Do not include Markdown or repeated entries.
 """ + MODULE_SCOPE_GUIDANCE

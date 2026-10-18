@@ -99,6 +99,33 @@ def coverage_cues(coverage: dict | None) -> list[dict]:
     return cues
 
 
+def public_coverage_targets(cues, prompt: str, output_names: set[str]) -> list[dict]:
+    """Project hints to public quotations/ports, never export proposed answers."""
+    targets = [];used_chars=0
+    if not isinstance(cues, list):
+        return targets
+    for cue in cues:
+        if not isinstance(cue, dict):
+            continue
+        quotes = cue.get('public_quotes', [cue.get('public_quote', cue.get('spec_quote'))])
+        if not isinstance(quotes, list) or not 1 <= len(quotes) <= 4:
+            continue
+        quotes = [canonical_public_quote(q, prompt) for q in quotes]
+        if any(q is None or len(q) > 800 for q in quotes):
+            continue
+        outputs = cue.get('outputs', [])
+        if not isinstance(outputs, list) or any(not isinstance(n, str) or n not in output_names for n in outputs):
+            continue
+        target = {'public_quotes': list(dict.fromkeys(quotes)), 'outputs': sorted(set(outputs))}
+        size=len(json.dumps(target))
+        if target not in targets and used_chars+size<=4000:
+            targets.append(target)
+            used_chars+=size
+        if len(targets) == 12:
+            break
+    return targets
+
+
 def combine_deterministic_tests(checks: list[tuple[str, str]]) -> str:
     """Compose trusted built-in TBs, each with its own DUT, into one simulation.
 

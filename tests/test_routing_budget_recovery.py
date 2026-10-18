@@ -319,7 +319,8 @@ def test_actual_agent_fresh_spec_recovery_only_for_format_failure(tmp_path,confl
                 reasoning_mode='adaptive',planning_effort='high',self_test_enabled=True),
             controller_config=ControllerConfig(total_timeout_seconds=355),knowledge_base=VivadoKnowledgeBase([]))
     if conflict:
-        assert not calls and not controller.called and r['termination_reason']=='compact_planning_failed'
+        assert len(calls)==1 and not controller.called and r['termination_reason']=='compact_planning_failed'
+        assert 'No previous plan is supplied' in calls[0]['messages'][0]['content']
     else:
         assert r['passed'] and len(calls)==2  # alternate checklist was unusable, then fresh RTL
         assert controller.call_args.kwargs['require_behavioral_verification']

@@ -186,11 +186,17 @@ def test_agent_checks_sampled_relations_before_tests_and_reuses_exact_source_rev
     monkeypatch.setattr('fpga_agent.agent.audit_sampled_relations',audit)
     monkeypatch.setattr('fpga_agent.agent.generate_public_self_test',test)
     monkeypatch.setattr('fpga_agent.agent.run_controller',controller)
-    monkeypatch.setattr('fpga_agent.agent.review_candidate',lambda **kw:pytest.fail('Same source review must be reused'))
+    def review(**kw):
+        assert kw['sampled_review']['status']=='unknown'
+        assert kw['sampled_review']['diagnostics']==[]
+        assert kw['timeout_seconds']<=60
+        events.append('full_review')
+        return dict(status='unknown',diagnostics=[])
+    monkeypatch.setattr('fpga_agent.agent.review_candidate',review)
     run_agent(task=PublicRTLTask('unseen',STATE_PROMPT),run_dir=tmp_path/'run',tools=None,
         client=client,generation_config=GenerationConfig('local',self_test_enabled=True),
         controller_config=ControllerConfig(total_timeout_seconds=355),knowledge_base=VivadoKnowledgeBase([]))
-    assert events==['code','early','test','controller']
+    assert events==['code','early','test','controller','full_review','full_review']
 
 
 def test_initial_and_recovery_model_tests_share_one_actual_time_budget(tmp_path,monkeypatch):

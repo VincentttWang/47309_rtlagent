@@ -120,6 +120,8 @@ class CandidateRecord:
     structural_key: str | None = None
     structural_rank: int = 0
     comparison_reason: str = ""
+    witness_passed: tuple[str, ...] = ()
+    witness_failed: tuple[str, ...] = ()
 
 
 def structural_progress(evaluation: dict) -> int:
@@ -141,6 +143,14 @@ def prefer_candidate(new: CandidateRecord, old: CandidateRecord) -> tuple[bool, 
     same_structure = bool(new.structural_key and new.structural_key == old.structural_key)
     if same_structure and new.structural_rank != old.structural_rank:
         return new.structural_rank > old.structural_rank, "comparable_dut_structure_only"
+    if same_structure and new.structural_rank >= 3 and old.structural_rank >= 3:
+        old_pass, old_fail = set(old.witness_passed), set(old.witness_failed)
+        new_pass, new_fail = set(new.witness_passed), set(new.witness_failed)
+        if old_pass & new_fail:
+            return False, "confirmed_public_witness_regression"
+        if (old_fail & new_pass and old_pass <= new_pass and new_fail <= old_fail
+                and old_fail <= new_pass | new_fail):
+            return True, "confirmed_public_witness_progress"
     if same_suite:
         if new.rank != old.rank:
             return new.rank > old.rank, "same_suite_stage_progress"
@@ -166,6 +176,12 @@ class CandidateLedger:
         self.best_round: int | None = None
         self.best_rank = -1
         self.best_score = -1.0
+
+    def refresh_public_witnesses(self, round_index: int, replay: dict) -> None:
+        """Compare both candidates under the SAME accumulated public points."""
+        self.records = [replace(item, witness_passed=tuple(replay.get('passed', [])),
+            witness_failed=tuple(replay.get('failed', []))) if item.round_index == round_index else item
+            for item in self.records]
 
     def record(
         self,
@@ -203,6 +219,8 @@ class CandidateLedger:
             verification_key=evaluation.get("verification_key"),
             structural_key=evaluation.get("structural_key"),
             structural_rank=structural_progress(evaluation),
+            witness_passed=tuple((evaluation.get('public_witness_replay') or {}).get('passed', [])),
+            witness_failed=tuple((evaluation.get('public_witness_replay') or {}).get('failed', [])),
         )
         preferred, reason = (True, "first_candidate") if self.best_round is None else prefer_candidate(
             record, next(item for item in self.records if item.round_index == self.best_round))

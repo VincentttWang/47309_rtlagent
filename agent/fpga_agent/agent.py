@@ -692,7 +692,8 @@ def run_agent(
             semantic_contract=semantic_contract,
             client=planning_client,
             generation_config=generation_config,
-            controller_config=replace(controller_config, total_timeout_seconds=elapsed_before_planning + plan_budget),
+            controller_config=replace(controller_config, total_timeout_seconds=elapsed_before_planning + plan_budget
+                - (min(60.0, plan_budget * 0.25) if generation_config.self_test_enabled and plan_budget >= 120 else 0.0)),
             started=started,
             planning_effort=effort_decision.selected,
             knowledge_base=knowledge_base,
@@ -1314,7 +1315,8 @@ def run_agent(
                 f"{type(error).__name__}: {error}\n", encoding="utf-8"
             )
 
-    if (planning_failure_reason == "compact_planning_failed" and format_only_failure(planning_metadata)
+    if (planning_failure_reason and not implementation_plan
+            and not (planning_metadata or {}).get('checklist_recovery')
             and generation_config.self_test_enabled
             and any(p.direction == "output" for p in design_contract.ports)):
         # Share the EXISTING planning deadline/reserve; never extend total time.
@@ -1326,6 +1328,8 @@ def run_agent(
         planning_metadata = dict(planning_metadata, checklist_recovery=checklist_metadata)
         if checklist:
             implementation_plan = checklist
+            validated_semantic_ir = None  # Never apply the rejected card to a fresh plan.
+            quality_gate_feedback = []
             (initial_dir / "implementation_plan.txt").write_text(checklist + "\n", encoding="utf-8")
             planning_failure_reason = None
             planning_metadata.update(status="independent_checklist_accepted", plan_accepted=True,
@@ -1565,9 +1569,13 @@ def run_agent(
             and sampled_assignments(initial_candidate.read_text(encoding='utf-8'), design_contract)):
         source=initial_candidate.read_text(encoding='utf-8')
         early_budget=min(60.0, remaining_before_self_test*0.25)
+        early_started = time.monotonic()
         early_review=audit_sampled_relations(client=client,model=generation_config.model,task=task,
             source=source,run_dir=initial_dir/'early_sampled_review',timeout_seconds=early_budget,
             seed=generation_config.seed)
+        early_review['elapsed_seconds'] = round(time.monotonic() - early_started, 3)
+        # This audit covers only bounded sampled assignments. UNKNOWN and a
+        # lack of detected conflicts never replace a whole-candidate review.
         early_review_cache[source.strip()]=early_review
         initial_metadata['early_sampled_review']=early_review
         trace_record('early_sampled_review',status=early_review['status'],budget_seconds=early_budget)
@@ -1748,6 +1756,15 @@ def run_agent(
                     "Fix concrete test syntax/timing/oracle issues; derive expectations from the public prompt."
             }, ensure_ascii=False)
 
+        def review_public_candidate(source, plan, evidence_dir, review_budget):
+            cached = early_review_cache.get(source.strip())
+            # Early arithmetic probing and the ordinary review share the
+            # existing per-candidate review cap; UNKNOWN does not buy more time.
+            remaining_review = max(0.0, review_budget - float((cached or {}).get('elapsed_seconds', 0)))
+            return review_candidate(client=client, model=generation_config.model, task=task,
+                source=source, plan=plan, run_dir=evidence_dir, timeout_seconds=remaining_review,
+                seed=generation_config.seed, coverage_scenarios=review_scenarios, sampled_review=cached)
+
         controller_result = run_controller(
             task=task,
             initial_candidate_file=initial_candidate,
@@ -1768,11 +1785,7 @@ def run_agent(
                 client=client, model=generation_config.model, task=task, evidence=evidence,
                 test_source=test_source, run_dir=evidence_dir, timeout_seconds=review_budget,
                 seed=generation_config.seed),
-            candidate_review_provider=lambda source, plan, evidence_dir, review_budget: early_review_cache[source.strip()]
-                if source.strip() in early_review_cache else review_candidate(
-                client=client, model=generation_config.model, task=task, source=source, plan=plan,
-                run_dir=evidence_dir, timeout_seconds=review_budget, seed=generation_config.seed,
-                coverage_scenarios=review_scenarios),
+            candidate_review_provider=review_public_candidate,
         )
         final_rtl = None
         if controller_result["best_candidate_file"]:

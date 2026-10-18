@@ -831,8 +831,10 @@ def _check_procedural_structure(source: str, result: StaticCheckResult) -> None:
                     # Declaring a loop variable in the initialization clause is
                     # legal even after earlier procedural statements.
                     continue
-            if re.search(r"\bbegin\b|\bend\b", prefix):
-                continue
+            # A nested begin starts a NEW declaration scope. Previously any
+            # nested block disabled this check, hiding declarations after an
+            # assignment inside the first reset/conditional branch.
+            prefix = re.split(r"\bbegin\b(?:\s*:\s*[A-Za-z_]\w*)?", prefix)[-1]
             preceding = [statement.strip() for statement in prefix.split(";") if statement.strip()]
             if preceding and any(
                 not re.match(

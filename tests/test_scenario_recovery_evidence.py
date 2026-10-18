@@ -134,6 +134,62 @@ def test_blind_oracle_cannot_authorize_incomplete_or_ungrounded_agreement(tmp_pa
     assert not result['accepted'] and not result['repair_eligible']
 
 
+@pytest.mark.parametrize('defect',['input','phase','missing_checks','trace_object','limits'])
+def test_non_metadata_defects_do_not_waste_a_metadata_retry(tmp_path,defect):
+    value,_=normalize_scenarios(scenarios(),CONTRACT);calls=[]
+    step=value['traces'][0]['steps'][0]
+    if defect=='input':step['inputs']['payload']=256
+    if defect=='phase':step.update(phase='edge',cycles=1)
+    if defect=='missing_checks':step['expect']={}
+    if defect=='trace_object':value['traces'].append({'steps':'not a trace'})
+    if defect=='limits':value['traces']*=4
+    def generate(**kw):
+        calls.append(kw);return GenerationResponse(json.dumps(value),'local',0,'stop')
+    result=generate_scenarios(task=PublicRTLTask('arbitrary',PROMPT),contract=CONTRACT,
+        client=SimpleNamespace(generate=generate),model='local',run_dir=tmp_path,
+        max_tokens=2048,timeout_seconds=90,seed=0)
+    assert not result['accepted'] and len(calls)==2 and not result['repair_eligible']
+    assert result['recovery_mode']=='independent_public_rebuild'
+    assert 'CURRENT SCENARIO REPRESENTATION' not in calls[1]['messages'][1]['content']
+    assert 'earlier oracle' in calls[1]['messages'][1]['content']
+
+
+def test_new_scenario_mode_receives_only_public_coverage_targets(tmp_path):
+    from fpga_agent.behavior_coverage import public_coverage_targets
+    from fpga_agent.self_test import generate_public_self_test
+    hints=[{'public_quote':QUOTE,'outputs':['received'],'instruction':'COPY THE OLD ANSWER',
+            'expected':{'received':99},'context_label':'PRIVATE_INTERNAL_STATE'},
+           {'spec_quote':QUOTE,'inputs':{'payload':0},'required_target':'OLD_PLANNED_STATE'},
+           {'public_quote':'not public text','outputs':['received']},
+           {'public_quote':QUOTE,'outputs':['invented']}]
+    projected=public_coverage_targets(hints,PROMPT,{'received'})
+    assert len(projected)==2
+    assert not any(x in json.dumps(projected) for x in ('OLD','COPY','expected','payload','PRIVATE'))
+    value,_=normalize_scenarios(scenarios(),CONTRACT)
+    replies=iter([value,{'answers':[{'trace':0,'step':0,'output':'received','value':18,'spec_quote':QUOTE}]}]);calls=[]
+    def generate(**kw):
+        calls.append(kw);return GenerationResponse(json.dumps(next(replies)),'local',0,'stop')
+    result=generate_public_self_test(task=PublicRTLTask('unseen',PROMPT),
+        client=SimpleNamespace(generate=generate),model='local',run_dir=tmp_path,max_tokens=2048,
+        timeout_seconds=90,seed=0,scenario_mode=True,coverage_scenarios=hints)
+    assert result.accepted and len(calls)==2
+    request=calls[0]['messages'][1]['content']
+    assert 'PUBLIC CLAUSES TO CONSIDER' in request and QUOTE in request
+    assert not any(x in request for x in ('COPY THE OLD ANSWER','PRIVATE_INTERNAL_STATE','OLD_PLANNED_STATE'))
+    meta=json.loads((tmp_path/'scenario_result.json').read_text())
+    assert meta['observation_coverage']['assertions_by_output']=={'received':1}
+    assert meta['observation_coverage']['behavioral_completeness']=='not_proven'
+
+
+def test_output_assertion_inventory_does_not_claim_unchecked_outputs_are_verified():
+    from fpga_agent.test_scenarios import scenario_observations
+    value,_=normalize_scenarios(scenarios(),CONTRACT)
+    contract=replace(CONTRACT,ports=CONTRACT.ports+(PortContract('output','other',1),))
+    observed=scenario_observations(value,contract)
+    assert observed['outputs_without_assertions']==['other']
+    assert not observed['affects_pass_verdict']
+
+
 @pytest.mark.parametrize('placeholder',['// ...','// Remaining branches omitted','/* TODO: implement all cases */'])
 def test_explicit_incomplete_design_routes_to_repair(placeholder):
     source='module TopModule(input a,output y); assign y=a;\n'+placeholder+'\nendmodule'

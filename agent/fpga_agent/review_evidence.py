@@ -201,6 +201,24 @@ def _packing_source_widths(candidate: str) -> tuple[str, dict[str, int]]:
             widths[name] = width
     for name in ambiguous:
         widths.pop(name, None)
+    # Reuse the interface parser for ANSI inherited declarations (input a,b),
+    # rather than guessing the width of b or treating an ordinary spelling as
+    # unsupported arithmetic. Signed/noncanonical/parameterized ranges abstain.
+    from fpga_agent.rtl_checks import _header_port_contracts, _header_signedness
+    headers = list(re.finditer(r'\bmodule\s+[A-Za-z_]\w*\s*\(([^;]*?)\)\s*;', source, re.S))
+    if len(headers) == 1 and '=' not in headers[0][1]:
+        header = headers[0][1]
+        signedness = _header_signedness(header)
+        for name, (direction, width, packed_range) in _header_port_contracts(header).items():
+            if (name in ambiguous or direction is None or signedness.get(name)
+                    or type(width) is not int or not 1 <= width <= 256
+                    or (packed_range and not re.fullmatch(r'\[\s*\d+\s*:\s*0\s*\]', packed_range))):
+                widths.pop(name, None)
+                continue
+            if name in widths and widths[name] != width:
+                widths.pop(name, None)
+            else:
+                widths[name] = width
     return source, widths
 
 

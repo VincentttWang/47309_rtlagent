@@ -361,7 +361,11 @@ def validate_semantic_ir(
 
     history = _objects(ir.get("history"))
     if semantic_contract.requires_history and not history:
-        _error(result, "semantic_ir_history_missing", "The public task requires preserved history, but IR history is empty.")
+        # Storage can be encoded in distinct states rather than a separate
+        # register. Schema shape cannot prove either preservation or its loss.
+        result.issues.append(SemanticIRIssue("warning", "semantic_ir_history_review_required",
+            "Preserved history is required. Check capture, ignored-input hold and restoration "
+            "through the complete state transitions; an empty history list is not itself a defect."))
 
     if design_contract.reset_ports:
         if not isinstance(reset, dict):

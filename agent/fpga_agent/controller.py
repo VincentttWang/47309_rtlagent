@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 from fpga_agent.candidate import CandidateLedger, deterministic_cleanup
+from fpga_agent.candidate_review import retain_public_witnesses, replay_public_witnesses
 from fpga_agent.deterministic_repair import apply_deterministic_repairs
 from fpga_agent.evaluation import evaluate_public_candidate, complete_public_synthesis
 from fpga_agent.knowledge import KnowledgeEntry, VivadoKnowledgeBase
@@ -100,9 +101,17 @@ def _failure_signature(failure: dict, static_issues: list[dict]) -> tuple:
             if issue.get("severity") == "error"
         )
     )
+    messages = list(failure.get('diagnostics', []))
+    if failure.get('category') in {'compile_error', 'elaboration_error'}:
+        # Cascading errors and moving line numbers must not conceal an
+        # unchanged compiler root cause. This controls edit SCOPE, not ranking.
+        first = failure.get('first_causal_message') or next(
+            (m for m in messages if 'ERROR' in str(m).upper()), None)
+        if first:
+            messages = [first]
     diagnostics = tuple(sorted({
         re.sub(r"\s+", " ", re.sub(r"\s*\[[^\]]*\.(?:sv|v):\d+\]", "", str(line))).strip()
-        for line in failure.get("diagnostics", [])
+        for line in messages
     })) if not error_codes else ()
     return (str(failure.get("category", "unknown")), error_codes, diagnostics)
 
@@ -165,6 +174,7 @@ def run_controller(
     # Custom evaluators retain their existing full-verification contract.
     deferred_synthesis = evaluator is evaluate_public_candidate
     synthesis_cache: dict = {}
+    public_witnesses: list[dict] = []
     run_dir.mkdir(parents=True, exist_ok=True)
     raw = initial_candidate_file.read_text(encoding="utf-8", errors="replace")
     cleanup = deterministic_cleanup(
@@ -357,6 +367,16 @@ def run_controller(
         if deferred_synthesis:
             (round_dir / "evaluation.json").write_text(
                 json.dumps(evaluation, ensure_ascii=False, indent=2), encoding="utf-8")
+        retain_public_witnesses(evaluation.get('candidate_semantic_review') or {}, current_source,
+                                task, public_witnesses)
+        evaluation['public_witness_replay'] = replay_public_witnesses(current_source, task, public_witnesses)
+        if ledger.best_round is not None and public_witnesses:
+            incumbent = next(item for item in ledger.records if item.round_index == ledger.best_round)
+            ledger.refresh_public_witnesses(incumbent.round_index, replay_public_witnesses(
+                Path(incumbent.candidate_file).read_text(encoding='utf-8'), task, public_witnesses))
+        (round_dir / 'public_witness_replay.json').write_text(json.dumps({
+            'witnesses': public_witnesses, 'result': evaluation['public_witness_replay']}, indent=2), encoding='utf-8')
+        (round_dir / 'evaluation.json').write_text(json.dumps(evaluation, ensure_ascii=False, indent=2), encoding='utf-8')
         record = ledger.record(
             round_index=round_index,
             origin="initial" if round_index == 0 else "repair",

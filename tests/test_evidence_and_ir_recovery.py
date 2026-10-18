@@ -143,5 +143,6 @@ def test_state_card_failure_routes_by_cause_not_planner_encoding(tmp_path,monkey
         client=SimpleNamespace(generate=generate,timeout_seconds=355),
         generation_config=GenerationConfig('local',reasoning_mode='always',self_test_enabled=True),
         controller_config=ControllerConfig(total_timeout_seconds=355),knowledge_base=VivadoKnowledgeBase([]))
-    assert bool(calls)==(issue=='semantic_ir_missing_or_invalid_json')
+    assert calls  # Both causes may try a fresh checklist, never accept the rejected card.
+    assert 'No previous plan is supplied' in calls[0]['messages'][0]['content']
     assert bool(result['final_rtl_file'])==(issue=='semantic_ir_missing_or_invalid_json')

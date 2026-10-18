@@ -9,7 +9,7 @@ import json
 import re
 import time
 
-from fpga_agent.behavior_coverage import canonical_public_quote
+from fpga_agent.behavior_coverage import canonical_public_quote, public_coverage_targets
 from fpga_agent.sampled_relations import RELATION_SANITY
 from fpga_agent.semantic_contract import MODULE_SCOPE_GUIDANCE
 
@@ -41,6 +41,12 @@ trace, 128 total edges. Prefer ONE short, discriminating trace; do not expand
 loops into many rows. cycles>1 checks only the last edge, not each intermediate
 edge. Include a non-palindromic complete transaction when testing transfer order.
 No reference solution, DUT RTL or old reviewer expectation is supplied.
+Within these same bounds, check every public output when its value can be
+established. For tables bind outputs to their own row/column labels; do not
+assume all asserted states share an output. For waveforms consider changes
+while the clock is held constant, not just edges. For interacting controls
+include isolated controls and any explicitly specified simultaneous case.
+Describe untested behavior in limitations, not an invented expected value.
 """ + RELATION_SANITY + MODULE_SCOPE_GUIDANCE
 
 
@@ -195,8 +201,38 @@ def validate_scenarios(value, contract, prompt):
     return errors
 
 
+def metadata_recovery_supported(value, errors, prompt):
+    """A metadata-only protocol cannot repair stimulus/timing/schema defects."""
+    if not isinstance(value,dict) or not isinstance(value.get('traces'),list):
+        return False
+    supported={'invalid limitations'}
+    for i,trace in enumerate(value['traces']):
+        if not isinstance(trace,(dict,list)):
+            supported.add(f'trace {i}: invalid shape')
+        if not isinstance(trace,dict) or not isinstance(trace.get('steps'),list):
+            continue
+        for j,step in enumerate(trace['steps']):
+            if isinstance(step,dict) and step.get('expect') and not canonical_public_quote(step.get('spec_quote'),prompt):
+                supported.add(f'trace {i} step {j}: missing public expectation evidence')
+    return bool(errors) and all(error in supported for error in errors)
+
+
+def scenario_observations(value, contract):
+    """Count assertions only; the presence of a check proves no behavior."""
+    outputs={p.name for p in contract.ports if p.direction=='output'}
+    counts={name:0 for name in sorted(outputs)}
+    for trace in value['traces']:
+        for step in trace['steps']:
+            for name in step['expect']:counts[name]+=1
+    return {'assertions_by_output':counts,'outputs_without_assertions':[n for n,c in counts.items() if not c],
+            'behavioral_completeness':'not_proven','affects_pass_verdict':False}
+
+
 def render_scenarios(value, contract):
     """Render validated integers only; cannot embed model code or read DUT state."""
+    supported, reason = scenario_support(contract)
+    if not supported:
+        raise ValueError(reason)
     clock=contract.clock_ports[0] if contract.clock_ports else None
     inactive=0 if contract.clock_edge=='posedge' else 1
     names={p.name for p in contract.ports}
@@ -287,22 +323,36 @@ def independent_scenarios(payload,value,contract,prompt):
     return new
 
 
-def generate_scenarios(*,task,contract,client,model,run_dir,max_tokens,timeout_seconds,seed,syntax_checker=None,recovery_feedback=None):
+def generate_scenarios(*,task,contract,client,model,run_dir,max_tokens,timeout_seconds,seed,syntax_checker=None,recovery_feedback=None,coverage_scenarios=None):
     run_dir.mkdir(parents=True,exist_ok=True)
     deadline=time.monotonic()+timeout_seconds;attempts=[];result={'accepted':False,'reason':'scenario budget unavailable',
         'source':'model_public_scenarios','confidence':'advisory','repair_eligible':False,'testbench_file':None,
         'model':model,'attempts':attempts};value=None
+    targets=public_coverage_targets(coverage_scenarios,task.prompt,{p.name for p in contract.ports if p.direction=='output'})
+    result['public_coverage_targets']=targets
     try:
+        rebuild = False
+        driver_interface = {'inputs': {p.name: {'width': p.width, 'packed_range': p.packed_range}
+            for p in contract.ports if p.direction == 'input' and p.name not in contract.clock_ports},
+            'outputs': {p.name: {'width': p.width, 'packed_range': p.packed_range}
+            for p in contract.ports if p.direction == 'output'},
+            'framework_owned_clocks': list(contract.clock_ports), 'sampling_edge': contract.clock_edge}
         for index in range(2):
             remaining=deadline-time.monotonic()
             if remaining<25:break
             prompt='PUBLIC SPECIFICATION:\n'+task.prompt
+            prompt+='\nEXACT DRIVER INTERFACE (only these inputs may be driven; clocks belong to framework):\n'+json.dumps(driver_interface)
+            if targets:
+                prompt+='\nPUBLIC CLAUSES TO CONSIDER (not prior expected values or proof of coverage):\n'+json.dumps(targets)+\
+                    '\nDerive behavior independently from the whole specification. These clauses may interact; do not invent priority or initialization.'
             if recovery_feedback:
                 prompt+='\nACTUAL PUBLIC TEST DIAGNOSTIC (not evidence that DUT is wrong):\n'+str(recovery_feedback)[-4000:]
-            if index:
+            if index and not rebuild:
                 prompt+='\nCURRENT SCENARIO REPRESENTATION:\n'+json.dumps(value)+'\nMECHANICAL ERRORS:\n'+json.dumps(errors)+\
                     '\nRepair only those representation fields. Preserve already-valid input patterns, expected values and evidence. Do not replace the scenario with a different test.'
-            metadata_repair=index and isinstance(value,dict) and isinstance(value.get('traces'),list)
+            if rebuild:
+                prompt+='\nThe earlier representation was unusable. Independently derive a new short test from public text; no earlier oracle is supplied. Mechanical diagnostics only:\n'+json.dumps(errors)
+            metadata_repair=index and not rebuild and isinstance(value,dict) and isinstance(value.get('traces'),list)
             system=SCENARIO_SYSTEM
             if metadata_repair:
                 system=('Repair scenario metadata only. Return {"updates":[{"path":["traces",0,"steps",0,"spec_quote"],"value":"exact public excerpt"}]}.'
@@ -326,8 +376,16 @@ def generate_scenarios(*,task,contract,client,model,run_dir,max_tokens,timeout_s
             if isinstance(value,dict) and value.get('supported') is False:
                 result['reason']='model reports scenario representation unsupported';return result
             if not errors:break
+            if (index==0 and isinstance(value,dict) and isinstance(value.get('traces'),list)
+                    and not metadata_recovery_supported(value,errors,task.prompt)):
+                # A metadata patch cannot change clocks/stimuli/timing. Use
+                # the existing second slot for a BLIND new representation,
+                # never a patch to fit expected answers to the DUT.
+                rebuild = True
+                result['recovery_mode']='independent_public_rebuild'
         if value is None or errors:
             result['reason']='invalid public scenario representation';return result
+        result['observation_coverage']=scenario_observations(value,contract)
         (run_dir/'scenarios.json').write_text(json.dumps(value,indent=2),encoding='utf-8')
         source=render_scenarios(value,contract);path=run_dir/'self_test.sv';path.write_text(source,encoding='utf-8')
         remaining=deadline-time.monotonic()
