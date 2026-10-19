@@ -90,8 +90,8 @@ class ExplicitMooreTable:
 
 
 _ROW_PATTERN = re.compile(
-    r"^\s*([A-Za-z_]\w*)\s*\|\s*([A-Za-z_]\w*)\s*,\s*"
-    r"([A-Za-z_]\w*)\s*\|\s*([01])\s*$"
+    r"^\s*([A-Za-z_]\w*|\d+)\s*\|\s*"
+    r"([A-Za-z_]\w*|\d+)\s*,\s*([A-Za-z_]\w*|\d+)\s*\|\s*([01])\s*$"
 )
 
 
@@ -142,8 +142,6 @@ def extract_explicit_moore_table(
     """
 
     if contract.operation != "finite_state_machine":
-        return None
-    if not re.search(r"\bMoore(?:-type)?\b", prompt, re.IGNORECASE):
         return None
     rows = _parse_rows(prompt)
     if not rows:

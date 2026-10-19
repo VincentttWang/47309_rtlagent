@@ -44,6 +44,7 @@ from fpga_agent.semantic_ir import (
     strip_semantic_ir,
     validate_semantic_ir,
 )
+from understand.bridge import build_spec as build_deterministic_spec
 
 
 AGENT_GENERATION_SYSTEM_PROMPT = """Generate synthesizable SystemVerilog RTL.
@@ -561,6 +562,60 @@ def run_agent(
         encoding="utf-8",
     )
     design_context = format_design_context(design_contract)
+    deterministic_spec_context = ""
+    deterministic_spec_metadata: dict = {"status": "not_applicable"}
+    try:
+        deterministic_spec = build_deterministic_spec(task.task_id, task.prompt)
+        deterministic_context = deterministic_spec.context
+        formal_kinds = {"waveform", "kmap", "truth", "state_transition", "state_diagram"}
+        formal_source = deterministic_spec.source in {
+            "table", "minimize", "truth_conditions", "fsm_contract"
+        }
+        formal_kind_detected = bool(
+            deterministic_context
+            and formal_kinds.intersection(deterministic_context.table_kinds)
+        ) or bool(
+            deterministic_context
+            and deterministic_context.artifacts.get("fsm")
+        )
+        accepted = bool(
+            deterministic_spec.ok
+            and deterministic_spec.verified
+            and formal_source
+            and formal_kind_detected
+        )
+        deterministic_spec_metadata = {
+            "status": "accepted" if accepted else "rejected_or_unavailable",
+            "source": deterministic_spec.source,
+            "verified": deterministic_spec.verified,
+            "table_kinds": deterministic_context.table_kinds if deterministic_context else [],
+            "notes": deterministic_spec.notes,
+            "accepted": accepted,
+        }
+        if accepted:
+            deterministic_spec_context = (
+                "MACHINE-DERIVED, AUDITED PUBLIC BEHAVIOR CONTRACT:\n"
+                "The following contract was derived without a model and passed the "
+                "understanding pipeline audit. Preserve its exact truth-table, "
+                "transition, output, and cycle semantics. If it conflicts with "
+                "an interpretation, re-read the public prompt and do not invent behavior.\n\n"
+                + deterministic_spec.spec_text
+            )
+            deterministic_spec.dump(run_dir / "deterministic_understanding")
+        (run_dir / "deterministic_understanding.json").write_text(
+            json.dumps(deterministic_spec_metadata, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception as error:
+        deterministic_spec_metadata = {
+            "status": "unavailable",
+            "error": f"{type(error).__name__}: {error}",
+            "accepted": False,
+        }
+        (run_dir / "deterministic_understanding.json").write_text(
+            json.dumps(deterministic_spec_metadata, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
     explicit_fsm_table = extract_explicit_moore_table(task.prompt, design_contract)
     explicit_fsm_context = ""
     if explicit_fsm_table is not None:
@@ -582,6 +637,8 @@ def run_agent(
         semantic_contract, include_legacy_sections=generation_config.planning_format == "legacy_text"
     )
     public_context = task.prompt + "\n\n" + design_context
+    if deterministic_spec_context:
+        public_context += "\n\n" + deterministic_spec_context
     boundary_review = public_boundary_review(task.prompt)
     (run_dir / "public_boundary_review.json").write_text(
         json.dumps(boundary_review, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -1635,7 +1692,18 @@ def run_agent(
             "wall_time_seconds": round(elapsed, 3),
             "initial_generation": initial_metadata,
             "controller": None,
-            "final_rtl_file": None,
+            "final_rtl_file": str(initial_candidate.resolve())
+            if has_complete_top_module(
+                initial_candidate.read_text(encoding="utf-8", errors="replace"),
+                task.design_top,
+            )
+            else None,
+            "fallback_candidate": "initial_generation"
+            if has_complete_top_module(
+                initial_candidate.read_text(encoding="utf-8", errors="replace"),
+                task.design_top,
+            )
+            else None,
         }
     else:
         repair_provider = LLMRepairProvider(
