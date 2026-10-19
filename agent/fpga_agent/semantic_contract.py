@@ -380,6 +380,9 @@ def extract_semantic_contract(
         or design_contract.operation in {"finite_state_machine", "protocol"}
     )
     explicit_moore_table = extract_explicit_moore_table(prompt, design_contract)
+    from fpga_agent.public_state_logic import _graph_rows,extract_state_logic
+    explicit_state_graph=bool(_graph_rows(prompt) is not None and design_contract.clock_ports
+                              and extract_state_logic(design_contract,prompt) is None)
     temporal = bool(_TEMPORAL_PATTERN.search(prompt))
     priority = bool(_PRIORITY_PATTERN.search(prompt))
     # Holding the current register contents is not recovery of independent
@@ -409,7 +412,8 @@ def extract_semantic_contract(
         and
         design_contract.state_required
         and (
-            (explicit_control and (narrative_length or temporal or priority or auxiliary))
+            explicit_state_graph
+            or (explicit_control and (narrative_length or temporal or priority or auxiliary))
             or history
             or (
                 staged_behavior

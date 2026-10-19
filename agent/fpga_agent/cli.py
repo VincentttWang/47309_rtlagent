@@ -221,7 +221,9 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--planning-timeout", type=float, default=75.0)
     agent.add_argument("--complexity-threshold", type=int, default=2)
     agent.add_argument("--read-routing", choices=("hybrid", "script"), default="hybrid")
+    agent.add_argument("--reading-max-tokens", type=int, default=4096)
     agent.add_argument("--disable-self-test", action="store_true")
+    agent.add_argument("--enable-model-self-test", action="store_true", help="Experimental model-generated self-tests (default: deterministic public checks only)")
     agent.add_argument("--self-test-max-tokens", type=int, default=4096)
     agent.add_argument("--self-test-timeout", type=float, default=300.0)
     agent.add_argument("--model-timeout", type=float, default=300.0)
@@ -293,7 +295,9 @@ def build_parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--planning-timeout", type=float, default=75.0)
     benchmark.add_argument("--complexity-threshold", type=int, default=2)
     benchmark.add_argument("--read-routing", choices=("hybrid", "script"), default="hybrid")
+    benchmark.add_argument("--reading-max-tokens", type=int, default=4096)
     benchmark.add_argument("--disable-self-test", action="store_true")
+    benchmark.add_argument("--enable-model-self-test", action="store_true", help="Experimental model-generated self-tests")
     benchmark.add_argument("--self-test-max-tokens", type=int, default=4096)
     benchmark.add_argument("--self-test-timeout", type=float, default=300.0)
     benchmark.add_argument("--model-timeout", type=float, default=300.0)
@@ -484,7 +488,9 @@ def main(argv: list[str] | None = None) -> int:
                 planning_timeout_seconds=args.planning_timeout,
                 complexity_threshold=args.complexity_threshold,
                 read_routing=args.read_routing,
+                reading_max_tokens=args.reading_max_tokens,
                 self_test_enabled=not args.disable_self_test,
+                model_self_test_enabled=args.enable_model_self_test,
                 self_test_max_tokens=args.self_test_max_tokens,
                 self_test_timeout_seconds=args.self_test_timeout,
             ),
@@ -535,7 +541,9 @@ def main(argv: list[str] | None = None) -> int:
             planning_timeout_seconds=args.planning_timeout,
             complexity_threshold=args.complexity_threshold,
             read_routing=args.read_routing,
+            reading_max_tokens=args.reading_max_tokens,
             self_test_enabled=not args.disable_self_test,
+            model_self_test_enabled=args.enable_model_self_test,
             self_test_max_tokens=args.self_test_max_tokens,
             self_test_timeout_seconds=args.self_test_timeout,
         )
@@ -634,11 +642,13 @@ def main(argv: list[str] | None = None) -> int:
             "reasoning_effort": args.reasoning_effort,
             "reasoning_mode": args.reasoning_mode,
             "read_routing": args.read_routing,
+            "reading_max_tokens": args.reading_max_tokens,
             "planning_effort": args.planning_effort,
             "planning_max_tokens": args.planning_max_tokens,
             "planning_timeout": args.planning_timeout,
             "complexity_threshold": args.complexity_threshold,
             "self_test_enabled": not args.disable_self_test,
+            "model_self_test_enabled": args.enable_model_self_test,
             "self_test_max_tokens": args.self_test_max_tokens,
             "self_test_timeout": args.self_test_timeout,
             "model_timeout": args.model_timeout,

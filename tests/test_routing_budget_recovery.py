@@ -264,7 +264,7 @@ endmodule'''
         calls.append(kw)
         return GenerationResponse(next(answers),model,.1,'stop')
     result=generate_public_self_test(task=PublicRTLTask('unseen',prompt),client=SimpleNamespace(generate=generate),
-        model=model,run_dir=tmp_path,max_tokens=4096,timeout_seconds=120,seed=0)
+        model=model,run_dir=tmp_path,max_tokens=4096,timeout_seconds=120,seed=0,allow_model_generation=True)
     assert result.accepted and len(calls)==4
     assert 'alert!==0' in Path(result.testbench_file).read_text()
     assert 'test defect' in result.attempts[0]['reason']
@@ -318,14 +318,11 @@ def test_actual_agent_fresh_spec_recovery_only_for_format_failure(tmp_path,confl
             client=SimpleNamespace(generate=generate),generation_config=GenerationConfig('gpt-oss-20b',read_routing='script',
                 reasoning_mode='adaptive',planning_effort='high',self_test_enabled=True),
             controller_config=ControllerConfig(total_timeout_seconds=355),knowledge_base=VivadoKnowledgeBase([]))
-    if conflict:
-        assert len(calls)==1 and not controller.called and r['termination_reason']=='compact_planning_failed'
-        assert 'No previous plan is supplied' in calls[0]['messages'][0]['content']
-    else:
-        assert r['passed'] and len(calls)==2  # alternate checklist was unusable, then fresh RTL
-        assert controller.call_args.kwargs['require_behavioral_verification']
-        assert controller.call_args.kwargs['accepted_plan'] is None
-        assert r['initial_generation']['reasoning']['planning']['plan_accepted'] is False
+    assert r['passed'] and len(calls)==1
+    assert controller.call_args.kwargs['require_behavioral_verification']
+    assert controller.call_args.kwargs['accepted_plan'] is None
+    assert r['initial_generation']['reasoning']['planning']['plan_accepted'] is False
+    assert 'compact_plan_' not in calls[0]['messages'][1]['content']
 
 
 def test_actual_agent_gives_reading_sixty_seconds_not_five_percent(tmp_path):

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import shutil
 import time
 from dataclasses import asdict, replace
 from pathlib import Path
-from fpga_agent.compact_plan import build_compact_plan, format_only_failure, recover_behavior_checklist
+from fpga_agent.compact_plan import build_compact_plan
 from fpga_agent.candidate_review import review_candidate
 from fpga_agent.counterexample_review import review_counterexample
 from fpga_agent.sampled_relations import RELATION_SANITY
@@ -36,7 +37,7 @@ from fpga_agent.semantic_contract import (
     parse_semantic_plan,
 )
 from fpga_agent.semantic_review import review_semantic_plan, unconfirmed_plan_can_continue, behavior_scenarios
-from fpga_agent.self_test import generate_public_self_test
+from fpga_agent.self_test import generate_public_self_test, SelfTestGenerationResult
 from fpga_agent.semantic_ir import (
     format_semantic_card_plan,
     format_validated_semantic_ir,
@@ -147,7 +148,8 @@ def _can_defer_to_semantic_review(
 
 
 def _uses_compact_semantic_card(
-    *, semantic_enabled: bool, semantic_profile: str, has_explicit_fsm_table: bool
+    *, semantic_enabled: bool, semantic_profile: str, has_explicit_fsm_table: bool,
+    has_public_clock: bool = True,
 ) -> bool:
     """Keep simple story FSMs out of the long free-form planning path.
 
@@ -158,6 +160,7 @@ def _uses_compact_semantic_card(
 
     return (
         semantic_enabled
+        and has_public_clock
         and not has_explicit_fsm_table
         and semantic_profile == "narrative_state_machine"
     )
@@ -215,7 +218,7 @@ def _build_compact_semantic_card(
             )
             quality.write_json(quality_path)
             return None, None, quality.to_dict()
-        validation = validate_semantic_ir(card, design_contract, semantic_contract)
+        validation = validate_semantic_ir(card, design_contract, semantic_contract, public_prompt=task.prompt)
         metadata = validation.to_dict()
         quality = PlanQualityResult(
             issues=[PlanIssue(issue.severity, issue.code, issue.message) for issue in validation.issues]
@@ -372,6 +375,8 @@ def _build_compact_semantic_card(
     for revision_index in range(1, 3):
         if review.accepted or not review.output_valid:
             break
+        if remaining_seconds() < 15:
+            break  # Return the reserve to fresh RTL rather than a doomed tail call.
         review_issue_text = "\n".join(f"- {issue}" for issue in revision_feedback)
         revision_guidance = [] if knowledge_base is None else knowledge_base.retrieve(
             category="semantic_check_failed", diagnostics=list(revision_feedback),
@@ -582,6 +587,14 @@ def run_agent(
         semantic_contract, include_legacy_sections=generation_config.planning_format == "legacy_text"
     )
     public_context = task.prompt + "\n\n" + design_context
+    from fpga_agent.public_state_logic import public_state_context
+    state_binding_context=public_state_context(design_contract,task.prompt)
+    if state_binding_context:public_context+='\n\n'+state_binding_context
+    from fpga_agent.public_binary_matrix import public_mapping_packet
+    mapping_packet=public_mapping_packet(design_contract,task.prompt)
+    if mapping_packet['status']!='unavailable':
+        public_context+='\n\nPUBLIC COORDINATE BINDING:\n'+json.dumps(mapping_packet)
+        public_context+='\nUse confirmed literal coordinates consistently; an unconfirmed convention is NOT an accepted mapping. Never infer correctness from agreement with a proposed test.'
     boundary_review = public_boundary_review(task.prompt)
     (run_dir / "public_boundary_review.json").write_text(
         json.dumps(boundary_review, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -599,6 +612,7 @@ def run_agent(
 
     initial_dir = run_dir / "initial_generation"
     initial_dir.mkdir(parents=True, exist_ok=True)
+    (initial_dir/'public_mapping_context.json').write_text(json.dumps(mapping_packet,indent=2),encoding='utf-8')
     (initial_dir / "reading_coverage.json").unlink(missing_ok=True)
     decision = decide_initial_reasoning(
         task.prompt,
@@ -611,7 +625,8 @@ def run_agent(
             prompt=task.prompt, contract=design_contract, decision=decision,
             card_supported=_uses_compact_semantic_card(
                 semantic_enabled=semantic_contract.enabled,
-                semantic_profile=semantic_contract.profile, has_explicit_fsm_table=False),
+                semantic_profile=semantic_contract.profile, has_explicit_fsm_table=False,
+                has_public_clock=bool(design_contract.clock_ports) and not bool(state_binding_context)),
             client=client, config=generation_config, run_dir=initial_dir,
             timeout_seconds=min(60.0, max(0.0, controller_config.total_timeout_seconds
                                         - (time.monotonic() - started))),
@@ -675,6 +690,7 @@ def run_agent(
         semantic_enabled=semantic_contract.enabled,
         semantic_profile=semantic_contract.profile,
         has_explicit_fsm_table=explicit_fsm_table is not None,
+        has_public_clock=bool(design_contract.clock_ports) and not bool(state_binding_context),
     )
     if read_route != "script":
         uses_compact_semantic_card = decision.enabled and read_route == "state_card"
@@ -834,6 +850,7 @@ def run_agent(
                         proposed_plan,
                         design_contract,
                         semantic_contract,
+                        public_prompt=task.prompt,
                     ).accepted
                 )
                 truncated_semantic_plan = bool(
@@ -923,6 +940,7 @@ def run_agent(
                                     revised_plan,
                                     design_contract,
                                     semantic_contract,
+                                    public_prompt=task.prompt,
                                 ).accepted
                             )
                             revised_plan_usable = (
@@ -1149,6 +1167,7 @@ def run_agent(
                         implementation_plan,
                         design_contract,
                         semantic_contract,
+                        public_prompt=task.prompt,
                     )
                     semantic_ir_metadata = {
                         "initial": ir_validation.to_dict(),
@@ -1203,6 +1222,7 @@ def run_agent(
                                     ir_revised_plan,
                                     design_contract,
                                     semantic_contract,
+                                    public_prompt=task.prompt,
                                 )
                                 if revised_ir_validation.accepted:
                                     implementation_plan = strip_semantic_ir(
@@ -1315,40 +1335,19 @@ def run_agent(
                 f"{type(error).__name__}: {error}\n", encoding="utf-8"
             )
 
-    if (planning_failure_reason and not implementation_plan
-            and not (planning_metadata or {}).get('checklist_recovery')
-            and generation_config.self_test_enabled
-            and any(p.direction == "output" for p in design_contract.ports)):
-        # Share the EXISTING planning deadline/reserve; never extend total time.
-        checklist_budget = min(60.0, max(0.0, plan_budget
-            - (time.monotonic() - started - elapsed_before_planning)))
-        checklist, checklist_metadata = recover_behavior_checklist(task=task,
-            semantic_contract=semantic_contract, client=planning_client, config=generation_config,
-            run_dir=initial_dir / "checklist_recovery", timeout_seconds=checklist_budget)
-        planning_metadata = dict(planning_metadata, checklist_recovery=checklist_metadata)
-        if checklist:
-            implementation_plan = checklist
-            validated_semantic_ir = None  # Never apply the rejected card to a fresh plan.
-            quality_gate_feedback = []
-            (initial_dir / "implementation_plan.txt").write_text(checklist + "\n", encoding="utf-8")
-            planning_failure_reason = None
-            planning_metadata.update(status="independent_checklist_accepted", plan_accepted=True,
-                behavioral_verification_required=True, plan_source="independent_public_checklist")
-        elif checklist_metadata.get("confirmed_semantic_conflict"):
-            planning_failure_reason = "semantic_planning_failed"
-
+    # A rejected proposal is not a rejected public task. Replace the last
+    # checklist/review round with the normal RTL generation opportunity. Never
+    # carry rejected equations, IR or model-generated expected values into it.
     independent_planning_recovery = bool(
-        planning_failure_reason in {"compact_planning_failed", "semantic_card_rejected"}
-        and format_only_failure(planning_metadata)
-        and generation_config.self_test_enabled
-        and any(p.direction == "output" for p in design_contract.ports)
+        decision.enabled and not implementation_plan
         and controller_config.total_timeout_seconds - (time.monotonic() - started) >= 60)
     if independent_planning_recovery:
         # This does not accept any failed plan. Drop its content and derive a
         # new candidate from public facts; behavioral testing remains mandatory.
-        planning_metadata = dict(planning_metadata, recovery="independent_public_spec_generation",
+        planning_metadata = dict(planning_metadata or {}, recovery="independent_public_spec_generation",
+                                 rejected_plan_reason=planning_failure_reason,
                                  plan_accepted=False, behavioral_verification_required=True)
-        trace_record("planning_recovery", reason="only_representation_or_completeness_failures",
+        trace_record("planning_recovery", reason=planning_failure_reason or "no_usable_plan",
                      action="independent_public_spec_generation", rejected_plan_supplied=False)
         public_context = task.prompt + "\n\n" + design_context
         implementation_plan, validated_semantic_ir = None, None
@@ -1412,7 +1411,7 @@ def run_agent(
             )
         if validated_semantic_ir is not None:
             user_prompt += (
-                "\n\nVALIDATED SEMANTIC IR (machine-checked against public ports, reset, event polarity, priorities, states, and output coverage):\n"
+                "\n\nSTRUCTURALLY VALIDATED SEMANTIC IR (port/event/schema checks and any supported literal public checks; NOT whole-behavior proof):\n"
                 + format_validated_semantic_ir(validated_semantic_ir)
                 + "\nImplement this IR exactly where it agrees with the original public specification; the public specification remains authoritative."
             )
@@ -1441,7 +1440,7 @@ def run_agent(
         reasoning_effort=final_reasoning_effort,
         timeout_seconds=min(
             float(getattr(client, "timeout_seconds", 300.0)),
-            min(120.0, max(1.0, (controller_config.total_timeout_seconds
+            min(180.0, max(1.0, (controller_config.total_timeout_seconds
                 - (time.monotonic() - started)) * 0.55)) if generation_config.self_test_enabled else
             max(1.0, controller_config.total_timeout_seconds - (time.monotonic() - started)),
         ),
@@ -1540,6 +1539,7 @@ def run_agent(
             "effort_selection": effort_decision.to_dict(),
             "planning": planning_metadata,
             "final_reasoning_effort": final_reasoning_effort,
+            "code_generation_timeout_seconds": code_request["timeout_seconds"],
             "fallback": fallback_metadata,
         },
     }
@@ -1551,6 +1551,12 @@ def run_agent(
     self_testbench_file: Path | None = None
     self_test_metadata: dict | None = None
     self_test_repair_eligible = False
+    public_interface_conflicts = []
+    reading_file = initial_dir / 'reading.json'
+    if reading_file.is_file():
+        from fpga_agent.spec_conflicts import interface_conflicts
+        public_interface_conflicts = interface_conflicts(
+            json.loads(reading_file.read_text(encoding='utf-8')), task.prompt, design_contract.ports)
     review_scenarios = behavior_scenarios(
         (planning_metadata or {}).get('final_semantic_review', {}).get('behavior_checks', []))
     coverage_file = initial_dir / "reading_coverage.json"
@@ -1560,26 +1566,64 @@ def run_agent(
     remaining_before_self_test = (
         controller_config.total_timeout_seconds - elapsed_before_self_test
     )
-    initial_static=check_candidate(initial_candidate.read_text(encoding='utf-8'),prompt=task.prompt,design_top=task.design_top)
+    initial_static=check_candidate(initial_candidate.read_text(encoding='utf-8'),prompt=task.prompt,
+        design_top=task.design_top, public_interface_conflicts=public_interface_conflicts)
     initial_static.write_json(initial_dir/'initial_static_check.json')
+    reading_relation_rows=[]
+    relations_file=initial_dir/'reading_behavior_relations.json'
+    if relations_file.is_file():
+        from fpga_agent.public_relations import reading_relations
+        try:
+            packet=json.loads(relations_file.read_text(encoding='utf-8'))
+            selected=json.loads(reading_file.read_text(encoding='utf-8')).get('status')=='selected'
+            if (selected and isinstance(packet,dict)
+                    and packet.get('prompt_sha256')==hashlib.sha256(task.prompt.encode()).hexdigest()):
+                reading_relation_rows=reading_relations({'behavior_relations':packet.get('relations',[])},task.prompt,design_contract)['relations']
+        except (OSError,ValueError,TypeError,AttributeError):
+            trace_record('reading_relations_unavailable',reason='optional artifact invalid; candidate preserved')
     # A single whole-candidate review owns semantic coverage. Do not run a
     # separate sampled audit before the independent public test is even known.
     # Targeted relation derivation is a fallback inside that review, not an
     # additional mandatory layer for every sequential design.
     candidate_review_cache = {}
-    model_test_budget={'remaining':min(90.0,generation_config.self_test_timeout_seconds,
-        max(0.0,remaining_before_self_test-min(120.0,remaining_before_self_test*0.4)))}
+    from fpga_agent.verification_budget import self_test_allowance
+    model_test_budget={'remaining':self_test_allowance(controller_config.total_timeout_seconds,
+        remaining_before_self_test,generation_config.self_test_timeout_seconds)}
 
     def syntax_checker(source, evidence_dir, budget):
         return compile_test_driver(source=source,contract=design_contract,tools=tools,
                                    run_dir=evidence_dir,timeout_seconds=budget)
 
     def budgeted_public_test(**kwargs):
-        allocated=min(float(kwargs.pop('timeout_seconds')),model_test_budget['remaining'])
+        # Use the same candidate-specific conflict decision as evaluation,
+        # BEFORE paying to construct an oracle evaluation cannot safely use.
+        # This also guards controller recovery, not only the initial test.
+        if initial_static.specification_conflicts:
+            evidence_dir=kwargs['run_dir']
+            evidence_dir.mkdir(parents=True,exist_ok=True)
+            skipped=SelfTestGenerationResult(False,
+                'unresolved public interface: self-test skipped before inference; candidate preserved',
+                None,source='public_interface_guard',retryable=False)
+            metadata=dict(skipped.to_dict(),specification_conflicts=initial_static.specification_conflicts,
+                          model_called=False,rtl_repair_authorized=False)
+            (evidence_dir/'result.json').write_text(json.dumps(metadata,ensure_ascii=False,indent=2),encoding='utf-8')
+            trace_record('public_test_skipped',reason='unresolved_public_interface',model_called=False)
+            return skipped
+        global_remaining = controller_config.total_timeout_seconds - (time.monotonic() - started)
+        allocated=max(0.0,min(float(kwargs.pop('timeout_seconds')),model_test_budget['remaining'],
+            self_test_allowance(controller_config.total_timeout_seconds,global_remaining,
+                                generation_config.self_test_timeout_seconds)))
+        if not model_test_budget.get('retryable',True):
+            allocated=0.0  # Deterministic public builders remain available.
         test_started=time.monotonic()
         try:
-            return generate_public_self_test(**kwargs,timeout_seconds=allocated,scenario_mode=True,
+            generated=generate_public_self_test(**kwargs,timeout_seconds=allocated,scenario_mode=True,
+                allow_model_generation=generation_config.model_self_test_enabled,
+                reading_relation_rows=reading_relation_rows,
                 syntax_checker=syntax_checker if tools is not None else None)
+            if not getattr(generated,'retryable',True):
+                model_test_budget['retryable']=False
+            return generated
         finally:
             model_test_budget['remaining']=max(0.0,model_test_budget['remaining']-(time.monotonic()-test_started))
             trace_record('model_test_budget',allocated_seconds=allocated,
@@ -1595,10 +1639,7 @@ def run_agent(
                 model=generation_config.model,
                 run_dir=self_test_dir,
                 max_tokens=generation_config.self_test_max_tokens,
-                timeout_seconds=min(
-                    generation_config.self_test_timeout_seconds,
-                    60.0,
-                ),
+                timeout_seconds=model_test_budget['remaining'],
                 seed=generation_config.seed,
                 coverage_scenarios=review_scenarios,
             )
@@ -1742,6 +1783,27 @@ def run_agent(
                     "Fix concrete test syntax/timing/oracle issues; derive expectations from the public prompt."
             }, ensure_ascii=False)
 
+        review_witness_state = {'available': True}
+        existing_checks = {k:(self_test_metadata or {}).get(k) for k in ('source','reason','confidence')}
+        existing_checks['whole_spec_coverage'] = 'not_proven'
+        if self_testbench_file is not None:
+            from fpga_agent.test_scenarios import bound_scenarios, expectation_questions
+            existing_scenarios = bound_scenarios(self_testbench_file,task)
+            if existing_scenarios is not None:
+                histories = expectation_questions(existing_scenarios)
+                if len(json.dumps(histories)) <= 6000:
+                    existing_checks['input_histories_without_expected_values'] = histories
+                else:
+                    existing_checks['history_context'] = 'omitted_size_limit; do not infer unreported coverage'
+            inventory_file = self_testbench_file.parent/'coverage_inventory.json'
+            if inventory_file.is_file():
+                try:
+                    inventory = json.loads(inventory_file.read_text(encoding='utf-8'))
+                    if isinstance(inventory,dict):
+                        existing_checks['selected_checks'] = inventory.get('selected_checks',[])
+                except (OSError,ValueError):
+                    existing_checks['inventory_status'] = 'unavailable_not_a_design_defect'
+
         def review_public_candidate(source, plan, evidence_dir, review_budget):
             # Per-run cache: task/model/settings/cues are fixed by this closure;
             # source bytes and plan metadata must also agree. UNKNOWN is reused
@@ -1755,7 +1817,11 @@ def run_agent(
                 return cached
             result = review_candidate(client=client, model=generation_config.model, task=task,
                 source=source, plan=plan, run_dir=evidence_dir, timeout_seconds=review_budget,
-                seed=generation_config.seed, coverage_scenarios=review_scenarios)
+                seed=generation_config.seed, coverage_scenarios=review_scenarios,
+                allow_scenario_execution=review_witness_state['available'],
+                existing_checks=existing_checks)
+            if result.get('proposed_testbench_file'):
+                review_witness_state['available'] = False
             candidate_review_cache[key] = result
             return result
 
@@ -1780,6 +1846,7 @@ def run_agent(
                 test_source=test_source, run_dir=evidence_dir, timeout_seconds=review_budget,
                 seed=generation_config.seed),
             candidate_review_provider=review_public_candidate,
+            public_interface_conflicts=public_interface_conflicts,
         )
         final_rtl = None
         if controller_result["best_candidate_file"]:

@@ -10,7 +10,7 @@ $taskArguments = if ($Tasks -eq 'all') { '--all' } else { '--tasks ' + ($Tasks -
 $uploadName = "$ReleaseName-upload-" + [guid]::NewGuid().ToString('N')
 $archive = Join-Path $env:TEMP "$uploadName.tar.gz"
 $remoteArchive = "/tmp/$uploadName.tar.gz"
-$remoteCode = "/workspace/fpga_agent_releases/$ReleaseName"
+$remoteCode = "/workspace/WYH_FPGA_SocChina/$ReleaseName"
 # Refuse active testing before overwriting source. Never kills any process.
 # Avoid embedded double-quoted messages: Windows PowerShell 5.1 strips those
 # quotes in native arguments, so a semicolon in a message becomes shell code.

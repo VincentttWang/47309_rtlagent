@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import copy
 import json
 import re
 import time
@@ -19,6 +20,8 @@ from fpga_agent.verilog_eval import PublicRTLTask
 from fpga_agent.vivado_lint import lint_repair_guidance
 from fpga_agent.rtl_edits import InvalidRepairEdit, executable_fingerprint
 from fpga_agent.verification_evidence import retain_scenario_witnesses
+from fpga_agent.test_scenarios import freeze_scenario_witness
+from fpga_agent.counterexample_review import CounterexampleReviewBudget
 
 
 @dataclass(frozen=True)
@@ -163,6 +166,7 @@ def run_controller(
     counterexample_review_provider=None,
     test_feedback_provider=None,
     minimum_test_recovery_budget_seconds=0.0,
+    public_interface_conflicts=None,
 ) -> dict:
     if config.max_rounds < 1:
         raise ValueError("max_rounds must be at least 1")
@@ -200,23 +204,40 @@ def run_controller(
     best_context: dict | None = None
     test_recovery_attempted = False
     initial_plan_invalidated = False
+    supplementary_test: Path | None = None
+    supplementary_cache: dict = {}
+    counterexample_reviews = CounterexampleReviewBudget()
 
-    def review_executed_failure(evaluation, candidate_path, evidence_dir):
+    def review_executed_failure(evaluation, candidate_path, evidence_dir, *, testbench=None, authoritative=None):
+        testbench = self_testbench_file if testbench is None else testbench
+        authoritative = self_test_repair_eligible if authoritative is None else authoritative
         evidence = evaluation.get("advisory_counterexample")
-        if (counterexample_review_provider is None or not evidence
-                or self_test_repair_eligible or self_testbench_file is None
+        if (not evidence or authoritative or testbench is None
                 or (evaluation.get("self_test") or {}).get("status") != "advisory_failed"
                 or evidence.get("candidate_sha256") != hashlib.sha256(candidate_path.read_bytes()).hexdigest()
-                or evidence.get("test_sha256") != hashlib.sha256(self_testbench_file.read_bytes()).hexdigest()):
+                or evidence.get("test_sha256") != hashlib.sha256(testbench.read_bytes()).hexdigest()):
             return evaluation
+        observations = evaluation.get('scenario_observations') or {}
+        retained_failure = observations.get('status') == 'observed' and any(
+            suite == observations.get('test_sha256') and observations.get('points', {}).get(point) is False
+            for suite, point in scenario_witnesses)
+        if retained_failure:
+            failure = dict(evidence['failure'], rtl_repair_allowed=True, repair_target='rtl',
+                           evidence_scope='retained_executed_public_witness')
+            return dict(evaluation, passed=False, stop_reason='public_counterexample_conflict', failure=failure)
+        if counterexample_review_provider is None:
+            return evaluation
+        mapping_file = testbench.parent / 'public_matrix.json'
+        if mapping_file.is_file():
+            mapping = json.loads(mapping_file.read_text(encoding='utf-8'))
+            evidence = dict(evidence, public_mapping_context={k:mapping[k] for k in
+                ('mapping_basis','public_indices_verified','column_label','row_label',
+                 'column_bits','row_bits','packed_order','mapping_obligation') if k in mapping})
         budget = config.total_timeout_seconds - (time.monotonic() - started)
         if budget < 20:
             return evaluation
-        try:
-            review = counterexample_review_provider(evidence, self_testbench_file.read_bytes().decode("utf-8"),
-                evidence_dir, min(60.0, budget / 3))
-        except (TimeoutError, ValueError, OSError) as error:
-            review = {"status": "unknown", "reason": type(error).__name__}
+        review = counterexample_reviews.review(counterexample_review_provider, evidence,
+            testbench.read_bytes().decode("utf-8"), task.prompt, evidence_dir, min(60.0, budget / 3))
         evaluation["counterexample_review"] = review
         if review.get("status") == "rtl_defect" and review.get("diagnostics"):
             failure = dict(evidence["failure"])
@@ -225,6 +246,48 @@ def run_controller(
                            evidence_scope="model_corroborated_public_witness_only")
             evaluation.update(passed=False, stop_reason="public_counterexample_conflict", failure=failure)
             # Do NOT promote the entire model test to repair_eligible or passed.
+        return evaluation
+
+    def execute_supplement(candidate_path, destination, arguments, *, confirm=True):
+        """One immutable extra suite, cached by DUT/test bytes; never replace the primary."""
+        budget = config.total_timeout_seconds - (time.monotonic() - started)
+        key = (hashlib.sha256(candidate_path.read_bytes()).hexdigest(),
+               hashlib.sha256(supplementary_test.read_bytes()).hexdigest())
+        if key in supplementary_cache:
+            return copy.deepcopy(supplementary_cache[key])
+        if budget < 30:
+            return {'status':'not_run', 'reason':'insufficient_supplementary_budget'}
+        extra = evaluator(**dict(arguments, candidate_file=candidate_path, run_dir=destination,
+            self_testbench_file=supplementary_test, self_test_repair_eligible=False,
+            total_timeout=min(90.0, budget / 3)))
+        if extra.get('feedback_scope') != 'public_agent' or not extra.get('repair_eligible'):
+            raise RuntimeError('Rejected non-public supplementary feedback')
+        if confirm:
+            extra = review_executed_failure(extra, candidate_path, destination/'counterexample_review',
+                testbench=supplementary_test, authoritative=False)
+        supplementary_cache[key] = copy.deepcopy(extra)
+        return extra
+
+    def attach_supplement(evaluation, extra):
+        evaluation['supplementary_verification'] = extra
+        if not evaluation.get('failure'):
+            failure = extra.get('failure') or {}
+            if failure.get('rtl_repair_allowed') is True:
+                evaluation['counterexample_review'] = extra.get('counterexample_review') or {
+                    'status':'rtl_defect', 'scope':'retained_executed_public_witness'}
+                evaluation.update(passed=False, stop_reason='public_counterexample_conflict',
+                    failure=copy.deepcopy(failure), behavioral_verification='public_self_test_failed',
+                    validation_scope='failed_public_checks')
+            else:
+                observations = extra.get('scenario_observations') or {}
+                suite = hashlib.sha256(supplementary_test.read_bytes()).hexdigest()
+                unresolved = any(s == suite and observations.get('points', {}).get(point) is not True
+                                 for s, point in scenario_witnesses)
+                if unresolved:
+                    evaluation.update(passed=False, stop_reason='retained_evidence_unresolved',
+                        failure={'stage':'public_verification','category':'verification_unavailable',
+                            'rtl_repair_allowed':False,
+                            'diagnostics':['A retained supplementary witness was not resolved; preserve the incumbent.']})
         return evaluation
 
     for round_index in range(config.max_rounds):
@@ -263,6 +326,8 @@ def run_controller(
             evaluation_arguments["semantic_ir"] = semantic_ir
         if accepted_plan is not None:
             evaluation_arguments["accepted_plan"] = accepted_plan
+        if public_interface_conflicts:
+            evaluation_arguments['public_interface_conflicts'] = public_interface_conflicts
         if deferred_synthesis:
             evaluation_arguments["defer_synthesis"] = True
         evaluation = evaluator(**evaluation_arguments)
@@ -275,6 +340,9 @@ def run_controller(
                 "may only be used after the agent has finished."
             )
         evaluation = review_executed_failure(evaluation, candidate_path, round_dir / "counterexample_review")
+        if supplementary_test is not None and evaluation.get('static_check', {}).get('passed') and not evaluation.get('failure'):
+            evaluation = attach_supplement(evaluation, execute_supplement(
+                candidate_path, round_dir/'supplementary_execution', evaluation_arguments))
         # Same post-generation check for direct and planned candidates. A
         # model objection is fallible public semantic feedback, not a simulator
         # mismatch. Executed authoritative public passes are not overridden.
@@ -291,6 +359,34 @@ def run_controller(
                 review = candidate_review_provider(current_source, accepted_plan,
                     round_dir / "candidate_semantic_review", min(180.0, review_budget / 2))
                 evaluation["candidate_semantic_review"] = review
+                proposed = review.get('proposed_testbench_file')
+                if proposed and supplementary_test is None:
+                    proposed = freeze_scenario_witness(proposed, task, round_dir/'retained_review_witness')
+                    if proposed is None:
+                        evaluation['supplementary_proposal_status'] = 'rejected_not_framework_bound'
+                    elif self_testbench_file is not None and proposed.read_bytes() == self_testbench_file.read_bytes():
+                        proposed = None
+                        evaluation['supplementary_proposal_status'] = 'duplicate_primary_not_reexecuted'
+                if (proposed and supplementary_test is None
+                        and review.get('status') != 'grounded_model_conflict'
+                        and not evaluation.get('failure')):
+                    # Reuse the existing scenario renderer / AMD evaluator /
+                    # failed-witness confirmation path. No second test-generator
+                    # call and no trust upgrade for candidate-visible expectations.
+                    if self_testbench_file is None:
+                        self_testbench_file, self_test_repair_eligible = Path(proposed), False
+                        evaluation_arguments.update(self_testbench_file=self_testbench_file,
+                            self_test_repair_eligible=False,run_dir=round_dir/'review_witness_execution',
+                            total_timeout=max(0.0,config.total_timeout_seconds-(time.monotonic()-started)))
+                        evaluation = evaluator(**evaluation_arguments)
+                        if evaluation.get('feedback_scope') != 'public_agent' or not evaluation.get('repair_eligible'):
+                            raise RuntimeError('Rejected non-public review witness execution')
+                        evaluation['candidate_semantic_review'] = review
+                        evaluation = review_executed_failure(evaluation,candidate_path,round_dir/'counterexample_review')
+                    else:
+                        supplementary_test = Path(proposed)
+                        evaluation = attach_supplement(evaluation, execute_supplement(
+                            candidate_path, round_dir/'supplementary_execution', evaluation_arguments))
                 if review.get("status") == "grounded_model_conflict" and review.get("diagnostics"):
                     # Preserve executed public failures when available; the
                     # witness supplements them rather than replacing them.
@@ -357,6 +453,12 @@ def run_controller(
                 evaluation = dict(evaluation, passed=False, stop_reason="behavior_unverified")
                 (round_dir / "evaluation.json").write_text(
                     json.dumps(evaluation, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Primary-test recovery may replace its evaluation, not the independent
+        # fixed supplement. Restore cached observations instead of losing them.
+        if (supplementary_test is not None and 'supplementary_verification' not in evaluation
+                and evaluation.get('static_check', {}).get('passed') and not evaluation.get('failure')):
+            evaluation = attach_supplement(evaluation, execute_supplement(
+                candidate_path, round_dir/'supplementary_execution', evaluation_arguments))
         if deferred_synthesis and not config.synthesize_on_delivery:
             evaluation["synthesis"] = {"status": "not_run", "passed": False,
                                        "reason": "disabled_by_configuration"}
@@ -377,6 +479,18 @@ def run_controller(
                                 task, public_witnesses)
         evaluation['public_witness_replay'] = replay_public_witnesses(current_source, task, public_witnesses)
         scenario_points = retain_scenario_witnesses(evaluation, scenario_witnesses)
+        if supplementary_test is not None:
+            extra = evaluation.get('supplementary_verification') or {}
+            extra_points = retain_scenario_witnesses(extra, scenario_witnesses)
+            for status in ('passed', 'failed'):
+                scenario_points[status].extend(extra_points[status])
+            if ledger.best_round is not None:
+                incumbent = next(item for item in ledger.records if item.round_index == ledger.best_round)
+                if incumbent.sha256 != hashlib.sha256(candidate_path.read_bytes()).hexdigest():
+                    incumbent_extra = execute_supplement(Path(incumbent.candidate_file),
+                        round_dir/'incumbent_supplementary_replay', evaluation_arguments, confirm=False)
+                    ledger.refresh_executed_witnesses(incumbent.round_index,
+                        retain_scenario_witnesses(incumbent_extra, scenario_witnesses))
         for status in ('passed', 'failed'):
             evaluation['public_witness_replay'][status].extend(scenario_points[status])
         if ledger.best_round is not None and public_witnesses:
@@ -488,7 +602,8 @@ def run_controller(
         if failure and failure.get("rtl_repair_allowed") is False:
             # Preserve the candidate and exact public evidence. Never turn a
             # license/crash/missing verdict into a speculative model RTL edit.
-            termination_reason = "non_rtl_failure"
+            termination_reason = ('specification_conflict' if failure.get('category') == 'specification_conflict'
+                                  else "non_rtl_failure")
             attempt["next_action"] = "stop_non_rtl_failure"
             (round_dir / "repair_context.json").write_text(
                 json.dumps(attempt, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -793,6 +908,7 @@ def run_controller(
                 semantic_ir=semantic_ir,
                 check_reset_contract=True,
                 accepted_plan=accepted_plan,
+                public_interface_conflicts=public_interface_conflicts,
             )
             preflight_errors = [
                 issue
@@ -823,6 +939,7 @@ def run_controller(
                     semantic_ir=semantic_ir,
                     check_reset_contract=True,
                     accepted_plan=accepted_plan,
+                    public_interface_conflicts=public_interface_conflicts,
                 )
                 preflight_metadata["after"] = after_preflight.to_dict()
                 preflight_source_file = (

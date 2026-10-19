@@ -22,6 +22,12 @@ Every enum value must fit its declared width and be unique. Procedural variable
 declarations must precede executable statements. On functional repair, preserve
 all previously established public requirements and fix the underlying relation,
 not only the one failing input. Recheck the affected domain and boundary cases.
+Before returning, reconcile each public/accepted-plan initialization, reset,
+hold, update and output-visibility obligation with the actual RTL. An initial
+value in a plan or comment does not initialize hardware. Apply initialization
+ONLY when publicly specified; do not fabricate a reset port. A combinational
+output of registers must not acquire an extra registered stage. Verify complete
+transactions and boundary transitions, not only an isolated direction label.
 """
 
 
@@ -58,9 +64,15 @@ class GenerationConfig:
     complexity_threshold: int = 2
     planning_format: str = "compact_json"
     read_routing: str = "script"
+    reading_max_tokens: int = 4096
     self_test_enabled: bool = False
+    model_self_test_enabled: bool = False
     self_test_max_tokens: int = 4096
     self_test_timeout_seconds: float = 300.0
+
+    def __post_init__(self):
+        if type(self.reading_max_tokens) is not int or self.reading_max_tokens<=0:
+            raise ValueError('reading_max_tokens must be a positive integer')
 
 
 def extract_rtl(model_text: str) -> str:

@@ -54,12 +54,10 @@ def test_rejected_candidate_does_not_poison_new_representation_review(tmp_path, 
         public_context=PROMPT, client=SimpleNamespace(generate=generate),
         config=GenerationConfig('local', planning_max_tokens=2048), run_dir=tmp_path,
         timeout_seconds=240, planning_effort='low')
-    assert len(calls) == 4 and len(reviewed) == 2
-    assert '~source' not in calls[-1]['messages'][1]['content']
+    assert len(calls) == 3 and len(reviewed) == 1
     assert metadata['attempts'][0]['status'] == 'semantic_rejected'
-    assert bool(plan) == fresh_accepted
-    assert (failure is None) == fresh_accepted
-    assert metadata['checklist_recovery']['plan_accepted'] == fresh_accepted
+    assert plan is None and failure == 'compact_planning_failed'
+    assert 'checklist_recovery' not in metadata
 
 
 def test_module_scope_guidance_applies_to_planning_and_review():

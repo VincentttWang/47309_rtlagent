@@ -132,6 +132,21 @@ def _parse_complete_encodings(
     return tuple((state, found[state]) for state in states)
 
 
+def external_moore_ports(contract, encodings):
+    """Bind public roles by legacy names or an unambiguous finite interface."""
+    state=next((p for p in contract.ports if p.direction=='input' and p.name.lower()=='state'),None)
+    successor=next((p for p in contract.ports if p.direction=='output' and p.name.lower() in {'next_state','nextstate'}),None)
+    items=encodings.items() if isinstance(encodings,dict) else encodings
+    widths={int(bits.split("'")[0]) for _,bits in items}
+    if len(widths)==1 and not contract.clock_ports and not contract.reset_ports:
+        width=next(iter(widths))
+        inputs=[p for p in contract.ports if p.direction=='input' and p.width==width]
+        outputs=[p for p in contract.ports if p.direction=='output' and p.width==width]
+        if state is None and len(inputs)==1:state=inputs[0]
+        if successor is None and state is not None and len(outputs)==1:successor=outputs[0]
+    return state,successor
+
+
 def extract_explicit_moore_table(
     prompt: str, contract: DesignContract
 ) -> ExplicitMooreTable | None:
@@ -149,23 +164,10 @@ def extract_explicit_moore_table(
     if not rows:
         return None
 
-    state_input = next(
-        (
-            port
-            for port in contract.ports
-            if port.direction == "input" and port.name.lower() == "state"
-        ),
-        None,
-    )
-    next_output = next(
-        (
-            port
-            for port in contract.ports
-            if port.direction == "output"
-            and port.name.lower() in {"next_state", "nextstate"}
-        ),
-        None,
-    )
+    states = tuple(row.state for row in rows)
+    encodings = _parse_complete_encodings(prompt, states)
+
+    state_input,next_output=external_moore_ports(contract,encodings)
     excluded_inputs = set(contract.clock_ports + contract.reset_ports)
     if state_input is not None:
         excluded_inputs.add(state_input.name)
@@ -188,9 +190,9 @@ def extract_explicit_moore_table(
     ):
         return None
 
-    states = tuple(row.state for row in rows)
-    encodings = _parse_complete_encodings(prompt, states)
-    if contract.design_type == "combinational":
+    kind=('combinational' if state_input is not None and next_output is not None
+          and not contract.clock_ports and not contract.reset_ports else contract.design_type)
+    if kind == "combinational":
         if state_input is None or next_output is None or not encodings:
             return None
         if state_input.width != next_output.width:
@@ -203,5 +205,5 @@ def extract_explicit_moore_table(
         rows=rows,
         encodings=encodings,
         reset_state=reset_state,
-        design_type=contract.design_type,
+        design_type=kind,
     )

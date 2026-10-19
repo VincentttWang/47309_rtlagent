@@ -366,6 +366,7 @@ def execute_pipeline(args: argparse.Namespace) -> int:
         "official_revision":declared['official_revision'],"generation":declared.get('generation',{}),
         "configured_context":declared['context'],"deadline_s":float(os.environ.get('FPGA_DEADLINE_S','900')),
         "solver_timeout_s":args.timeout,
+        "reading_max_tokens":int(os.environ.get('READING_MAX_TOKENS','4096')) if mode=='agent' else None,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 
     mode_title = "智能体 (Agent)" if mode == "agent" else "基线 (Baseline)"

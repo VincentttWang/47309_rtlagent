@@ -781,6 +781,9 @@ def _build_repair_prompt(
         "ORIGINAL SPECIFICATION:\n" + request.task.prompt,
         format_design_context(design_contract),
     ]
+    from fpga_agent.public_state_logic import public_state_context
+    state_context=public_state_context(design_contract,request.task.prompt)
+    if state_context:sections.append(state_context)
     if request.public_test_source and request.failure.get("category") == "functional_mismatch":
         sections.append(
             "EXECUTED AGENT PUBLIC SELF-TEST CONTEXT (NOT OFFICIAL/PRIVATE TESTS):\n"

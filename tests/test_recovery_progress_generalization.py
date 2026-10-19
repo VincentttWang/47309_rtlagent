@@ -227,9 +227,9 @@ def test_planning_reserves_alternate_representation_inside_original_deadline(tmp
         semantic_contract=extract_semantic_contract(PROMPT,contract),public_context=PROMPT,
         client=SimpleNamespace(generate=generate),config=GenerationConfig('gpt-oss-20b',self_test_enabled=True),
         run_dir=tmp_path,timeout_seconds=240,planning_effort='low')
-    assert plan==CHECKLIST and failure is None and len(calls)==3
+    assert plan is None and failure == 'compact_planning_failed' and len(calls)==2
     assert sum(c['timeout_seconds'] for c in calls[:2])<=180
-    assert calls[-1]['timeout_seconds']<=30 and clock[0]<=240
+    assert clock[0]<=180  # Reserve is returned to RTL, not another plan/review.
 
 
 def test_controller_delivers_repaired_public_relation_but_never_claims_full_pass(tmp_path):
@@ -271,7 +271,7 @@ def test_state_card_semantic_failure_recovers_only_after_fresh_review(tmp_path,m
         seen.append(kw)
         return (CHECKLIST if accepted else None),dict(status='accepted' if accepted else 'semantic_rejected',
             plan_accepted=accepted,confirmed_semantic_conflict=not accepted,rejected_plan_supplied=False)
-    monkeypatch.setattr(module,'recover_behavior_checklist',recover)
+    monkeypatch.setattr('fpga_agent.compact_plan.recover_behavior_checklist',recover)
     monkeypatch.setattr(module,'generate_public_self_test',lambda **kw:SelfTestGenerationResult(False,'unavailable',None))
     controller_calls=[]
     def controller(**kw):
@@ -282,10 +282,9 @@ def test_state_card_semantic_failure_recovers_only_after_fresh_review(tmp_path,m
         client=SimpleNamespace(generate=lambda **kw:GenerationResponse(source,'local',0,'stop')),
         generation_config=GenerationConfig('local',read_routing='script',reasoning_mode='always',self_test_enabled=True),
         controller_config=ControllerConfig(total_timeout_seconds=900),knowledge_base=VivadoKnowledgeBase([]))
-    assert len(seen)==1 and bool(controller_calls) is accepted
-    if accepted:
-        assert controller_calls[0]['semantic_ir'] is None
-        assert controller_calls[0]['require_behavioral_verification'] and not result['passed']
+    assert not seen and controller_calls
+    assert controller_calls[0]['semantic_ir'] is None
+    assert controller_calls[0]['require_behavioral_verification'] and not result['passed']
 
 
 @pytest.mark.parametrize('extra_driver',[

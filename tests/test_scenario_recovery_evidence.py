@@ -171,7 +171,7 @@ def test_new_scenario_mode_receives_only_public_coverage_targets(tmp_path):
         calls.append(kw);return GenerationResponse(json.dumps(next(replies)),'local',0,'stop')
     result=generate_public_self_test(task=PublicRTLTask('unseen',PROMPT),
         client=SimpleNamespace(generate=generate),model='local',run_dir=tmp_path,max_tokens=2048,
-        timeout_seconds=90,seed=0,scenario_mode=True,coverage_scenarios=hints)
+        timeout_seconds=90,seed=0,scenario_mode=True,coverage_scenarios=hints,allow_model_generation=True)
     assert result.accepted and len(calls)==2
     request=calls[0]['messages'][1]['content']
     assert 'PUBLIC CLAUSES TO CONSIDER' in request and QUOTE in request

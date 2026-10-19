@@ -1,6 +1,503 @@
 # Coverage and candidate evidence (2026-10-14)
 
+## 2026-10-19: planning exits, typed predicates and native feedback
+
+### Reading output allowance
+
+The reading stage now has an independent `reading_max_tokens` configuration,
+default 4096 rather than the old hard-coded 2048 shared with route/output fields.
+The first reading and any existing format-recovery call use this same allowance;
+their existing shared time budget and uniform reasoning policy are unchanged.
+Official/bench entry uses `READING_MAX_TOKENS`; development CLI exposes
+`--reading-max-tokens`. The applied value is recorded in `reading.json` and
+Agent `run_manifest.json`. Baseline constants and scripts are unchanged. A larger
+ceiling does not force a full-length answer or guarantee that all large relations
+fit; optional truncation remains explicitly unverified, not reconstructed.
+
+### State relation bridge: reading is connected to execution
+
+This is a local implementation, not an uploaded/cloud L3 result. The existing
+reading response may now carry `kind=state_machine`: named states, public input
+conditions, transitions, Moore/Mealy output values, public next-state bindings
+and (for stored state) a public reset state. These are behavior relations, not
+model-written testcases or executable expressions. No additional extraction
+request, larger token budget or new timeout was introduced. Large optional
+relations may not fit the existing reading response; unavailable/truncated data
+remains explicitly unverified rather than consuming recovery calls.
+
+`state_relations.py` supplies a shared finite transition interpreter. Existing
+literal external-state tables/graphs are adapted to it; their compact, exhaustive
+SV renderer is retained to avoid replacing existing coverage with bounded model
+histories. Model relations use the same state/input-to-next-state/output semantics
+and the existing framework scenario renderer. External state is explicitly driven
+as a public input; stored state is reached by public reset and reachable input
+histories, never by forcing or reading DUT registers. An optional external-state
+role prevents a weak FSM classification hint from requiring a nonexistent clock;
+it grants no oracle authority and permits settled public-input observations only.
+
+Structural validation binds roles and values to actual ports/ranges, rejects
+overlapping guards/ambiguous output ownership/duplicate encodings and records
+missing transitions. Missing behavior is never filled with a hold/default. Guard
+maps are conjunctions of partial input assignments (omitted inputs are don't-care,
+NOT priority). Next-state bit bindings respect declared ascending/nonzero indices.
+The older Moore-table adapter can infer uniquely bound state/next-state vector
+ports from complete public encodings instead of requiring fixed port names.
+
+Model extraction is always advisory. A real simulated mismatch enters the existing
+two-answer independent counterexample review, with no RTL or accepted plan given
+to the reviewers. Agreement is fallible and authorizes only the executed point;
+the existing controller/witness bank must replay it before a repair can replace
+the incumbent. An incorrect/unknown test expectation does not authorize RTL edits.
+A model-suite pass is not promoted to whole-machine correctness. If a trusted
+literal suite already applies, it is retained; model relation histories are recorded
+as deferred, with direct interpretation conflicts reported by public encodings and
+observations rather than state label spelling. Mixed-authority suite execution is
+still not implemented; it is not claimed as covered by this bridge.
+
+Initial scope is finite combinational external-state logic and reset-established,
+single-clock Moore/Mealy histories. Model relations are bounded to 2..16 states,
+at most 4 data-input bits and 128 transition clauses; the existing literal adapter
+retains its larger limits. Histories use the existing 3-trace/24-step ceiling and
+report missing/unexercised cases. Multi-clock FSMs, unspecified initialization,
+arithmetic/symbolic guard expressions, arbitrary images and minimal-state/resource
+requirements are NOT established by this implementation. No claim of arbitrary
+prose extraction accuracy or guaranteed live-model repair is made.
+
+Verification for this bridge: 683 ordinary regression tests passed. Thirteen
+selected actual LOCAL AMD cases passed across model-state observations, repair
+retention, wrong-oracle containment, clockless external state, renamed literal
+Moore logic, existing graph/numeric tables and sequential Moore shortcuts.
+Counterexample reviewer responses in the closed-loop tests are controlled fixtures
+processed by the real validator/controller, not live-model semantic-accuracy
+measurements. Baseline source/script hashes are unchanged. Packaging includes
+`agent/fpga_agent/state_relations.py`; no new runtime dependency is needed.
+
+### Follow-up review: output authority, full histories and safe composition
+
+The follow-up is local only; no cloud upload, restart or new scored result.
+
+- Temporal parameters can explicitly carry `output_active_value`. Program-built
+  expectations honor active-low as well as active-high outputs. Literal repair
+  eligibility requires a recognized complete output clause and its opposite idle
+  value; unexplained extra output mentions, contradictory annotations and
+  unsupported qualifications remain advisory. A window output condition must
+  bind to the same sampled-input/count relation. Model-supplied polarity never
+  grants authority. This is bounded clause parsing, not arbitrary-prose proof.
+- Sequence histories retain the entire repeated and near-match words instead
+  of truncating them to eight bits. All sampling edges remain; pre-edge checks
+  are concentrated at match boundaries and the final input. Exhaustive developer
+  regression over 1,016 pattern/overlap configurations (binary words of lengths
+  2..8) confirms two match opportunities and compliance with the existing
+  24-step schema. This enumerates generator configurations, not all DUT traces.
+- A trusted temporal history can compose with existing trusted checks in one
+  simulation, with per-component complete public point records. An advisory
+  history or unconfirmed matrix is explicitly deferred when mixing it would
+  contaminate the trusted suite's single authority flag; the trusted components
+  are preserved. Deferred scenarios/evidence remain recorded, not called passed.
+  Executing mixed-authority components with independent verdicts is still a
+  future capability, not silently claimed by this adapter.
+- The existing compositor now chooses collision-free completion ports and wraps
+  its success replacement in a statement block. This preserves conditional
+  failure branches instead of accidentally parking them, and avoids collisions
+  with the scenario renderer's local `completed` vector.
+
+No inference calls or wall-clock ceilings were added. Full histories and mixed
+trusted components increase bounded simulator work; live end-to-end latency and
+scored efficacy still require a deployed run. The broad remaining limits below
+(unsupported temporal semantics, no minimum-state proof, advisory bindings and
+no live-model repair guarantee) still apply.
+
+### Relation extraction entry and the matrix/Mealy/window gaps
+
+This supersedes the earlier remaining-gap notes for 116/129/133 below. It is a
+LOCAL implementation/verification update, not a new cloud score or official L3
+claim. No source was uploaded and no cloud service or test was changed.
+
+Extraction and execution are now separate for three bounded relation kinds:
+`index_binding`, `sequence_match`, `window_count`. They share a single optional
+typed representation (`signals`, `parameters`, `quotes`) rather than introducing
+task-specific aliases or requesting expected-value lists. Literal public facts
+and model reading proposals use the same executor but different authority.
+
+- The existing reading call may provide ONE concise optional relation after
+  completing its normal route/output evidence. Request count, reasoning policy
+  and wall-clock budgets are unchanged; the output allowance is now independently
+  configurable (default 4096, as described above). Invalid optional rows
+  do not trigger a reading retry. If only the last optional relation is truncated,
+  a fully decoded/validated core is retained; no missing routing fields or partial
+  proposals are reconstructed. Broken required data keeps the old recovery path.
+- Optional relations are stored separately with the exact prompt hash. Only the
+  current selected reading is consumed. Stale/malformed optional artifacts cannot
+  abort RTL generation. Relation parameters are NOT fed back into planning/RTL
+  context as a new oracle. Every role is bound to a declared public port; event
+  edge/reset facts still come from the established public contract.
+- A complete literal relation takes precedence over a conflicting model proposal.
+  Competing model interpretations remain unverified rather than choosing the
+  newest. Model-only extraction always remains advisory: valid types and exact
+  source excerpts establish provenance, not truth or permission to rewrite RTL.
+  There is no renewed free-form model test-generator path.
+
+**Variable binding / 116:** explicit packed ranges cannot be overridden. A
+reader-proposed label map must cover the referenced labels and be a full input
+bijection, but still has no semantic authority. An unconfirmed matrix is now
+rendered as a framework-bound public-input history, not an isolated advisory SV
+program. Existing independent failed-point adjudication can therefore retain the
+confirmed point, replay the same history on a repair and compare progress. It
+does not promote every cell or the global mapping to a trusted oracle. A passing
+unconfirmed matrix remains advisory/unverified. Larger diagnostic maps are
+bounded to the existing history budget and report omitted cases.
+
+**Mealy/sequence visibility / 129:** a program-generated bounded matcher checks
+settled inputs BEFORE the sampling edge and the result AFTER it, distinguishing
+Mealy current-input dependence from Moore/registered output. Prefix fallback
+supports overlap; non-overlap and contradictory overlap statements are distinct.
+Patterns/ports/timing are parameters, not fixed to 101/x/z. State is established
+by public reset and a bounded flushing input history, not private state writes
+or assumed power-up values. Checks are bounded, not a minimal-state proof.
+
+**Repeating windows / 133:** a separate parameterized window relation specifies
+the one-time start, number of subsequent sample edges, exact count/value and
+repeating non-overlapping groups. The entry edge is not counted as sample one.
+Checks include exact/near counts, sample placement, ignored start changes after
+launch, output at the completed-window boundary and unchanged output before the
+next sampling edge. Parameters cover lengths 2..8 and counts 0..length; they are
+not tied to three cycles/two highs or any signal names. Unsupported sliding
+windows, extra latency and unresolved event contracts are not inferred.
+
+The existing scenario renderer owns scheduling; these algorithms supply only
+bounded public inputs and expectations. Trusted literal histories now produce
+complete candidate/test-bound point IDs through the existing evidence mechanism.
+Missing/duplicate point records cannot establish complete trusted-suite progress. Model-only
+histories stay advisory and use the already existing failed-witness review path,
+only when a real mismatch occurs. No new unconditional review layer is added.
+
+Read-only historical RTL replay with actual LOCAL AMD tools:
+
+| Saved candidate | New check result | Local execution time (s) |
+| --- | --- | --- |
+| baseline_low/116 | Passed under the unconfirmed binding, still advisory | 9.531 |
+| run15/116 | Concrete failed points, still advisory until independently corroborated | 11.250 |
+| baseline_low/129 | Passed | 8.140 |
+| run13/129 | Passed | 8.172 |
+| run15/129 | Failed before/after-edge observations | 8.484 |
+| baseline_low/133 | Passed | 7.953 |
+| run15/133 | Failed window/output timing observations | 7.937 |
+
+These times exclude inference and final grading. The saved score was used only
+as a post-hoc control label; no reference RTL or private test was read. A passing
+baseline is not assumed to prove the entire specification.
+
+Regression covers renamed signals, changed pattern/width/count, equivalent prose
+through advisory reading, meaningful semantic changes, invalid/competing optional
+relations, immutable declared ranges, truncated optional tails and stale packets.
+Actual AMD tests execute phase-error mutations and replay repairs. The 116 repair
+test exercises the real two-review validation protocol with controlled responses:
+only one corroborated failed point is retained, the corrected candidate is
+selected, and whole behavior remains unverified. This is not a live-model success
+claim; same-configuration cloud testing is still required.
+
+Literal parsers remain deliberately bounded. The advisory reading bridge broadens
+how equivalent prose can reach an executor; it is not universal semantic parsing.
+Its runtime hit rate, false interpretations, added prompt-token cost and live
+corroboration/repair success still need measurement. Arbitrary multi-clock,
+sliding-window and other compound protocol behaviors remain out of scope.
+
+### Run15 evidence audit and scoped public-behavior checks
+
+Run15 completed all 16 selected tasks: L3=4, L1=12, L0/L2=0. This is a
+regression subset, not a new 145-task score. Against run13, 068/101/129 changed
+from L3 to L1; all other selected levels were unchanged. Run15's manifest
+recorded the 900-second limit and low effort. Its deployed source did not yet
+contain the local model-self-test default-off policy or the matrix care-mask
+extension. Do not attribute its score to undeployed local changes.
+
+Evidence root (after the user's directory rename):
+`/workspace/WYH_FPGA_SocChina/gptoss_20261016_164859_a8636bbc/runs/run15`.
+Grades are in `grading/results/agent.<task>.s0.json`; per-task solve times are
+in `solve_return.json`. Diagnostic paths below are relative to each task's
+`diagnostics/` folder. Reference RTL and private tests were not used.
+
+| Observed case | Existing recorded break | Implemented scope, not a whole-spec proof |
+| --- | --- | --- |
+| 063 | `public_self_test/coverage_inventory.json`: no selected check; `controller/rounds/round_00/candidate_semantic_review/response.json`: accepted/no issues. Initial=final RTL. | Serial bit-order loading followed by independent modular decrement and hold; never tests unspecified simultaneous controls. |
+| 068 | Same empty inventory/accepted review; initial=final, enables omitted cascading lower-digit carry. | Packed decimal next-value recurrence from a known, legal observable state. No invented reset value or enable-output bit order. |
+| 101 | Empty inventory, invalid generated scenario representation, accepted candidate review. Literal waveform samples were not executed. | Replay known combinational observations with exact named columns; unknown input rows omitted, unknown output bits unasserted, conflicting observations rejected. No inferred formula. |
+| 134/135 | External current-state interfaces were treated as stateful; proposed scenarios had unsupported phase/clock/quote evidence and stayed unknown. | Explicit numeric tables / edge lists with public binary or one-hot encodings; partial next-state output binding supported. Unlisted illegal states remain unspecified. An unused clock input is checked at both levels. |
+| 143 | Empty inventory and accepted review, despite explicit multihot semantics. | OR of all active public incoming edges and Moore annotations, not a priority choice. Check nonzero combinations only when public text permits multiple active states. |
+
+These are four new builders in the EXISTING deterministic dispatcher, sharing
+the existing AMD evaluator, retained point evidence, controller and repair path.
+They add no model invocation, dependency, global timeout or parallel framework.
+The public-state and waveform extractors record their source bindings in
+`public_state_logic.json` / `public_observations.json`. The FSM extractor does
+not invent private encodings or a reset state. The waveform builder only handles
+explicit combinational samples; it does not claim general sequential waveform
+inference. Binary-state ellipses require matching endpoints; named literal
+encodings support arbitrary state labels. Unsupported forms abstain.
+
+The state checker executes bounded SV loops over the literal table rather than
+unrolling a large candidate-facing test. For the public 10-bit multihot example,
+its source is a few KB rather than approximately 1.5 MB. This avoids creating a
+new source/token-size problem while checking the same declared combinations.
+
+The BCD transition property uses the prior observable legal packed value as its
+operand, not as a trusted reset answer. A known-state counter that returns a
+different next value fails; an unknown/nondecimal starting state does not yield
+an invented reset counterexample or a passing certificate. Checks cover up to
+10,001 cycles, not arbitrary long histories or every initial phase for larger
+widths. A simulation that exits without a verdict is now `unavailable` and
+behaviorally `unverified`, not a fabricated functional mismatch.
+
+Actual local AMD replay of run15's already-generated wrong RTL:
+
+| Task | Public check observations | Execution time (s, excludes inference/grading) |
+| --- | --- | --- |
+| 063 | 45 failed points; malformed insertion never establishes the loaded word | 7.828 |
+| 068 | 900 failed recurrence points; first example 0090 -> expected 0091, actual 0191 | 8.031 |
+| 101 | 2 failed public samples | 8.203 |
+| 134 | 18 failed partial-next/output points | 7.735 |
+| 135 | 2 failed points at public state F with either input | 8.453 |
+| 143 | 3,072 failed next/output points | 9.329 |
+
+Positive controls also passed local AMD execution: baseline_low/063 and
+run13/068,101,091, with complete point records and zero mismatches (6.8..7.3 s).
+Synthetic renamed/rewidthed regressions cover malformed/ambiguous public data,
+unknown values, both clock edges and serial orders, binary and multihot state
+bindings. A real controller test starts with a faulty serial candidate, invokes
+a controlled repair fixture, reruns the identical suite and selects the repaired
+candidate. This establishes the engineering path, NOT live-model repair quality
+or future official L3 gains. Existing separate candidate review remains enabled
+because the new checks are scoped, not whole-spec proofs.
+
+Remaining run15 L1 gaps after this work: 116 (ordinal map still advisory),
+129 (Mealy overlap/visibility), 133 (windowed timing), 136 (complete sequential
+state graph without an established public reset contract), 137 (serial receive
+history), 155 (compound FSM/counter behavior). None is claimed fixed here.
+031 is official L3 but internally interface-unverified; do not silently rewrite
+an ambiguous public API. Single samples do not isolate causes of instability.
+
+The upload helper now targets the user's renamed `/workspace/WYH_FPGA_SocChina`
+parent. Its existing resolved-target, active-job and checksum guards are retained.
+No upload, service change or cloud task mutation was performed for this work.
+
+### Model-generated self-tests disabled by default
+
+Deterministic public test construction and its executed-counterexample repair
+loop remain enabled. When no deterministic builder applies, initial generation
+and controller recovery now record `deterministic_only`, `model_called=false`
+and no RTL repair authority, without invoking scenario generation, blind oracle
+review or legacy model-written testbench generation. Missing functional coverage
+remains unverified, not a pass or an RTL defect.
+
+Model self-testing remains an explicit experiment: `GenerationConfig` defaults
+`model_self_test_enabled=false`; the development CLI has
+`--enable-model-self-test`; the official task entry defaults
+`AGENT_MODEL_SELF_TEST=0` (set 1 only for an intentional experiment). This does
+not disable whole-candidate review or its targeted executable counterexamples,
+nor does it change baseline, grading, sampling, task deadline or deterministic
+oracle authority. The five previously identified deterministic functional
+repair-to-L3 cases are observed cases, not a causal net gain of five passes.
+
+### Public matrix care masks and axis bindings
+
+The existing matrix parser now retains explicitly defined don't-care cells as
+`None`, not zero. The existing test renderer checks only care cells. Point IDs
+are dense among the checked cells and the completion count excludes ignored
+cells; `public_matrix.json` records their actual input values and binding basis.
+It does not emit DUT RTL or minimize a Boolean solution. Full row/column coverage,
+unique labels and a unique table remain mandatory; malformed, duplicate and
+all-don't-care matrices do not produce a passing checker.
+
+Literal declared ranges, including ascending/nonzero ranges, are mapped in
+declaration significance order, not automatically reindexed. A complete 1..N
+axis on a width-only vector can produce an ordinal interpretation; that binding
+is explicitly **unconfirmed**. Its test is advisory and cannot itself authorize
+RTL repair or bypass candidate review. An explicitly bounded public vector is
+never shifted to accommodate out-of-range labels. This distinction avoids
+silently treating the label convention in a public diagram as a quoted API fact.
+
+Regression includes the previously unsupported public four-variable don't-care
+table, renamed ports, widths 2..8, reordered axes, ascending/nonzero declarations,
+invalid/ambiguous labels and no-model deterministic selection. Actual AMD tests
+must demonstrate both allowed assignments to ignored cells pass, a care-cell
+error fails, and an ordinal interpretation does not acquire repair authority.
+
+### Self-test scheduling correction
+
+Unresolved candidate-specific public interface conflicts now suppress test
+construction before inference, including controller recovery. Structural AMD
+checking and candidate retention remain enabled; no interface repair or pass is
+inferred. Scenario mode no longer silently falls through to the legacy raw-SV
+generator when its interface/clock contract is unsupported. Explicit legacy
+mode remains separate. Unsupported representation is not an RTL failure.
+
+The first RTL code-generation call with public self-testing enabled now has a
+180-second ceiling instead of 120. Its effective timeout remains bounded by
+the client timeout and 55% of the remaining task time, leaving the rest for
+verification/repair. Fallback generation scheduling, retry count, output-token
+limit, sampling settings, baseline and the global task deadline are unchanged.
+
+The former shared 90-second pool and repeated `remaining * 0.55` generation
+slices are replaced. Initial and recovery tests share an allowance capped by
+the configured self-test limit, 20% of the total task budget and the actual
+remaining deadline after an execution/repair reserve (60..180 seconds). A
+900-second task can allocate at most 180 seconds, not 180 seconds per retry.
+No baseline, global deadline, model effort or independent-oracle policy changes.
+
+Each scenario generation reserves 30 seconds for independent expectations (45
+for a stage of at least 120 seconds), plus both possible 10-second syntax checks.
+Generation can use up to 90 seconds; if less than about 30 seconds is available
+after these reserves, it abstains without inference. A completed generation
+does not automatically receive a second slot. Only the existing representation
+repair/rebuild can use that slot, under the same deadline. Deterministic public
+tests still run without a model and remain available at smaller allocations.
+After a generation/review timeout the shared pool stops repeating the entire
+same model-test protocol with a smaller remainder; deterministic tests and the
+existing separate executable-witness path remain available. This retry decision
+does not authorize an RTL rewrite or mark the candidate incorrect.
+
+Scenario artifacts now preserve each call's requested and actual duration,
+phase, usage, finish reason, effective request policy and partial text/reasoning
+on a streaming timeout. Partial responses are never accepted as verified tests.
+This establishes scheduling behavior, not a claim that the model will finish
+within the new ceilings or correctly interpret a Karnaugh map.
+
+- Failed planning no longer requires an all-format-only failure history to
+  permit a fresh public-spec RTL candidate. The terminal checklist/review calls
+  were removed from the live solve, not stacked with another fallback. At least
+  60 seconds must remain for this path; the global deadline and verification
+  policy are unchanged. Rejected plans, IR, corrections and expected values are
+  withheld from the fresh generation. Rejection metadata remains in artifacts.
+- Router-generated `public_interface_unverified` state is propagated even when
+  the optional model conflict rows are absent. It cannot waive an established
+  output contract, missing ports or widths. Only actual direction disagreements
+  become unresolved specification evidence; no API correction is authorized.
+  Initial checks and repair preflight use the same context as evaluation.
+- JSON planning is retained. A bounded typed `guard` predicate can describe
+  both output and transition conditions, with declared public-derived internal
+  storage symbols. This is not arbitrary executable SV. Legacy event/state rows
+  remain readable; duplicate competing representations are rejected. Unknown
+  operations and explicitly unstructured public clauses are marked partial,
+  not semantically disproven. Type acceptance does not prove behavior or force
+  candidate RTL to use the planner's internal register names.
+- Pyslang diagnostics carry location, native severity and bounded message text
+  into static artifacts, existing candidate review and existing repair context.
+  Native errors are still confirmed by AMD compile/elaboration; legal X-valued
+  out-of-range reads and other warnings alone never authorize RTL rewriting.
+  Wording-based unused-input and identity-mapping heuristics are advisory too.
+- When executable witnesses are available, the existing whole-candidate call
+  uses one executable-history protocol instead of requesting a global replacement
+  formula plus a temporal history. Literal table headers/rows are admissible
+  public excerpts. Unknown results do not stack another relation-derivation
+  call. Existing execution, immutable histories, blind failure adjudication and
+  equal-evidence incumbent preservation remain in force. Invalid witnesses
+  still cannot cause speculative RTL edits.
+- These changes add no model, dependency, mandatory model call or timeout.
+  Baseline sources and official scoring are unchanged. Local mocked protocol
+  tests and actual AMD tests establish engineering behavior only, not live LLM
+  compliance, benchmark improvement, whole-spec coverage or pass@1 gains.
+
+Remaining boundary: specialized public parsers are still conservative and some
+old schemas remain readable. This change does not claim every wording trigger
+has been replaced or every temporal relationship can be structured. Measure
+actual emitted/executed witness coverage, empty outputs and weighted score on
+the regression union and stable controls before promoting a new cloud version.
+
 ## 2026-10-18: scoped verification loop and native frontend (supersedes acceptance details below)
+
+### Context and assertion-retention correction
+
+- Native assignment grounding now supplies the original elaborated top-level
+  integral parameters / enum constants, including their width and signedness.
+  Public operands cannot override constants. Guarded witnesses must exercise
+  the quoted branch. Scoped declarations / truncated driver inventories abstain
+  rather than flattening shadowed names into an apparently valid counterexample.
+- Independent confirmation asks for one public observable value at the stated
+  phase, not a second complete equation. A unique direct output alias can expose
+  old state; hidden state and unsupported events remain unknown. Numeric agreement
+  applies to that point only, not to all inputs or the whole state machine.
+- Partial scenario confirmation preserves the original `scenarios.json` and
+  every drive, edge and cycle count. The separate executable subset omits only
+  unconfirmed assertions. `assertion_retention.json` saves their original values
+  and public quotes as `pending_confirmation`, not verified / not repair authority.
+  Coverage counts refer to the executed subset. No automatic later retry or
+  whole-spec completeness is promised by this retention record.
+- The existing candidate-review response may supply one short scenario for
+  uncovered behavior, including when an existing usable test is partial.
+  It reuses the current driver, AMD execution and failed
+  witness confirmation, not another full-review or test-generation model call.
+  A grounded point with no old-state assumptions can be rendered directly from
+  its public inputs. This takes the executable-failure route INSTEAD of formula
+  confirmation, not in addition to it. Repairs replay the exact same history so
+  the selector can distinguish actual progress from another unsupported candidate.
+  Candidate-visible expectations are advisory. Explicit initialization can be
+  sampled before the first edge; an observed X does not invalidate a known public
+  expected value. Assumed initialization still cannot authorize repair.
+- Optional reading evidence records unresolved public interface/behavior conflicts.
+  Such a conflict is not permission to rewrite the API or delete functionality.
+  Preserve the candidate and report the conflict as unverified; no oracle derived
+  from that ambiguous interface is promoted to authority.
+
+These corrections preserve the main path, 900-second budget, uniform reasoning
+policy and baseline files. No new dependency or Hypothesis runtime is introduced.
+They do not guarantee that the model proposes a useful scenario or that a local
+point establishes reachability, all reset histories or transaction completeness.
+The sticky-event test's established-history pass does not prove first-post-reset
+history semantics. Unsupported cases remain explicit gaps, not guessed answers.
+
+Regression tests use renamed synthetic public contracts, changed widths/constants,
+inactive guards, shadowed declarations, partial/duplicated/null confirmations,
+preserved histories, bad-oracle isolation and public specification conflicts.
+Real AMD integration exercises initialization failure, independently corroborated
+repair and replay without promoting a partial test to whole-spec verification.
+Extra witness execution can add EDA time alongside an existing partial test and
+consumes the existing solve budget; no measured cloud speed/score improvement is claimed.
+Replacing one formula confirmation with the existing two failed-witness reviews
+can also add one model call on that branch. It is a bounded correctness tradeoff,
+not a promise of lower per-question latency. Existing usable suites are retained;
+once the supplementary slot is occupied, further critiques keep the original
+confirmation route instead of depending on another unexecuted proposal.
+
+### Additive histories and comparable replay
+
+- The controller retains at most ONE extra immutable framework scenario alongside
+  the primary suite. The original suite, its authority and its artifacts are not
+  overwritten or promoted by the supplement. Byte-identical primary proposals
+  are not executed twice; arbitrary/unbound proposed programs are rejected before
+  execution. Sidecar/driver binding is checked and the retained history is frozen.
+- The existing review receives available primary input histories / observation
+  positions WITHOUT their expected values, or deterministic check inventory.
+  A temporal objection should include public reset/load/initialization setup,
+  followed by the complete input history, not fabricated internal state. A valid
+  history takes the executed-failure path instead of formula/relation recovery.
+  There is no additional full-review or test-generator call for this supplement.
+- Framework scenarios execute their entire fixed history after a mismatch and
+  record every assertion. The driver emits PASS only if every executed assertion
+  passed. Recording more failures does NOT make their expectations trusted: only
+  independently corroborated failing points become repair/comparison constraints.
+- Repairs run both the original suite and the same supplement. Retained failures
+  can be replayed without another model adjudication. If a history is discovered
+  later, the incumbent is evaluated on it too. Exact DUT/test byte hashes cache
+  these results; backfilling one suite never erases other suites' known checks.
+  Unknown/timed-out replay cannot erase a retained failure or justify replacement.
+- Repeated constant-input setup uses bounded loops: at most 1024 cycles per step
+  and 4096 total sampling edges, with exact boundary observations kept separate.
+  This permits thousand-cycle setup without enumerating a thousand JSON rows.
+  It does not increase model tokens, model timeout or the solve deadline.
+  A repeated step checks only its LAST edge, not all intermediate states.
+- Supplementary EDA execution is capped at min(90 seconds, remaining budget/3)
+  per uncached candidate; below 30 seconds remaining it is explicitly skipped.
+  This adds work when a genuine coverage gap is proposed. It is not a speedup
+  claim. The global 900-second budget, uniform reasoning policy and baseline stay
+  unchanged. Candidate-visible wrong/disputed tests do not authorize RTL rewriting.
+
+Regression covers renamed/rewidthed serial histories, hold/output timing, counter
+boundaries, late incumbent replay, repeated known failures, exhausted budget and
+bad-oracle isolation. Real local AMD tests compile and execute faulty and repaired
+designs on the same histories; model responses are controlled fixtures, not a live
+LLM accuracy test. A model can still omit a necessary history or derive a wrong
+expectation; unsupported multiple clocks / missing public state-establishment
+remain unknown. Same-configuration cloud runs are still required for score claims.
 
 - Model test success is `advisory_checks_passed`, not `public_self_test_passed`.
   It gets one independent candidate review, not repeated test recertification.
@@ -150,3 +647,171 @@ tests simulate correctly in Vivado, that the new launcher runs on the competitio
 image, that GPU use is below 32 GB, or that L3 rate is unchanged. Those require the
 postponed same-model/same-settings live regression. Do not overwrite historical
 results or label them as results of this version.
+
+## 2026-10-19: relation entry, mapping audit and bounded witness recovery
+
+### Follow-up implementation contract (run17 findings)
+
+Before edits, the follow-up is scoped as follows. Framework-bound histories will
+replace copied test snippets ONLY when sidecar, exact rendered test and executed
+log agree. Reviewers derive expected behavior blindly; wrong expectations and
+sampling remain negative controls. Non-framework tests retain the strict legacy
+protocol. Public state graphs will independently constrain planner transitions
+and output sets; unknown resets/encodings must not be invented. Counter checks
+require established event/reset/range facts; auxiliary decimal enables will first
+be checked by permutation-invariant carry cardinality, without assuming missing
+bit numbering. Existing relation/interpreter and candidate selection remain.
+Literal and model-proposed mappings stay separate; sharing an interpretation does
+not validate it. Reading experiments must use actual responses, not prefilled
+relations, and do not create unconditional production calls. Validation includes
+wrong RTL, wrong oracle/history, renamed interfaces and unchanged good candidates.
+Only this user's current run17 generation/grading process tree may be stopped;
+the inference backend and captain jobs must remain untouched. No automatic upload.
+
+This increment reuses the existing reading call, public-test builders, state
+interpreter and candidate ledger. It adds no package dependency, unconditional
+model call, synthesis stage, deadline increase or task-number rule. Baseline
+sources and the uniform reasoning setting are unchanged.
+
+- Before reading, the same built-in builders report applicability and identified
+  output comparisons. This is a bounded program inventory, not a semantic router
+  or proof of complete coverage. Generating this inventory runs no EDA.
+- The reading prompt no longer both forbids state transitions and requests them.
+  It asks for a grounded extraction assessment in the same response: extracted,
+  no supported relation, uncertain, or not representable. Missing assessments,
+  missing evidence and typed-relation rejection reasons are recorded separately
+  in `reading_relation_entry.json`; they cannot invalidate core routing or grant
+  an RTL-repair permission. Older reading responses remain compatible.
+- State relations may omit the data-input list, which is inferred only from the
+  declared interface and explicitly chosen roles. Supplied contradictory lists
+  still fail. Partial observable output maps retain only known values, using the
+  same existing interpreter/driver; unknown outputs and missing transitions are
+  not filled. These relations remain advisory and need executed witness review.
+- Literal binary matrices record row/column bit bindings, declaration-order bit
+  packing, every cell's input assignment, value and care mask. Explicit index
+  mappings remain authoritative; ordinal or model-suggested mappings do not.
+  Reused evidence dictionaries are cleared on parse failure. Unconfirmed mapping
+  obligations are supplied to the existing independent witness reviewers rather
+  than silently treating a driver convention as public fact. This does NOT claim
+  the ambiguous width-only/one-based-label case has been solved.
+- `coverage_inventory.json` describes output/bit comparisons and absent output
+  comparisons separately from conditional/timing completeness. Dynamic bit
+  selection is not expanded into a full-vector coverage claim. Evaluation copies
+  this inventory and records suite execution status without upgrading whole-spec
+  coverage. This is driver-comparison inventory, not semantic assertion analysis.
+- Failed-witness review has one controller-local ledger, shared by primary,
+  recovered and supplementary tests. Identity includes public prompt, DUT/test
+  bytes, claimed test digest, observed diagnostics and mapping context. A transient
+  timeout/connection failure may retry once, within the original allowance (at
+  most 60 seconds total). Recovery does not reset that allowance. Non-transient
+  unknown/disagreement and resolved verdicts are reused, not voted on repeatedly.
+  Changed candidate/evidence gets a new identity. Each decision is saved in
+  `managed_result.json`; an unknown review never authorizes an RTL change.
+
+Limits: the prompt change is not evidence that a real model now extracts every
+supported relation. Unsupported protocols/data paths and ungrounded mappings
+remain explicit gaps. Advisory suites still cannot contaminate trusted suites;
+deferred checks are not reported as executed. Live same-configuration testing is
+needed for L3 rate, regression and model latency claims.
+
+Validation: 746 ordinary offline tests passed, 59 opt-in tests skipped. A separate
+opt-in local AMD Vivado run passed all 15 selected binary-matrix/state-relation
+integration tests (correct/wrong DUTs, don't-care choices and index fidelity).
+These include controlled model responses, not live model quality measurements. Existing
+run16 candidate records for five repaired L3 cases were replayed through the local
+candidate selector; all retained the historical best candidate, including rejection
+of regressing waveform repairs. All 156 available public prompt files were replayed
+through local builders/inventory without errors, without reading reference RTL or
+private tests. These are extraction/selection checks, not a new 145-task score.
+
+## Run17 follow-up: implemented changes and acceptance limits
+
+This is a local source revision, not an uploaded release or a scored cloud run.
+Baseline hashes remain unchanged. No new dependency, unconditional review call,
+reasoning setting, synthesis stage, timeout increase or task-ID dispatch was added.
+
+### Evidence closure
+
+`executed_scenario_witness` binds one failure only when the rendered framework
+test, sidecar, candidate/test identity, simulation point and diagnostic log agree.
+The reviewer receives ordered stimuli, the sampling contract and one output
+question, NOT RTL, previous test expectations or observed values. It returns its
+independently derived value and public evidence, not copied code/diagnostics or
+hashes. Two independent corroborating answers can authorize only that failed
+point. The framework constructs the retained evidence record. Wrong expected
+values yield test defects, unknown timing yields unknown, and changed/missing
+execution cannot be reconstructed. Arbitrary non-framework tests retain the
+strict legacy protocol; freeform model-self-test generation remains default off.
+
+### Planning and implementation responsibility
+
+Complete literal public state graphs independently constrain planner transition
+targets and state-output sets. This check is currently scoped to a uniquely bound
+scalar output and binary input with matching public state labels; unsupported
+predicates, renamed semantic states and other graph forms are NOT claimed covered.
+Complete stored-state graphs no longer need to exceed a prose-length threshold
+to make semantic planning available. Externally supplied state does not select a
+stored-state card just because the specification mentions flip-flops.
+
+The same existing external-state parser supplies encoding/target-bit bindings to
+initial generation and repair, including whether multi-hot combinations are
+explicitly permitted. It supplies public constraints, not synthesized RTL. When
+literal bindings establish scope, conflicting reader ownership interpretations
+are rejected, and unconfirmed reader explanations cannot reframe generation.
+This does not establish that the reading model understood every transition.
+
+The saved run17/136 plan was replayed: its correct transitions plus output set
+`[F]` are rejected with `public_graph_output_conflict`; correcting only the set
+to `[E,F]` is accepted without altering transitions or inventing reset evidence.
+
+### Counter and auxiliary-output checks
+
+The shared relation/driver now supports an unsigned unit-step bounded wrapping
+counter with explicit range, reset and optional enable/hold. The conservative
+literal entry requires numeric range, matching declared period and established
+event/reset facts. It declines missing wrap/reset, saturation, extra controls and
+unsupported stride. Other prose can use the same typed relation but remains
+advisory until its executed witness is corroborated. Sampling is performed by the
+existing scenario scheduler; reset, hold and wrap are checked without forcing
+private state. Long periods may omit wrap and remain explicitly bounded.
+
+BCD checks now exercise enable cardinality before and after active edges, in
+addition to digit recurrence. This catches a registered previous-cycle enable
+without assuming an absent bit-to-digit ordering. A permuted enable vector passes
+this property. Full enable bit ordering and an unspecified BCD reset value are
+NOT thereby verified or guessed.
+
+### Mappings and reading experiments
+
+Confirmed literal matrix coordinates are recorded once and passed into initial
+generation. Ordinal proposals do not expose guessed physical packing as an
+accepted constraint. The width-only/one-based-label ambiguity in 116 remains
+unresolved; no guarantee of its L3 result is made.
+
+Reading receives only interface-compatible schema capabilities, not a keyword
+family decision. It must still derive the relation from the public specification.
+Six actual low-effort single-call A/B probes and one scope diagnostic are saved
+under `runs/development/run17_followup_*probe.json`. They are not prefilled model
+outputs. The paraphrased counter yielded a correctly typed 7..23 / reset-9 relation
+in 23.4 s with the follow-up prompt; the old prompt hit its 60 s request limit.
+The state-bit task still elicited incorrect current/next prose and no typed
+relation, even with literal scope facts. The primitive combinational negative
+control proposed an unsupported kind which was rejected, not accepted as an
+oracle. These observations justify a bounded counter capability, NOT a general
+state-relation extraction success or a model latency/accuracy claim. The first
+remote probe wrapper errored after all six response records; this is recorded
+in the artifact rather than treated as a successful production run.
+
+Validation: 791 ordinary tests passed, 66 opt-in tests skipped. Nineteen actual
+AMD tests passed across the new counter checks and existing behavior families;
+one additional AMD controller test corroborated a framework-bound advisory reset
+failure, selected the repaired candidate, and still refused to certify the entire
+advisory suite. Controlled repair/reviewer fixtures validate engineering, not
+live-model repair quality. Fresh same-configuration 32-task and full regression
+are still required for claims of L3 gain or absence of regressions.
+
+Run17 was stopped only after checking its exact bench PID/output path/cwd and
+descendant identities. Eleven owned generation/grading processes received TERM;
+no forced kill was needed. The inference health endpoint remained HTTP 200 and
+existing artifacts were retained. No captain process or inference service was
+stopped, and no upload was performed.

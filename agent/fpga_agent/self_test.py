@@ -20,6 +20,8 @@ from fpga_agent.public_storage_tests import sticky_bit_event_testbench, independ
 from fpga_agent.public_rotation_tests import explicit_rotation_testbench
 from fpga_agent.trace import record
 from fpga_agent.public_binary_matrix import explicit_binary_matrix
+from fpga_agent.public_waveform import explicit_combinational_observations
+from fpga_agent.public_state_logic import extract_state_logic
 from fpga_agent.sampled_relations import RELATION_SANITY
 from fpga_agent.test_scenarios import scenario_support, generate_scenarios
 
@@ -156,6 +158,7 @@ class SelfTestGenerationResult:
     confidence: str = "advisory"
     repair_eligible: bool = False
     attempts: tuple[dict, ...] = field(default_factory=tuple)
+    retryable: bool = True
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -365,7 +368,7 @@ def _priority_encoder_testbench(contract: DesignContract, prompt: str) -> str | 
 
 def _complete_karnaugh_map(
     contract: DesignContract, prompt: str
-) -> tuple[PortContract, PortContract, dict[int, int]] | None:
+) -> tuple[PortContract, PortContract, dict[int, int | None]] | None:
     """Compatibility view of the generic explicit matrix parser."""
     parsed = explicit_binary_matrix(contract, prompt)
     if parsed is None or len(parsed[0]) != 1:
@@ -373,10 +376,10 @@ def _complete_karnaugh_map(
     return parsed[0][0], parsed[1], parsed[2]
 
 
-def _karnaugh_map_testbench(contract: DesignContract, prompt: str) -> str | None:
+def _karnaugh_map_testbench(contract: DesignContract, prompt: str, *, bindings=None) -> str | None:
     """Enumerate an explicitly labelled public binary matrix, not a solution."""
 
-    parsed = explicit_binary_matrix(contract, prompt)
+    parsed = explicit_binary_matrix(contract, prompt, bindings=bindings)
     if parsed is None:
         return None
     inputs, output_port, values = parsed
@@ -389,24 +392,33 @@ def _karnaugh_map_testbench(contract: DesignContract, prompt: str) -> str | None
         _dut_instance(contract),
         "  integer i;",
         "  logic expected;",
+        "  logic care;",
+        "  integer point_index = 0;",
         "  integer failures = 0;",
         "  initial begin",
         f"    for (i = 0; i < {1 << width}; i = i + 1) begin",
         f"      {target} = i[{width-1}:0];",
+        "      care = 1'b1;",
         "      case (i)",
     ]
-    lines.extend(f"        {width}'d{index}: expected = 1'b{values[index]};" for index in range(1 << width))
+    lines.extend((f"        {width}'d{index}: expected = 1'b{values[index]};"
+                  if values[index] is not None else
+                  f"        {width}'d{index}: begin care = 1'b0; expected = 1'bx; end")
+                 for index in range(1 << width))
     lines.extend([
-        "        default: expected = 1'bx;",
+        "        default: begin care = 1'b0; expected = 1'bx; end",
         "      endcase",
         "      #1;",
-        f'      $display("PUBLIC_POINT binary_matrix %0d %0d", i, ({output_port.name} === expected));',
+        "      if (care) begin",
+        f'      $display("PUBLIC_POINT binary_matrix %0d %0d", point_index, ({output_port.name} === expected));',
+        "      point_index = point_index + 1;",
         f"      if ({output_port.name} !== expected) begin",
         f'        $display("SELFTEST_FAIL input=%h expected=%b actual=%b", {target}, expected, {output_port.name});',
         "        failures = failures + 1;",
         "      end",
+        "      end",
         "    end",
-        f'    $display("PUBLIC_POINTS_DONE binary_matrix {1 << width}");',
+        f'    $display("PUBLIC_POINTS_DONE binary_matrix {sum(v is not None for v in values.values())}");',
         '    if (failures != 0) $finish;',
         '    $display("SELFTEST_PASS");',
         "    $finish;",
@@ -414,6 +426,203 @@ def _karnaugh_map_testbench(contract: DesignContract, prompt: str) -> str | None
         "endmodule",
     ])
     return "\n".join(lines) + "\n"
+
+
+def _combinational_waveform_testbench(contract: DesignContract, prompt: str) -> str | None:
+    parsed = explicit_combinational_observations(contract, prompt)
+    if parsed is None:
+        return None
+    inputs, outputs, points = parsed
+    lines = ['`timescale 1ns/1ps', 'module fpga_agent_selftest;',
+             *_port_declarations(contract), _dut_instance(contract),
+             '  integer failures=0;', '  initial begin']
+    index = 0
+    for stimulus, expected in sorted(points.items()):
+        lines += [f"    {p.name}={p.width}'d{value};" for p,value in zip(inputs,stimulus)]
+        lines.append('    #1;')
+        for (name,bit), value in sorted(expected.items()):
+            port = next(p for p in outputs if p.name == name)
+            target = name if port.width == 1 else f'{name}[{bit}]'
+            lines += [f'    $display("PUBLIC_POINT waveform {index} %0d", ({target} === 1\'b{value}));',
+                      f"    if ({target} !== 1'b{value}) begin",
+                      f'      $display("SELFTEST_FAIL waveform input={stimulus} output={target} expected={value} actual=%b", {target});',
+                      '      failures=failures+1; end']
+            index += 1
+    lines += [f'    $display("PUBLIC_POINTS_DONE waveform {index}");',
+              '    if (failures != 0) $finish;', '    $display("SELFTEST_PASS");',
+              '    $finish; end', 'endmodule']
+    return '\n'.join(lines)+'\n'
+
+
+def _external_state_logic_testbench(contract: DesignContract, prompt: str, *, table=None) -> str | None:
+    table=extract_state_logic(contract,prompt) if table is None else table
+    if table is None:return None
+    from fpga_agent.state_relations import from_state_logic
+    machine=from_state_logic(table,contract)
+    ports={p.name:p for p in contract.ports};width=ports[table.state].width
+    states=list(table.rows);count=len(states);clocks=list(contract.clock_ports)
+    values=(1<<width)-1 if table.multi_hot else count
+    annotations=len(table.rows[states[0]][2])
+    lines=['`timescale 1ns/1ps','module fpga_agent_selftest;',
+           *_port_declarations(contract),_dut_instance(contract),
+           f'  logic [{width-1}:0] public_codes[0:{count-1}], public_zero[0:{count-1}], public_one[0:{count-1}], expected_state;',
+           f'  logic [{annotations-1}:0] public_outputs[0:{count-1}], expected_outputs;',
+           '  integer failures=0,point_index=0,i,v;',
+           '  task automatic check_point;',f'    input logic [{width-1}:0] value;',
+           '    input logic control,clock_value;', '    integer j; begin',
+           f'    {table.state}=value; {table.control}=control;',
+           *[f'    {clock}=clock_value;' for clock in clocks],
+           "    expected_state='0; expected_outputs='0;",
+           f'    for(j=0;j<{count};j=j+1) begin']
+    active='((value & public_codes[j]) != 0)' if table.one_hot else '(value == public_codes[j])'
+    lines += [f'      if {active} begin',
+              '        expected_state=expected_state | (control ? public_one[j] : public_zero[j]);',
+              '        expected_outputs=expected_outputs | public_outputs[j]; end end', '    #1;']
+    for name,kind,bit in table.bindings:
+        expected=('expected_state' if kind=='next_vector' else f'expected_state[{bit}]'
+                  if kind=='next' else f'expected_outputs[{bit}]')
+        comparison=f'({name} === {expected})'
+        lines += [f'    $display("PUBLIC_POINT state_logic %0d %0d",point_index,{comparison});',
+                  '    point_index=point_index+1;',f'    if (!{comparison}) begin',
+                  f'      $display("SELFTEST_FAIL state_logic state=%h input=%b output={name} expected=%h actual=%h",value,control,{expected},{name});',
+                  '      failures=failures+1; end']
+    lines += ['    end endtask', '  initial begin']
+    for i,state in enumerate(states):
+        zero=machine.step(state,{table.control:0})[0]
+        one=machine.step(state,{table.control:1})[0]
+        out=tuple(table.rows[state][2]);out_value=sum(value<<bit for bit,value in enumerate(out))
+        lines += [f"    public_codes[{i}]={width}'d{table.encodings[state]}; public_zero[{i}]={width}'d{table.encodings[zero]}; public_one[{i}]={width}'d{table.encodings[one]}; public_outputs[{i}]={annotations}'d{out_value};"]
+    loop=(f'    for(i=1;i<{1<<width};i=i+1)' if table.multi_hot else f'    for(i=0;i<{count};i=i+1)')
+    value='i' if table.multi_hot else 'public_codes[i]'
+    lines += [loop+' for(v=0;v<2;v=v+1) begin',f'      check_point({value},v,0);']
+    if clocks:lines += [f'      check_point({value},v,1);']
+    total_points=values*2*len(table.bindings)*(2 if clocks else 1)
+    lines += ['    end',f'    $display("PUBLIC_POINTS_DONE state_logic {total_points}");',
+              '    if (failures != 0) $finish;','    $display("SELFTEST_PASS");',
+              '    $finish; end','endmodule']
+    return '\n'.join(lines)+'\n'
+
+
+def _serial_count_testbench(contract: DesignContract, prompt: str) -> str | None:
+    """Serial load + modular decrement; control overlap is never exercised."""
+    text=re.sub(r'\s+',' ',prompt)
+    if (not re.search(r'\bshift register\b',text,re.I)
+            or not re.search(r'\bdown counter\b',text,re.I)
+            or re.search(r'\b(?:saturat\w*|underflow|overflow|minimum|maximum)\b',text,re.I)
+            or len(contract.clock_ports)!=1 or contract.reset_ports
+            or contract.clock_edge not in {'posedge','negedge'}):return None
+    outputs=[p for p in contract.ports if p.direction=='output']
+    inputs=[p for p in contract.ports if p.direction=='input' and p.name not in contract.clock_ports]
+    if len(outputs)!=1 or len(inputs)!=3 or any(p.width!=1 for p in inputs):return None
+    output=outputs[0]; n=output.width
+    if not 2<=n<=16:return None
+    load=re.search(r'\bData is shifted in (most|least)[- ]significant[- ]bit first when\s+([A-Za-z_]\w*)\s+is\s+1\b',text,re.I)
+    count=re.search(r'\bdecremented when\s+([A-Za-z_]\w*)\s+is\s+1\b',text,re.I)
+    if not load or not count:return None
+    shift,count=load[2],count[1]
+    names={p.name for p in inputs}
+    if shift==count or not {shift,count}<=names:return None
+    serial=next(iter(names-{shift,count})); clock=contract.clock_ports[0]
+    edge=contract.clock_edge;drive='negedge' if edge=='posedge' else 'posedge'
+    bit_order=f'{n}-1-j' if load[1].lower()=='most' else 'j'
+    patterns=[0,(1<<n)-1,1,1<<(n-1),sum(1<<i for i in range(n) if i%3==0)]
+    lines=['`timescale 1ns/1ps','module fpga_agent_selftest;',
+           *_port_declarations(contract),_dut_instance(contract),
+           f'  logic [{n-1}:0] expected, pattern;',
+           '  integer j,k,point_index=0,failures=0;',
+           f'  initial {clock}=0; always #5 {clock}=~{clock};',
+           '  task automatic check_value; begin',
+           f'    $display("PUBLIC_POINT serial_count %0d %0d", point_index, ({output.name} === expected));',
+           '    point_index=point_index+1;',
+           f'    if ({output.name} !== expected) begin',
+           f'      $display("SELFTEST_FAIL serial_count shift=%b count=%b expected=%h actual=%h", {shift},{count},expected,{output.name});',
+           '      failures=failures+1; end', '  end endtask',
+           '  task automatic exercise;',f'    input logic [{n-1}:0] value; begin',
+           '    pattern=value;',f'    for(j=0;j<{n};j=j+1) begin',
+           f'      @({drive} {clock}); {shift}=1; {count}=0; {serial}=pattern[{bit_order}];',
+           f'      @({edge} {clock}); #1; end',
+           '    expected=value; check_value();',
+           '    for(k=0;k<4;k=k+1) begin',
+           f'      @({drive} {clock}); {shift}=0; {count}=0; {serial}=~{serial};',
+           f'      @({edge} {clock}); #1; check_value();',
+           f'      @({drive} {clock}); {count}=1; expected=expected-1\'b1;',
+           f'      @({edge} {clock}); #1; check_value();',
+           '    end', '  end endtask', '  initial begin',
+           f'    {shift}=0; {count}=0; {serial}=0;']
+    lines += [f"    exercise({n}'d{value});" for value in dict.fromkeys(patterns)]
+    lines += ['    $display("PUBLIC_POINTS_DONE serial_count %0d",point_index);',
+              '    if(failures!=0) $finish;','    $display("SELFTEST_PASS");',
+              '    $finish; end','endmodule']
+    return '\n'.join(lines)+'\n'
+
+
+def _bcd_count_testbench(contract: DesignContract, prompt: str) -> str | None:
+    """Check decimal recurrence/carry; no unspecified reset value is invented."""
+    text=re.sub(r'\s+',' ',prompt)
+    digits=re.search(r'\b(\d+)[- ]digit\s+BCD\b',text,re.I)
+    if (not digits or len(contract.clock_ports)!=1 or len(contract.reset_ports)!=1
+            or contract.clock_edge not in {'posedge','negedge'}
+            or contract.reset_style!='synchronous'
+            or contract.reset_polarity not in {'active_high','active_low'}):return None
+    n=int(digits[1])
+    if not 2<=n<=6:return None
+    clock=contract.clock_ports[0];reset=contract.reset_ports[0]
+    inputs=[p for p in contract.ports if p.direction=='input']
+    outputs=[p for p in contract.ports if p.direction=='output']
+    if len(inputs)!=2 or {p.name for p in inputs}!={clock,reset} or any(p.width!=1 for p in inputs) or len(outputs)!=2:return None
+    packed=[p for p in outputs if p.width==4*n];enables=[p for p in outputs if p.width==n-1]
+    if len(packed)!=1 or len(enables)!=1:return None
+    word=packed[0].name
+    enable=enables[0].name
+    if (not re.search(rf'\b{re.escape(word)}\[3:0\]\s+is the ones digit',text,re.I)
+            or not re.search(rf'\b{re.escape(word)}\[7:4\]\s+is the tens digit',text,re.I)
+            or not re.search(rf'For digits\s*\[{n-1}:1\].*?enable signal indicating when each of the upper[^.]{{0,60}}\bshould be incremented\b',text,re.I)):
+        return None
+    edge=contract.clock_edge;drive='negedge' if edge=='posedge' else 'posedge'
+    asserted=1 if contract.reset_polarity=='active_high' else 0
+    cycles=min(10**n+1,10001)
+    lines=['`timescale 1ns/1ps','module fpga_agent_selftest;',
+           *_port_declarations(contract),_dut_instance(contract),
+           f'  logic [{4*n-1}:0] previous, expected;',
+           '  logic carry,valid;', '  integer i,j,point_index=0,failures=0;',
+           f'  initial {clock}=0; always #5 {clock}=~{clock};',
+           '  task automatic check_enables;',
+           '    integer digit, expected_count; reg prefix_nines; begin',
+           "      prefix_nines=1'b1; expected_count=0;",
+           f'      for(digit=0;digit<{n-1};digit=digit+1) begin',
+           f"        prefix_nines=prefix_nines && ({word}[digit*4+:4]==4'd9);",
+           '        if(prefix_nines) expected_count=expected_count+1; end',
+           f'      $display("PUBLIC_POINT decimal_count %0d %0d",point_index,(!$isunknown({enable}) && $countones({enable})==expected_count));',
+           '      point_index=point_index+1;',
+           f'      if($isunknown({enable}) || $countones({enable})!=expected_count) begin',
+           f'        $display("SELFTEST_FAIL decimal_enable current=%h expected_count=%0d actual=%h",{word},expected_count,{enable});',
+           '        failures=failures+1; end',
+           '    end endtask',
+           '  initial begin',f'    {reset}=1\'b{asserted};',
+           f'    @({edge} {clock}); #1;',f'    @({drive} {clock}); {reset}=1\'b{1-asserted}; #1;',
+           f'    for(i=0;i<{cycles};i=i+1) begin',
+           f'      previous={word}; valid=!$isunknown(previous);',
+           f"      for(j=0;j<{n};j=j+1) if(previous[j*4+:4]>9) valid=0;",
+           '      if(!valid) begin $display("PUBLIC_CHECK_UNAVAILABLE decimal state not established"); $finish; end',
+           '      check_enables();',
+           # Check the recurrence from an observed legal state. Do not infer
+           # unspecified reset values or the bit order of the enable output.
+           "      carry=1'b1; expected=previous;",
+           f'      for(j=0;j<{n};j=j+1) begin',
+           "        if(carry) expected[j*4+:4]=(previous[j*4+:4]==9) ? 4'd0 : previous[j*4+:4]+4'd1;",
+           '        carry=carry && (previous[j*4+:4]==9); end',
+           f'      @({edge} {clock}); #1;',
+           f'      $display("PUBLIC_POINT decimal_count %0d %0d",point_index,({word} === expected));',
+           '      point_index=point_index+1;',
+           f'      if({word} !== expected) begin',
+           f'        $display("SELFTEST_FAIL decimal_update previous=%h expected=%h actual=%h",previous,expected,{word});',
+           '        failures=failures+1; end',
+           '      check_enables();',
+           f'      @({drive} {clock}); #1; end',
+           '    $display("PUBLIC_POINTS_DONE decimal_count %0d",point_index);',
+           '    if(failures!=0) $finish;','    $display("SELFTEST_PASS");',
+           '    $finish; end','endmodule']
+    return '\n'.join(lines)+'\n'
 
 
 def _serial_shift_mux_testbench(contract: DesignContract, prompt: str) -> str | None:
@@ -744,12 +953,13 @@ def _combinational_moore_testbench(
     rows: tuple[MooreTableRow, ...],
     encodings: dict[str, str],
 ) -> str | None:
-    if contract.design_type != "combinational":
+    if contract.design_type != "combinational" and (contract.clock_ports or contract.reset_ports):
         return None
     if not encodings:
         return None
-    state_port = next((p for p in contract.ports if p.direction == "input" and p.name.lower() == "state"), None)
-    next_port = next((p for p in contract.ports if p.direction == "output" and p.name.lower() in {"next_state", "nextstate"}), None)
+    from fpga_agent.fsm_table import external_moore_ports
+    from fpga_agent.public_state_logic import StateLogic
+    state_port,next_port=external_moore_ports(contract,encodings)
     data_inputs = [p for p in contract.ports if p.direction == "input" and p is not state_port]
     data_outputs = [p for p in contract.ports if p.direction == "output" and p is not next_port]
     if state_port is None or next_port is None or len(data_inputs) != 1 or len(data_outputs) != 1:
@@ -757,42 +967,11 @@ def _combinational_moore_testbench(
     input_port, output_port = data_inputs[0], data_outputs[0]
     if input_port.width != 1 or output_port.width != 1 or state_port.width != next_port.width:
         return None
-    lines = [
-        "`timescale 1ns/1ps",
-        "module fpga_agent_selftest;",
-        *_port_declarations(contract),
-        _dut_instance(contract),
-        "  task automatic check_transition;",
-        f"    input logic [{state_port.width - 1}:0] current_value;",
-        "    input logic input_value;",
-        f"    input logic [{next_port.width - 1}:0] expected_next;",
-        "    input logic expected_out;",
-        "    begin",
-        f"      {state_port.name} = current_value; {input_port.name} = input_value; #1;",
-        f"      if ({next_port.name} !== expected_next || {output_port.name} !== expected_out) begin",
-        f'        $display("SELFTEST_FAIL state=%b input=%b expected_next=%b actual_next=%b expected_out=%b actual_out=%b", current_value, input_value, expected_next, {next_port.name}, expected_out, {output_port.name});',
-        "        $finish;",
-        "      end",
-        "    end",
-        "  endtask",
-        "  initial begin",
-    ]
-    for row in rows:
-        lines.append(
-            f"    check_transition({encodings[row.state]}, 1'b0, {encodings[row.next_zero]}, 1'b{row.output});"
-        )
-        lines.append(
-            f"    check_transition({encodings[row.state]}, 1'b1, {encodings[row.next_one]}, 1'b{row.output});"
-        )
-    lines.extend(
-        [
-            '    $display("SELFTEST_PASS");',
-            "    $finish;",
-            "  end",
-            "endmodule",
-        ]
-    )
-    return "\n".join(lines) + "\n"
+    table=StateLogic(state_port.name,input_port.name,
+        {name:int(bits.split('b')[1],2) for name,bits in encodings.items()},
+        {r.state:(r.next_zero,r.next_one,(r.output,)) for r in rows},
+        ((next_port.name,'next_vector',0),(output_port.name,'moore',0)),False,False)
+    return _external_state_logic_testbench(contract,'',table=table)
 
 
 def _paths_from_reset(
@@ -818,7 +997,7 @@ def _sequential_moore_testbench(
         return None
     if len(contract.clock_ports) != 1 or len(contract.reset_ports) != 1:
         return None
-    if contract.clock_edge not in {None, "posedge"}:
+    if contract.clock_edge != "posedge":
         return None
     if contract.reset_style not in {"synchronous", "asynchronous"}:
         return None
@@ -835,8 +1014,10 @@ def _sequential_moore_testbench(
     paths = _paths_from_reset(rows, reset_state)
     if set(paths) != states:
         return None
-    table = {row.state: row for row in rows}
     input_port, output_port = data_inputs[0], outputs[0]
+    from fpga_agent.state_relations import from_moore_rows
+    machine=from_moore_rows(rows,contract)
+    def state_output(state):return machine.states[state]['outputs'][output_port.name]
     clock = contract.clock_ports[0]
     reset = contract.reset_ports[0]
     asserted = "1'b1" if contract.reset_polarity == "active_high" else "1'b0"
@@ -865,7 +1046,7 @@ def _sequential_moore_testbench(
         lines.extend(["      #2;", f"      {reset} = {deasserted};", "      #1;"])
     else:
         lines.extend([f"      @(posedge {clock}); #1;", f"      {reset} = {deasserted};", "      #1;"])
-    lines.extend([f"      expect_output(1'b{table[reset_state].output});", "    end", "  endtask"])
+    lines.extend([f"      expect_output(1'b{state_output(reset_state)});", "    end", "  endtask"])
     lines.extend(
         [
             "  task automatic step_and_expect;",
@@ -886,10 +1067,10 @@ def _sequential_moore_testbench(
             lines.append("    reset_dut();")
             current = reset_state
             for path_value in paths[row.state]:
-                current_row = table[current]
-                current = current_row.next_one if path_value else current_row.next_zero
-                lines.append(f"    step_and_expect(1'b{path_value}, 1'b{table[current].output});")
-            lines.append(f"    step_and_expect(1'b{value}, 1'b{table[target].output});")
+                current=machine.step(current,{input_port.name:path_value})[0]
+                lines.append(f"    step_and_expect(1'b{path_value}, 1'b{state_output(current)});")
+            target=machine.step(row.state,{input_port.name:value})[0]
+            lines.append(f"    step_and_expect(1'b{value}, 1'b{state_output(target)});")
     lines.extend(
         [
             '    $display("SELFTEST_PASS");',
@@ -1038,11 +1219,10 @@ def _arithmetic_shift_testbench(contract: DesignContract, prompt: str) -> str | 
     return "\n".join(lines) + "\n"
 
 
-def _deterministic_public_tests(task: PublicRTLTask) -> tuple[list[tuple[str, str]], list[dict]]:
+def _deterministic_public_tests(task: PublicRTLTask, *, bindings=None) -> tuple[list[tuple[str, str]], list[dict]]:
     """Retain each builder's applicability gate; inspect all, not first-match."""
     contract = extract_design_contract(task.prompt, design_top=task.design_top)
-    if any(not p.canonical_indexing or p.signed for p in contract.ports):
-        return [], [{"status": "unsupported", "reason": "built-in tests require known unsigned zero-based descending port indices"}]
+    legacy_indices_supported = not any(not p.canonical_indexing or p.signed for p in contract.ports)
     checks, inventory = [], []
     builders = ((sticky_bit_event_testbench, "per_bit_sticky_event_public_contract"),
                             (independently_enabled_slices_testbench, "independent_slices_public_contract"),
@@ -1054,17 +1234,26 @@ def _deterministic_public_tests(task: PublicRTLTask) -> tuple[list[tuple[str, st
                             (_bit_reverse_testbench, "bit_reverse_public_contract"),
                             (_priority_encoder_testbench, "priority_encoder_public_contract"),
                             (_karnaugh_map_testbench, "complete_public_karnaugh_map"),
+                            (_combinational_waveform_testbench, "literal_combinational_waveform"),
+                            (_external_state_logic_testbench, "explicit_external_state_logic"),
+                            (_serial_count_testbench, "serial_load_modular_decrement"),
+                            (_bcd_count_testbench, "decimal_counter_recurrence"),
                             (_registered_edge_testbench, "registered_edge_public_contract"),
                             (_serial_shift_mux_testbench, "serial_shift_mux_public_contract"),
                             (_galois_lfsr_testbench, "galois_lfsr_public_contract"),
                             (_cellular_testbench, "cellular_public_truth_table"))
     for builder, reason in builders:
-        source = builder(contract, task.prompt)
+        if not legacy_indices_supported and builder is not _karnaugh_map_testbench:
+            inventory.append({"check": reason, "status": "unsupported",
+                              "reason": "builder requires unsigned zero-based descending port indices"})
+            continue
+        source = (builder(contract, task.prompt,bindings=bindings) if builder is _karnaugh_map_testbench
+                  else builder(contract, task.prompt))
         inventory.append({"check": reason, "status": "applicable" if source else "not_applicable",
                           "coverage": "builder_contract_only_not_whole_spec_proof"})
         if source:
             checks.append((source, reason))
-    table = extract_explicit_moore_table(task.prompt, contract)
+    table = extract_explicit_moore_table(task.prompt, contract) if legacy_indices_supported else None
     if table is not None:
         for source, reason in ((_combinational_moore_testbench(contract, table.rows, table.encoding_map), "complete_combinational_moore_table"),
                                (_sequential_moore_testbench(contract, table.rows), "complete_reachable_sequential_moore_table")):
@@ -1072,6 +1261,20 @@ def _deterministic_public_tests(task: PublicRTLTask) -> tuple[list[tuple[str, st
                               "coverage": "builder_contract_only_not_whole_spec_proof"})
             if source:
                 checks.append((source, reason))
+    from fpga_agent.behavior_coverage import comparison_scope
+    sources = {name: source for source, name in checks}
+    for item in inventory:
+        if item['check'] in sources:
+            item['scope'] = comparison_scope(sources[item['check']], contract)
+            item['semantic_authority'] = 'literal_public_contract'
+    matrix = next((item for item in inventory if item['check'] == 'complete_public_karnaugh_map'
+                   and item['status'] == 'applicable'), None)
+    if matrix is not None:
+        evidence = {}
+        explicit_binary_matrix(contract, task.prompt, evidence=evidence, bindings=bindings)
+        matrix['semantic_authority'] = ('literal_public_contract' if evidence.get('public_indices_verified')
+                                        else 'unconfirmed_axis_mapping')
+        matrix['mapping_basis'] = evidence.get('mapping_basis')
     return checks, inventory
 
 
@@ -1130,6 +1333,8 @@ def generate_public_self_test(
     recovery_feedback: str | None = None,
     coverage_scenarios: list[dict] | None = None,
     scenario_mode: bool = False,
+    allow_model_generation: bool = False,
+    reading_relation_rows: list[dict] | None = None,
     syntax_checker=None,
 ) -> SelfTestGenerationResult:
     """Generate a testbench from public text only; candidate RTL is not an input."""
@@ -1139,19 +1344,139 @@ def generate_public_self_test(
     (run_dir / "public_boundary_review.json").write_text(
         json.dumps(boundary_review, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    from fpga_agent.behavior_coverage import combine_deterministic_tests, CHECK_CAPABILITIES
-    checks, inventory = _deterministic_public_tests(task)
+    from fpga_agent.behavior_coverage import combine_deterministic_tests, CHECK_CAPABILITIES, coverage_summary, comparison_scope
+    from fpga_agent.public_relations import resolve_relations
+    from fpga_agent.public_temporal import temporal_scenarios, matrix_scenarios, composable_temporal_source
+    from fpga_agent.test_scenarios import validate_scenarios, render_scenarios
+    contract=extract_design_contract(task.prompt,design_top=task.design_top)
+    bindings,temporal,resolution=resolve_relations(reading_relation_rows,task.prompt,contract)
+    (run_dir/'public_behavior_resolution.json').write_text(json.dumps(resolution,ensure_ascii=False,indent=2),encoding='utf-8')
+    checks, inventory = _deterministic_public_tests(task,bindings=bindings)
+    state_row=resolution.get('selected_state_machine')
+    state_history=None
+    if state_row:
+        from fpga_agent.state_relations import compile_state_machine, state_machine_scenarios
+        machine=compile_state_machine(state_row['signals'],state_row['parameters'],contract)
+        literal_state=extract_state_logic(contract,task.prompt)
+        if literal_state is not None:
+            from fpga_agent.state_relations import compare_literal_state_logic
+            resolution['state_relation_comparison']=compare_literal_state_logic(machine,literal_state,contract)
+            (run_dir/'public_behavior_resolution.json').write_text(json.dumps(resolution,indent=2),encoding='utf-8')
+        state_history=state_machine_scenarios(machine,contract,state_row['quotes'])
+        errors=validate_scenarios(state_history,contract,task.prompt)
+        inventory.append({'check':'state_machine_public_history','status':'unsupported' if errors else 'advisory',
+                          'reason':errors,'semantic_authority':'model_reading_unconfirmed',
+                          'missing_state_input_cases':len(machine.missing)})
+        (run_dir/'public_state_relation.json').write_text(json.dumps(dict(state_row,
+            structural_validation='passed_not_semantic_proof',missing_cases=machine.missing),indent=2),encoding='utf-8')
+        if errors:state_history=None
+    relation_history=None
+    if temporal:
+        relation_history=temporal_scenarios(temporal,contract)
+        errors=validate_scenarios(relation_history,contract,task.prompt)
+        inventory.append({'check':temporal.kind+'_public_history',
+                          'status':'unsupported' if errors else 'applicable',
+                          'reason':errors,'semantic_authority':temporal.source})
+        if errors:relation_history=None
+    # A suite has one repair-authority bit. Never mix an unconfirmed oracle
+    # into a trusted suite, nor downgrade all trusted components to advisory.
+    if relation_history and checks:
+        if temporal.source=='literal_public_relation':
+            checks.append((composable_temporal_source(relation_history,contract),temporal.kind+'_public_history'))
+        else:
+            (run_dir/'deferred_temporal_scenarios.json').write_text(json.dumps(relation_history,indent=2),encoding='utf-8')
+            inventory[-1].update(status='deferred',reason='advisory history cannot share trusted suite authority')
+        relation_history=None
+    if len(checks)>1 and any(name=='complete_public_karnaugh_map' for _,name in checks):
+        matrix={}
+        explicit_binary_matrix(contract,task.prompt,evidence=matrix,bindings=bindings)
+        if not matrix.get('public_indices_verified',False):
+            checks=[check for check in checks if check[1]!='complete_public_karnaugh_map']
+            matrix['execution_status']='deferred_unconfirmed_component; trusted checks retained'
+            (run_dir/'public_matrix.json').write_text(json.dumps(matrix,indent=2),encoding='utf-8')
+            for item in inventory:
+                if item['check']=='complete_public_karnaugh_map':
+                    item.update(status='deferred',reason='unconfirmed mapping cannot share trusted suite authority')
+    if state_history:
+        if checks or relation_history:
+            (run_dir/'deferred_state_scenarios.json').write_text(json.dumps(state_history,indent=2),encoding='utf-8')
+            for item in inventory:
+                if item['check']=='state_machine_public_history':
+                    item.update(status='deferred',reason='advisory relation cannot replace or contaminate an existing suite')
+        else:
+            from fpga_agent.public_relations import validate_relation
+            temporal=validate_relation(state_row,task.prompt,contract)
+            relation_history=state_history
+    selected_checks=[reason for _,reason in checks]
+    if relation_history:selected_checks.append(temporal.kind+'_public_history')
+    check_sources = {name: source for source, name in checks}
+    for item in inventory:
+        if item['check'] in check_sources:
+            item['scope'] = comparison_scope(check_sources[item['check']], contract)
+    # Relation drivers use the same observation format; partial expectations
+    # must not be mistaken for checks of every declared output.
+    if relation_history:
+        relation_source = render_scenarios(relation_history, contract)
+        for item in inventory:
+            if item['check'] == temporal.kind+'_public_history':
+                item['scope'] = comparison_scope(relation_source, contract)
     for item in inventory:
         item["capabilities"] = CHECK_CAPABILITIES.get(item.get("check"), [])
     (run_dir / "coverage_inventory.json").write_text(json.dumps({
         "schema_version": 1, "checks": inventory, "requested_scenarios": coverage_scenarios or [],
-        "selected_checks": [reason for _, reason in checks],
-        "requirement_coverage": "not_proven", "uncovered_action": "public cues available to model checks when invoked; deterministic success policy unchanged",
+        "selected_checks": selected_checks,
+        "output_coverage": coverage_summary(contract, inventory, selected_checks),
+        "requirement_coverage": "not_proven",
+        "model_generation_enabled": allow_model_generation,
+        "uncovered_action": "experimental model checks" if allow_model_generation else "record functional coverage as unverified",
         "candidate_supplied": False, "private_assets_supplied": False,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
+    if relation_history:
+        (run_dir/'scenarios.json').write_text(json.dumps(relation_history,indent=2),encoding='utf-8')
+        path=run_dir/'self_test.sv';path.write_text(render_scenarios(relation_history,contract),encoding='utf-8')
+        literal=temporal.source=='literal_public_relation'
+        model_reading=temporal.source=='model_reading_unconfirmed'
+        result=SelfTestGenerationResult(True,temporal.kind+'_public_history',str(path.resolve()),
+            source='deterministic_public_contract' if literal else 'reading_relation_history' if model_reading else 'literal_relation_history',
+            confidence='authoritative_public_history' if literal else 'advisory_model_reading' if model_reading else 'advisory_incomplete_public_relation',
+            repair_eligible=literal,retryable=False)
+        (run_dir/'result.json').write_text(json.dumps(result.to_dict(),indent=2),encoding='utf-8')
+        return result
     deterministic = (combine_deterministic_tests(checks), checks[0][1] if len(checks) == 1 else "composed_public_contracts") if checks else None
     if deterministic is not None:
         source, reason = deterministic
+        selected_checks={name for _,name in checks}
+        if 'explicit_external_state_logic' in selected_checks:
+            state_logic=extract_state_logic(extract_design_contract(task.prompt,design_top=task.design_top),task.prompt)
+            (run_dir/'public_state_logic.json').write_text(json.dumps(state_logic.to_dict(),indent=2),encoding='utf-8')
+        if 'literal_combinational_waveform' in selected_checks:
+            observations=explicit_combinational_observations(extract_design_contract(task.prompt,design_top=task.design_top),task.prompt)
+            inputs,outputs,points=observations
+            data={'source':'literal_public_waveform','whole_spec_coverage':'not_proven',
+                  'points':[{'inputs':dict(zip((p.name for p in inputs),stimulus)),
+                             'known_output_bits': [{'port':name,'bit':bit,'value':value}
+                                 for (name,bit),value in sorted(expected.items())]}
+                            for stimulus,expected in sorted(points.items())]}
+            (run_dir/'public_observations.json').write_text(json.dumps(data,indent=2),encoding='utf-8')
+        matrix_evidence={}
+        if any(name=='complete_public_karnaugh_map' for _,name in checks):
+            explicit_binary_matrix(extract_design_contract(task.prompt,design_top=task.design_top),
+                task.prompt,evidence=matrix_evidence,bindings=bindings)
+            (run_dir/'public_matrix.json').write_text(json.dumps(matrix_evidence,indent=2),encoding='utf-8')
+        mapping_confirmed=not matrix_evidence or matrix_evidence.get('public_indices_verified',False)
+        if matrix_evidence and not mapping_confirmed and len(checks)==1:
+            # The same unconfirmed interpretation now has framework-bound
+            # observations. Existing independent failed-point adjudication and
+            # immutable replay can act on it, without blessing the whole map.
+            parsed=explicit_binary_matrix(contract,task.prompt,bindings=bindings)
+            history=matrix_scenarios(parsed,task.prompt)
+            errors=validate_scenarios(history,contract,task.prompt)
+            if not errors:
+                source=render_scenarios(history,contract)
+                (run_dir/'scenarios.json').write_text(json.dumps(history,indent=2),encoding='utf-8')
+                matrix_evidence['executed_inputs']=[step['inputs'] for trace in history['traces'] for step in trace['steps']]
+                matrix_evidence['history_scope']='bounded_unconfirmed_binding; only corroborated failed points can authorize repair'
+                (run_dir/'public_matrix.json').write_text(json.dumps(matrix_evidence,indent=2),encoding='utf-8')
         path = run_dir / "self_test.sv"
         path.write_text(source, encoding="utf-8")
         result = SelfTestGenerationResult(
@@ -1159,12 +1484,20 @@ def generate_public_self_test(
             reason=reason,
             testbench_file=str(path.resolve()),
             source="deterministic_public_contract",
-            confidence="authoritative",
-            repair_eligible=True,
+            confidence="authoritative" if mapping_confirmed else "advisory_public_axis_binding",
+            repair_eligible=mapping_confirmed,
         )
         (run_dir / "result.json").write_text(
             json.dumps(result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
         )
+        return result
+
+    if not allow_model_generation:
+        result=SelfTestGenerationResult(False,
+            'no applicable deterministic public test; model-generated self-tests disabled',
+            None,source='deterministic_only',retryable=False)
+        (run_dir/'result.json').write_text(json.dumps(dict(result.to_dict(),
+            model_called=False,rtl_repair_authorized=False),indent=2),encoding='utf-8')
         return result
 
     if scenario_mode:
@@ -1180,6 +1513,14 @@ def generate_public_self_test(
             record('public_scenario_validation',accepted=result.accepted,reason=result.reason,
                    elapsed_seconds=result.elapsed_seconds,repair_eligible=False,driver_source='framework')
             return result
+        # A different model-written driver cannot establish an unsupported
+        # public interface or clock contract. Do not silently fall through to
+        # the legacy SV-generator/oracle-review loop in scenario mode.
+        result=SelfTestGenerationResult(False,'public scenario representation unsupported: '+reason,
+            None,source='model_public_scenarios',retryable=False)
+        (run_dir/'result.json').write_text(json.dumps(dict(result.to_dict(),
+            model_called=False,legacy_fallback_used=False),indent=2),encoding='utf-8')
+        return result
 
     request = {
         "system": SELF_TEST_SYSTEM_PROMPT,
