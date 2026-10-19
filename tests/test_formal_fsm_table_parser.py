@@ -1,8 +1,3 @@
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
-
 from fpga_agent.design_contract import DesignContract
 from fpga_agent.fsm_table import _parse_rows, extract_explicit_moore_table
 from fpga_agent.rtl_checks import PortContract
