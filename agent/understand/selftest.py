@@ -906,19 +906,16 @@ def check_prose_direct() -> int:
         failures += 1
     print(f"  归约门组直译 + 审计       {'通过' if ok2 else '未通过'}  {notes2[-1:]}")
 
-    # 正向 3：带气泡的 AND 门（电路描述家族，气泡输入取反）
+    # 反向：带气泡的 AND 门属于结构描述，直译家族已删除，必须拒绝
     ports3 = [PortDecl("in1", "input", 1, 0), PortDecl("in2", "input", 1, 0),
               PortDecl("out", "output", 1, 0)]
     text3 = ("Two inputs (in1 and in2) go to an AND gate, but the in2 input to the "
              "AND gate has a bubble. The output of the AND gate is connected to 'out'.")
     (c3, notes3), sents3 = run(ports3, text3)
-    ok3 = c3 is not None and c3.signals["out"].commands[0].action == "out = (in1 & ~in2)"
-    if ok3:
-        issues3 = audit(c3, ports=ports3, n_sentences=1, sentences=sents3)
-        ok3 = not [i for i in issues3 if i.get("severity") == "error"]
+    ok3 = c3 is None and bool(notes3)
     if not ok3:
         failures += 1
-    print(f"  气泡 AND 门直译 + 审计     {'通过' if ok3 else '未通过'}  {notes3[-1:]}")
+    print(f"  气泡 AND 门应拒绝         {'通过' if ok3 else '未通过'}  {notes3[-1:]}")
 
     # 反向 2：含子模块的电路描述必须拒绝（Bubble 的门组语境不够也不能猜）
     ports4 = [PortDecl("a", "input", 1, 0), PortDecl("b", "input", 1, 0),
@@ -940,31 +937,28 @@ def check_prose_direct() -> int:
         failures += 1
     print(f"  位序反转方向正确          {'通过' if ok5 else '未通过'}  {notes5[-1:]}")
 
-    # 正向 4：优先编码器（有序守卫表达 LSB 优先级）
+    # 反向：优先编码器的 LSB 家族已删除（端口名与位序策略写死），必须拒绝
     ports6 = [PortDecl("in", "input", 4, 0), PortDecl("pos", "output", 2, 0)]
     text6 = ("The module should implement a priority encoder. For example, a 8-bit "
              "priority encoder given the input 8'b10010000 would output 3'd4, because "
              "bit[4] is first bit that is high. Build a 4-bit priority encoder. For "
              "this problem, if none of the input bits are high, output zero.")
     (c6, notes6), _ = run(ports6, text6)
-    ok6 = c6 is not None and [c.guard for c in c6.signals["pos"].commands][:2] == \
-        ["(in[0] == 1)", "(in[1] == 1)"] and \
-        c6.signals["pos"].commands[-1].action == "pos = 2'd0"
+    ok6 = c6 is None and bool(notes6)
     if not ok6:
         failures += 1
-    print(f"  优先编码器有序守卫        {'通过' if ok6 else '未通过'}  {notes6[-1:]}")
+    print(f"  优先编码器应拒绝          {'通过' if ok6 else '未通过'}  {notes6[-1:]}")
 
-    # 正向 5：导线连接表
+    # 反向：导线连接表家族已删除，必须拒绝
     ports7 = [PortDecl("a", "input", 1, 0), PortDecl("b", "input", 1, 0),
               PortDecl("c", "input", 1, 0),
               PortDecl("w", "output", 1, 0), PortDecl("x", "output", 1, 0)]
     text7 = "The module should behave like wires that makes these connections: a -> w b -> x"
     (c7, notes7), _ = run(ports7, text7)
-    ok7 = c7 is not None and c7.signals["w"].commands[0].action == "w = a" and \
-        c7.signals["x"].commands[0].action == "x = b"
+    ok7 = c7 is None and bool(notes7)
     if not ok7:
         failures += 1
-    print(f"  导线连接表直译            {'通过' if ok7 else '未通过'}  {notes7[-1:]}")
+    print(f"  导线连接表应拒绝          {'通过' if ok7 else '未通过'}  {notes7[-1:]}")
 
     print(f"  prose 直译自测失败项 = {failures}")
     return failures
