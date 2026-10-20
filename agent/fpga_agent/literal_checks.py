@@ -54,6 +54,46 @@ def literal_width_findings(source: str) -> list[dict]:
     return findings
 
 
+RESET_NAME = re.compile(r"^(?:a?reset\w*|a?rst\w*|s?rst\w*|resetn?|reset_n)$", re.IGNORECASE)
+COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+
+
+def reset_port_findings(source: str) -> list[dict]:
+    """A declared reset input must actually appear in the logic.
+
+    Prob136 declared ``reset`` in the port list and never used it, so the
+    state register started from ``x`` and 21 of 200 samples disagreed.  A
+    declared control input that the body never mentions is always a defect:
+    every reference solution in the public set with a reset port drives it.
+    """
+
+    text = COMMENT.sub(" ", source)
+    header = re.search(r"\bmodule\b[^;]*;", text)
+    if header is None:
+        return []
+    declared = [
+        name for name in re.findall(r"[A-Za-z_]\w*", header.group(0))
+        if RESET_NAME.match(name) and name != "module"
+    ]
+    if not declared:
+        return []
+    body = text[header.end():]
+    # 非 ANSI 风格的端口声明写在模块体内，这些行不算"使用"。
+    body = re.sub(r"(?m)^\s*(?:input|output|inout)\b[^;]*;", " ", body)
+    return [
+        {
+            "severity": "error",
+            "code": "reset_port_unused",
+            "message": (
+                f"reset input {name!r} is declared but never used in the module body; "
+                "the registers would keep an undefined value after reset."
+            ),
+        }
+        for name in dict.fromkeys(declared)
+        if not re.search(rf"\b{re.escape(name)}\b", body)
+    ]
+
+
 def declared_signal_widths(source: str) -> dict[str, int]:
     """Declared widths parsed from plain declarations, without any frontend."""
 

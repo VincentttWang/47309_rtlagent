@@ -9,6 +9,7 @@ from fpga_agent.literal_checks import (
     case_coverage_findings,
     declared_signal_widths,
     literal_width_findings,
+    reset_port_findings,
 )
 from fpga_agent.trace import record
 from fpga_agent.rtl_frontend import analyze_interface
@@ -45,6 +46,12 @@ def case_coverage_issues(source: str, widths: dict[str, int]) -> list["CheckIssu
     """A ``case`` without ``default`` should reach every selector value."""
 
     return [CheckIssue(**finding) for finding in case_coverage_findings(source, widths)]
+
+
+def reset_port_issues(source: str) -> list["CheckIssue"]:
+    """A declared reset input must be used by the logic it resets."""
+
+    return [CheckIssue(**finding) for finding in reset_port_findings(source)]
 
 
 ASSIGNMENT_OPERATOR = r"(?:<=|(?<![+\-*/%&|^])=(?!=)|[+\-*/%&|^]=)"
@@ -1302,6 +1309,7 @@ def check_candidate(
     # Sized literals that do not fit their own width truncate silently.  This
     # is a pure lexical check, so it works even when the frontend abstains.
     result.issues.extend(literal_width_issues(clean_source))
+    result.issues.extend(reset_port_issues(clean_source))
     case_widths = result.frontend.get("signal_widths") if result.frontend.get("status") == "parsed" else None
     result.issues.extend(
         case_coverage_issues(clean_source, case_widths or declared_signal_widths(clean_source))
