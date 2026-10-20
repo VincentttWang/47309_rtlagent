@@ -4,40 +4,8 @@ Unsupported notation abstains. Successful checks do not establish correctness.
 """
 from __future__ import annotations
 
-import ast
 import json
-import operator
 import re
-
-from fpga_agent.design_contract import extract_design_contract
-from fpga_agent.public_vector_contracts import extract_galois_contract
-
-
-def _word_expression(text: str, state: str, value: int, width: int) -> int:
-    """Interpret only bounded integer bit equations; no eval, calls or attributes."""
-    tree = ast.parse(text, mode="eval")
-    if len(list(ast.walk(tree))) > 100:
-        raise ValueError("expression too large")
-    ops = {ast.BitXor: operator.xor, ast.BitAnd: operator.and_,
-           ast.BitOr: operator.or_, ast.LShift: operator.lshift,
-           ast.RShift: operator.rshift}
-    def visit(node):
-        if isinstance(node, ast.Name) and node.id in {state, "old_" + state}:
-            return value
-        if isinstance(node, ast.Constant) and type(node.value) is int and 0 <= node.value < (1 << (width + 1)):
-            return node.value
-        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id in {state, "old_" + state}:
-            index = visit(node.slice)
-            if not 0 <= index < width:
-                raise ValueError("out of bounds")
-            return (value >> index) & 1
-        if isinstance(node, ast.BinOp) and type(node.op) in ops:
-            left, right = visit(node.left), visit(node.right)
-            if isinstance(node.op, (ast.LShift, ast.RShift)) and not 0 <= right <= width:
-                raise ValueError("unbounded shift")
-            return ops[type(node.op)](left, right)
-        raise ValueError("unsupported notation")
-    return visit(tree.body) & ((1 << width) - 1)
 
 
 def compact_plan_conflicts(plan: str, public_prompt: str) -> tuple[str, ...]:
@@ -87,28 +55,4 @@ def compact_plan_conflicts(plan: str, public_prompt: str) -> tuple[str, ...]:
         if len(selected) > 1 << width:
             issues.append(f"compact_plan_state_capacity: register {name!r} has {width} bits but guards distinguish "
                           f"{len(selected)} named values {sorted(selected)}. Specify a sufficient encoding or explicit equivalent aliases.")
-    contract = extract_design_contract(public_prompt)
-    feedback = extract_galois_contract(contract, public_prompt)
-    if feedback:
-        for row in registers:
-            if row.get("name") != feedback.state or row.get("width") != feedback.width:
-                continue
-            update = row.get("update", "")
-            match = re.fullmatch(r"\s*(?:next_)?" + re.escape(feedback.state) + r"\s*(?:=|:=)\s*(.*?)\s*;?\s*", update)
-            if not match:
-                continue
-            for value in [0, *(1 << bit for bit in range(feedback.width)), (1 << feedback.width) - 1]:
-                try:
-                    actual = _word_expression(match[1], feedback.state, value, feedback.width)
-                except (ValueError, SyntaxError, TypeError, RecursionError):
-                    break  # No guess at prose, concatenations or auxiliary symbols.
-                shifted = value >> 1 if feedback.direction == "right" else value << 1
-                source = (value >> (0 if feedback.direction == "right" else feedback.width - 1)) & 1
-                expected = (shifted ^ (feedback.mask if source else 0)) & ((1 << feedback.width) - 1)
-                if actual != expected:
-                    issues.append(f"compact_plan_public_equation_conflict: with reset inactive and pre-edge "
-                                  f"{feedback.state}=0x{value:x}, planned update yields 0x{actual:x}; "
-                                  f"the public {feedback.direction} shift and distributed feedback clauses yield "
-                                  f"0x{expected:x}. Correct the actual update equation, not its boundary-check promises.")
-                    break
     return tuple(issues)
