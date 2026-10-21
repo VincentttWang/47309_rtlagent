@@ -587,14 +587,18 @@ def run_agent(
         semantic_contract, include_legacy_sections=generation_config.planning_format == "legacy_text"
     )
     public_context = task.prompt + "\n\n" + design_context
-    from fpga_agent.public_state_logic import public_state_context
+    from fpga_agent.public_state_logic import public_state_context, stored_graph_context, stored_graph_facts
     state_binding_context=public_state_context(design_contract,task.prompt)
     if state_binding_context:public_context+='\n\n'+state_binding_context
+    graph_context = stored_graph_context(design_contract, task.prompt)
+    if graph_context:
+        public_context += '\n\n' + graph_context
     from fpga_agent.public_binary_matrix import public_mapping_packet
     mapping_packet=public_mapping_packet(design_contract,task.prompt)
     if mapping_packet['status']!='unavailable':
         public_context+='\n\nPUBLIC COORDINATE BINDING:\n'+json.dumps(mapping_packet)
         public_context+='\nUse confirmed literal coordinates consistently; an unconfirmed convention is NOT an accepted mapping. Never infer correctness from agreement with a proposed test.'
+    public_fact_context = public_context
     boundary_review = public_boundary_review(task.prompt)
     (run_dir / "public_boundary_review.json").write_text(
         json.dumps(boundary_review, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -612,6 +616,8 @@ def run_agent(
 
     initial_dir = run_dir / "initial_generation"
     initial_dir.mkdir(parents=True, exist_ok=True)
+    (initial_dir / 'public_graph_facts.json').write_text(
+        json.dumps(stored_graph_facts(design_contract, task.prompt), indent=2), encoding='utf-8')
     (initial_dir/'public_mapping_context.json').write_text(json.dumps(mapping_packet,indent=2),encoding='utf-8')
     (initial_dir / "reading_coverage.json").unlink(missing_ok=True)
     decision = decide_initial_reasoning(
@@ -1349,7 +1355,7 @@ def run_agent(
                                  plan_accepted=False, behavioral_verification_required=True)
         trace_record("planning_recovery", reason=planning_failure_reason or "no_usable_plan",
                      action="independent_public_spec_generation", rejected_plan_supplied=False)
-        public_context = task.prompt + "\n\n" + design_context
+        public_context = public_fact_context
         implementation_plan, validated_semantic_ir = None, None
         quality_gate_feedback = []
     if (decision.enabled and not implementation_plan and not independent_planning_recovery

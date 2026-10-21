@@ -5,8 +5,12 @@ from fpga_agent.behavior_coverage import canonical_public_quote
 
 
 def interface_conflicts(reading, prompt, ports):
+    from fpga_agent.rtl_checks import public_interface_evidence
+    explicit = [dict(row, status='unresolved_public_specification', resolved=False,
+                     direction_change_authorized=False)
+                for row in public_interface_evidence(prompt)['conflicts']]
     if not isinstance(reading, dict):
-        return []
+        return explicit
     by_name = {p.name: p for p in ports}
     # Consume the router's program-generated validation status, not keywords in
     # its explanation. A missing output contract cannot authorize deleting the
@@ -49,4 +53,4 @@ def interface_conflicts(reading, prompt, ports):
             proposed_direction=proposed, behavior_quote=quote, explanation=explanation,
             status='unresolved_public_specification', resolved=False,
             direction_change_authorized=False))
-    return result
+    return explicit + result

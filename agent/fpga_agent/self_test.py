@@ -16,12 +16,14 @@ from fpga_agent.rtl_checks import PortContract, extract_port_contract
 from fpga_agent.public_boundaries import public_boundary_review, format_public_boundary_review
 from fpga_agent.public_vector_contracts import extract_galois_contract, extract_cell_contract, public_priority_direction
 from fpga_agent.verilog_eval import PublicRTLTask
-from fpga_agent.public_storage_tests import sticky_bit_event_testbench, independently_enabled_slices_testbench
+from fpga_agent.public_storage_tests import sticky_bit_event_testbench, independently_enabled_slices_testbench, reset_duration_testbench
 from fpga_agent.public_rotation_tests import explicit_rotation_testbench
 from fpga_agent.trace import record
 from fpga_agent.public_binary_matrix import explicit_binary_matrix
 from fpga_agent.public_waveform import explicit_combinational_observations
 from fpga_agent.public_state_logic import extract_state_logic
+from fpga_agent.public_arithmetic import signed_addition_testbench
+from fpga_agent.public_partial_graph import partial_graph_testbench, partial_graph_facts
 from fpga_agent.sampled_relations import RELATION_SANITY
 from fpga_agent.test_scenarios import scenario_support, generate_scenarios
 
@@ -461,7 +463,10 @@ def _external_state_logic_testbench(contract: DesignContract, prompt: str, *, ta
     machine=from_state_logic(table,contract)
     ports={p.name:p for p in contract.ports};width=ports[table.state].width
     states=list(table.rows);count=len(states);clocks=list(contract.clock_ports)
-    values=(1<<width)-1 if table.multi_hot else count
+    state_mask = 0
+    for code in table.encodings.values():
+        state_mask |= code
+    values=(1<<count)-1 if table.multi_hot else count
     annotations=len(table.rows[states[0]][2])
     lines=['`timescale 1ns/1ps','module fpga_agent_selftest;',
            *_port_declarations(contract),_dut_instance(contract),
@@ -494,6 +499,8 @@ def _external_state_logic_testbench(contract: DesignContract, prompt: str, *, ta
         lines += [f"    public_codes[{i}]={width}'d{table.encodings[state]}; public_zero[{i}]={width}'d{table.encodings[zero]}; public_one[{i}]={width}'d{table.encodings[one]}; public_outputs[{i}]={annotations}'d{out_value};"]
     loop=(f'    for(i=1;i<{1<<width};i=i+1)' if table.multi_hot else f'    for(i=0;i<{count};i=i+1)')
     value='i' if table.multi_hot else 'public_codes[i]'
+    if table.multi_hot:
+        loop += f" if ((i & ~{width}'d{state_mask}) == 0)"
     lines += [loop+' for(v=0;v<2;v=v+1) begin',f'      check_point({value},v,0);']
     if clocks:lines += [f'      check_point({value},v,1);']
     total_points=values*2*len(table.bindings)*(2 if clocks else 1)
@@ -1222,9 +1229,32 @@ def _arithmetic_shift_testbench(contract: DesignContract, prompt: str) -> str | 
 def _deterministic_public_tests(task: PublicRTLTask, *, bindings=None) -> tuple[list[tuple[str, str]], list[dict]]:
     """Retain each builder's applicability gate; inspect all, not first-match."""
     contract = extract_design_contract(task.prompt, design_top=task.design_top)
+    from fpga_agent.rtl_checks import public_interface_evidence
+    interface = public_interface_evidence(task.prompt)
+    if interface['conflicts']:
+        return [], [dict(check='public_interface_consistency', status='unsupported',
+                         reason='conflicting public declarations', conflicts=interface['conflicts'])]
     legacy_indices_supported = not any(not p.canonical_indexing or p.signed for p in contract.ports)
     checks, inventory = [], []
-    builders = ((sticky_bit_event_testbench, "per_bit_sticky_event_public_contract"),
+    from fpga_agent.public_state_logic import stored_graph_facts
+    graph = stored_graph_facts(contract, task.prompt)
+    if graph is not None:
+        # Reuse the existing state interpreter and driver. No reset is inferred
+        # from state ordering or labels when the public graph omits it.
+        rows = tuple(MooreTableRow(s, row['next'][0], row['next'][1], row['output'])
+                     for s, row in graph['states'].items())
+        from dataclasses import replace
+        source = _sequential_moore_testbench(replace(contract, reset_target=graph['reset_state']), rows)
+        reason = 'literal_sequential_graph'
+        inventory.append(dict(check=reason, status='applicable' if source else 'unsupported',
+            reason=None if source else 'public sampling/reset relation not established',
+            coverage='public_graph_reachable_histories_only'))
+        if source:
+            checks.append((source, reason))
+    builders = ((signed_addition_testbench, "signed_addition_boundaries"),
+                            (reset_duration_testbench, "reset_duration_public_contract"),
+                            (partial_graph_testbench, "literal_partial_graph_histories"),
+                            (sticky_bit_event_testbench, "per_bit_sticky_event_public_contract"),
                             (independently_enabled_slices_testbench, "independent_slices_public_contract"),
                             (explicit_rotation_testbench, "explicit_rotation_modes_public_contract"),
                             (_neighbor_vectors_testbench, "neighbor_vectors_public_contract"),
@@ -1243,7 +1273,7 @@ def _deterministic_public_tests(task: PublicRTLTask, *, bindings=None) -> tuple[
                             (_galois_lfsr_testbench, "galois_lfsr_public_contract"),
                             (_cellular_testbench, "cellular_public_truth_table"))
     for builder, reason in builders:
-        if not legacy_indices_supported and builder is not _karnaugh_map_testbench:
+        if not legacy_indices_supported and builder not in (_karnaugh_map_testbench, signed_addition_testbench, partial_graph_testbench):
             inventory.append({"check": reason, "status": "unsupported",
                               "reason": "builder requires unsigned zero-based descending port indices"})
             continue
@@ -1251,6 +1281,15 @@ def _deterministic_public_tests(task: PublicRTLTask, *, bindings=None) -> tuple[
                   else builder(contract, task.prompt))
         inventory.append({"check": reason, "status": "applicable" if source else "not_applicable",
                           "coverage": "builder_contract_only_not_whole_spec_proof"})
+        if source and builder is partial_graph_testbench:
+            facts = partial_graph_facts(contract, task.prompt)
+            inventory[-1].update(coverage='unambiguous_reachable_graph_histories_only',
+                conflicts=facts['conflicts'], blocked_states=facts['blocked_states'],
+                witness_count=len(facts['witnesses']), whole_spec_coverage='not_proven')
+            inventory[-1]['omitted_witnesses'] = facts['omitted_witnesses']
+        if source and builder is _external_state_logic_testbench:
+            from fpga_agent.public_state_logic import external_state_domain
+            inventory[-1]['input_domain'] = external_state_domain(extract_state_logic(contract, task.prompt))
         if source:
             checks.append((source, reason))
     table = extract_explicit_moore_table(task.prompt, contract) if legacy_indices_supported else None

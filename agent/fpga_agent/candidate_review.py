@@ -574,6 +574,10 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
         return sampled_review
     observations = candidate_assignment_observations(source)
     public_input = "PUBLIC SPECIFICATION:\n" + task.prompt + "\nACTUAL RTL:\n" + source
+    from fpga_agent.public_state_logic import stored_graph_context
+    graph_context = stored_graph_context(extract_design_contract(task.prompt), task.prompt)
+    if graph_context:
+        public_input += '\n' + graph_context
     if existing_checks:
         public_input += '\nEXISTING CHECK METADATA (partial scope, not a reference answer):\n' + json.dumps(existing_checks)
     if coverage_scenarios:

@@ -92,6 +92,54 @@ def window_scenarios(relation,contract):
     return _bounded(traces,'Bounded repeating non-overlapping windows; no minimal-state proof.')
 
 
+def canonical_window_rtl(contract, prompt):
+    """Realize an established repeating-window relation, not an arbitrary FSM.
+
+    Uses the existing literal relation and its validated roles/parameters.
+    The result pulse is cleared on every non-result cycle. Internal names and
+    widths are derived independently of the rejected candidate/accepted plan.
+    """
+    from fpga_agent.public_relations import literal_temporal_relation
+    relation = literal_temporal_relation(prompt, contract)
+    if (relation is None or relation.source != 'literal_public_relation'
+            or relation.kind != 'window_count'):
+        return None
+    s, p = relation.signals, relation.parameters
+    n, k, value = p['length'], p['count'], p['value']
+    ports, names = [], {port.name for port in contract.ports}
+    def local(stem):
+        name = stem
+        while name in names:
+            name += '_'
+        names.add(name)
+        return name
+    started, phase, count = map(local, ('public_started', 'public_phase', 'public_count'))
+    for port in contract.ports:
+        packed = port.packed_range or (f'[{port.width-1}:0]' if port.width > 1 else '')
+        ports.append(f'    {port.direction} logic {packed} {port.name}')
+    active = p.get('output_active_value', 1)
+    idle = 1-active
+    reset = s['reset'] if contract.reset_polarity == 'active_high' else '~'+s['reset']
+    event = f'{contract.clock_edge} {s["clock"]}'
+    if contract.reset_style == 'asynchronous':
+        event += f' or {"posedge" if contract.reset_polarity == "active_high" else "negedge"} {s["reset"]}'
+    matched = f'({count} + ({s["sample"]} == 1\'b{value})) == {k}'
+    return '\n'.join([f'module {contract.design_top} (', ',\n'.join(ports), ');',
+        f'  logic {started};', f'  logic [{max(1,(n-1).bit_length())-1}:0] {phase};',
+        f'  logic [{max(1,n.bit_length())-1}:0] {count};',
+        f'  always @({event}) begin', f'    if ({reset}) begin',
+        f'      {started} <= 0; {phase} <= 0; {count} <= 0; {s["output"]} <= 1\'b{idle};',
+        '    end else begin', f'      {s["output"]} <= 1\'b{idle};',
+        f'      if (!{started}) begin', f'        if ({s["start"]}) {started} <= 1;',
+        f'        {phase} <= 0; {count} <= 0;',
+        f'      end else if ({phase} == {n-1}) begin',
+        f'        {s["output"]} <= ({matched}) ? 1\'b{active} : 1\'b{idle};',
+        f'        {phase} <= 0; {count} <= 0;', '      end else begin',
+        f'        {phase} <= {phase} + 1\'b1;',
+        f'        {count} <= {count} + ({s["sample"]} == 1\'b{value});',
+        '      end', '    end', '  end', 'endmodule']) + '\n'
+
+
 def _bounded(traces,limitation):
     result={'schema_version':1,'supported':True,'limitations':[limitation],'traces':traces}
     while len(json.dumps(result))>47000 and len(result['traces'])>1:

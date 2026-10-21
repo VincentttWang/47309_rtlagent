@@ -1,7 +1,7 @@
 """Public-data regressions: care masks, axis bindings and real AMD execution.
 
-No hidden tests/reference implementation is used. Synthetic DUTs are constructed
-only in tests; the production parser generates a checker, never a solution.
+No hidden tests/reference implementation is used. Coordinate facts are parsed
+from public data; only confirmed complete maps can authorize canonical repair.
 """
 import json
 import os
@@ -103,8 +103,12 @@ def test_renamed_width_range_and_axis_permutations_preserve_cells(width,layout,s
     checks,inventory=_deterministic_public_tests(PublicRTLTask('unseen',prompt))
     assert 'complete_public_karnaugh_map' in [reason for _,reason in checks]
     if layout in {'ascending','nonzero'}:
+        range_aware = {'complete_public_karnaugh_map', 'signed_addition_boundaries',
+                       'literal_partial_graph_histories'}
         assert all(item['status']=='unsupported' for item in inventory
-                   if item['check']!='complete_public_karnaugh_map')
+                   if item['check'] not in range_aware)
+        assert all(item['status']=='not_applicable' for item in inventory
+                   if item['check'] in range_aware - {'complete_public_karnaugh_map'})
 
 
 @pytest.mark.parametrize('defect',['undefined_d','unknown_cell','all_d','explicit_conflict','duplicate_table','partial_alias'])

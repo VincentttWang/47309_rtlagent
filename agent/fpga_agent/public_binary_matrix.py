@@ -1,4 +1,4 @@
-"""Literal public binary matrices; no logic minimization or RTL solution synthesis."""
+"""Literal public binary matrices with explicit coordinate provenance."""
 from __future__ import annotations
 import re
 
@@ -168,3 +168,52 @@ def public_mapping_packet(contract, prompt):
         packet={k:v for k,v in packet.items() if k not in {'column_bits','row_bits','packed_order'}}
         packet['obligation']=evidence['mapping_obligation']
     return packet
+
+
+def canonical_matrix_rtl(contract, prompt):
+    """Finite lookup realization for a complete, uniquely bound public function.
+
+    No Boolean minimizer or model equation is involved. Explicit don't-care
+    cells may take zero; all care cells remain mandatory. Unconfirmed ordinal
+    conventions and reader-proposed coordinates never authorize synthesis.
+    """
+    if any(p.signed for p in contract.ports):
+        return None
+    evidence = {}
+    parsed = explicit_binary_matrix(contract, prompt, evidence=evidence)
+    if parsed is not None and not evidence.get('public_indices_verified'):
+        return None
+    if parsed is None:
+        # A complete combinational waveform is the same finite input/output
+        # function. Partial observations must never acquire invented defaults.
+        from fpga_agent.public_waveform import explicit_combinational_observations
+        wave = explicit_combinational_observations(contract, prompt)
+        if wave is None:
+            return None
+        inputs, outputs, observations = wave
+        width = sum(p.width for p in inputs)
+        if (len(outputs) != 1 or outputs[0].width != 1 or width > 8
+                or len(observations) != 1 << width
+                or any(set(v) != {(outputs[0].name, 0)} for v in observations.values())):
+            return None
+        values = {}
+        for stimulus, expected in observations.items():
+            number = 0
+            for port, value in zip(inputs, stimulus):
+                number = (number << port.width) | value
+            values[number] = expected[outputs[0].name, 0]
+        parsed = inputs, outputs[0], values
+    inputs, output, values = parsed
+    ports = []
+    for port in contract.ports:
+        packed = port.packed_range or (f'[{port.width-1}:0]' if port.width > 1 else '')
+        ports.append(f'    {port.direction} logic {packed} {port.name}')
+    width = sum(p.width for p in inputs)
+    expression = inputs[0].name if len(inputs) == 1 else '{' + ', '.join(p.name for p in inputs) + '}'
+    lines = [f'module {contract.design_top} (', ',\n'.join(ports), ');',
+             f'  always_comb begin', f'    {output.name} = 1\'b0;', f'    case ({expression})']
+    for number, value in sorted(values.items()):
+        if value == 1:
+            lines.append(f'      {width}\'d{number}: {output.name} = 1\'b1;')
+    lines += [f'      default: {output.name} = 1\'b0;', '    endcase', '  end', 'endmodule']
+    return '\n'.join(lines) + '\n'

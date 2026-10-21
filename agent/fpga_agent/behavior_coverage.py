@@ -11,6 +11,9 @@ KINDS = {"state_update", "hold", "reset", "output_relation", "priority", "bounda
 # A capability is a review aid, not a promise that every requirement of that
 # kind is covered. Applicability is still established by each public parser.
 CHECK_CAPABILITIES = {
+    "reset_duration_public_contract": ["state_update", "reset", "hold", "boundary"],
+    "signed_addition_boundaries": ["output_relation", "boundary"],
+    "literal_partial_graph_histories": ["state_update", "output_relation"],
     "per_bit_sticky_event_public_contract": ["state_update", "hold", "reset"],
     "independent_slices_public_contract": ["state_update", "hold", "reset", "priority"],
     "explicit_rotation_modes_public_contract": ["state_update", "hold", "priority", "boundary"],
@@ -35,6 +38,7 @@ CHECK_CAPABILITIES = {
     "cellular_public_truth_table": ["state_update", "boundary"],
     "complete_combinational_moore_table": ["output_relation"],
     "complete_reachable_sequential_moore_table": ["state_update", "reset", "output_relation"],
+    "literal_sequential_graph": ["state_update", "reset", "output_relation"],
 }
 
 

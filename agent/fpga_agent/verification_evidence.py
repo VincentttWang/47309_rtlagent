@@ -192,3 +192,60 @@ def executed_scenario_witness(evidence, test_source, task):
     except (KeyError,ValueError,TypeError,IndexError,OSError):
         return None
     return None
+
+
+def repair_regression_points(evaluation, task, *, max_points=4):
+    """Small, executed fail/pass examples; never promote an advisory oracle.
+
+    Histories and values come from the same immutable framework driver. This
+    packet helps a repair preserve passing points; selection still re-executes
+    the full suite and retains its existing witness-regression policy.
+    """
+    points = evaluation.get('executed_public_points') or {}
+    if points.get('status') != 'complete':
+        return []
+    try:
+        verification = evaluation['verification']
+        path = Path(verification['testbench_file'])
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if digest != points.get('suite_sha256'):
+            return []
+        from fpga_agent.test_scenarios import bound_scenarios
+        scenarios = bound_scenarios(path, task)
+        from fpga_agent.design_contract import extract_design_contract
+        from fpga_agent.public_waveform import explicit_combinational_observations
+        wave = explicit_combinational_observations(extract_design_contract(task.prompt), task.prompt)
+        waveform_points = []
+        if wave:
+            inputs, _, observations = wave
+            for values, expected in sorted(observations.items()):
+                for (output, bit), value in sorted(expected.items()):
+                    waveform_points.append(dict(inputs=dict(zip((p.name for p in inputs), values)),
+                        phase='settled', cycles=0, output=output, bit=bit, expected=value))
+        result = []
+        for status in ('failed', 'passed'):
+            for point in points.get(status, []):
+                prefix = f'sim:{digest}:'
+                if not isinstance(point, str) or not point.startswith(prefix):
+                    continue
+                key = point[len(prefix):]
+                item = None
+                if key.startswith('scenario:') and scenarios:
+                    trace, step, output = key[9:].split(':')
+                    history = scenarios['traces'][int(trace)]['steps'][:int(step)+1]
+                    if len(history) <= 24 and output in history[-1].get('expect', {}):
+                        item = dict(output=output, expected=history[-1]['expect'][output],
+                            history=[{k: s[k] for k in ('inputs', 'phase', 'cycles')} for s in history])
+                elif key.startswith('waveform:'):
+                    item = waveform_points[int(key[9:])]
+                if item:
+                    packet = dict(item, observed_status=status, point_id=point,
+                        candidate_sha256=evaluation.get('candidate_sha256'))
+                    if len(json.dumps(result + [packet])) > 6000:
+                        continue
+                    result.append(packet)
+                    if sum(p['observed_status'] == status for p in result) >= max_points // 2:
+                        break
+        return result
+    except (KeyError, ValueError, TypeError, IndexError, OSError):
+        return []

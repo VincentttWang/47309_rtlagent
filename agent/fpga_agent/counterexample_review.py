@@ -52,38 +52,66 @@ phase=settled drives inputs then samples without a clock edge. phase=edge
 samples after the LAST of cycles active edges with NBA settled. Initial state
 is unknown unless the public specification establishes it through this history.
 Return JSON {"status":"determined|unknown",
-"expected":0,"spec_quote":"exact supporting public excerpt",
+"expected":0,"evidence_ids":["supporting public span id"],
 "unresolved":[],"explanation":"why this value holds at this point"}.
 expected is an unsigned integer or explicit sized literal fitting output width.
 Unknown mapping, initialization, timing or unsupported premises mean unknown;
 list ONLY unresolved premises in unresolved, not already-established public facts.
+Select supporting evidence_ids from evidence_spans in the question. Their exact
+public text is attached by the framework; do not rewrite it. They must actually
+justify the expected value, including every required premise. A span identifier
+establishes provenance only; it is not semantic corroboration by itself.
 The framework binds the answer to this one question; do not copy hashes or IDs.
 Do not copy code, diagnostics, expected answers or sampling fragments. Never
 infer a bit numbering convention from a proposed mapping; establish it from
 public evidence or return unknown. No replacement RTL or testbench.""" + MODULE_SCOPE_GUIDANCE
 
 
-def _validate_bound(payload, packet, prompt):
+def public_evidence_spans(prompt):
+    """Source-bound excerpts, with no candidate/test expectations or model summary."""
+    pieces = re.split(r'(?<=[.!?])\s+|\n\s*\n', prompt)
+    return [{'id': hashlib.sha256(text.encode()).hexdigest()[:16], 'text': text}
+            for text in dict.fromkeys(part.strip() for part in pieces if part.strip())]
+
+
+def _validate_bound(payload, packet, prompt, diagnostics=None):
+    def reject(reason):
+        if diagnostics is not None:
+            diagnostics.append(reason)
+        return None
+    if isinstance(payload, dict) and (payload.get('status') == 'unknown' or payload.get('unresolved')):
+        return reject('public_preconditions_unresolved')
     if (not isinstance(payload,dict) or payload.get('witness_id',packet['witness_id'])!=packet['witness_id']
             or payload.get('status')!='determined' or payload.get('unresolved',[])!=[]
             or payload.get('assumptions') not in (None,[])
             or not isinstance(payload.get('explanation'),str) or not payload['explanation'].strip()):
-        return None
-    quote=canonical_public_quote(payload.get('spec_quote'),prompt)
-    if quote is None:return None
+        return reject('invalid_bound_answer_schema')
+    if 'evidence_ids' in payload:
+        spans = {row['id']: row['text'] for row in public_evidence_spans(prompt)}
+        ids = payload['evidence_ids']
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 8
+                or any(not isinstance(i, str) or i not in spans for i in ids)
+                or len(set(ids)) != len(ids)):
+            return reject('evidence_ids_not_bound_to_public_source')
+        quotes = [spans[i] for i in ids]
+        quote = quotes[0]
+    else:
+        quote=canonical_public_quote(payload.get('spec_quote'),prompt)
+        if quote is None:return reject('quote_not_bound_to_public_source')
+        quotes = [quote]
     from fpga_agent.test_scenarios import bit_pattern
     raw=payload.get('expected')
-    if type(raw) is int and raw<0:return None
+    if type(raw) is int and raw<0:return reject('expected_value_out_of_range')
     canonical=_scalar_key(raw) if isinstance(raw,str) else None
     if canonical is not None and canonical.isdigit():raw=int(canonical)
     expected=bit_pattern(raw,packet['width'])
-    if expected is None:return None
+    if expected is None:return reject('expected_value_invalid')
     actual=packet['actual'];test_expected=packet['test_expected']
     if expected==test_expected and actual!=expected:verdict='rtl_defect'
     elif expected!=test_expected:verdict='test_defect'
-    else:return None
+    else:return reject('no_executed_difference_at_this_point')
     # Downstream retention uses framework-owned identity/observation fields.
-    return dict(verdict=verdict,spec_quote=quote,expected=str(expected),
+    return dict(verdict=verdict,spec_quote=quote,spec_quotes=quotes,expected=str(expected),
         test_expected=str(test_expected),actual=str(actual),assumptions=[],
         failure_quote=packet['failure_quote'],check_phase=json.dumps(packet['history'][-1],sort_keys=True),
         test_quote='framework_bound_witness:'+packet['witness_id'],
@@ -250,6 +278,7 @@ def review_counterexample(*, client, model, task, evidence, test_source, run_dir
                + json.dumps(evidence['public_mapping_context']) if evidence.get('public_mapping_context') else '')}]
         if packet:
             question={k:packet[k] for k in ('witness_id','output','width','history','clock_ports','clock_edge','phase_semantics')}
+            question['evidence_spans'] = public_evidence_spans(task.prompt)
             messages=[{'role':'system','content':BOUND_SYSTEM},{'role':'user','content':
                 'PUBLIC SPECIFICATION:\n'+task.prompt+'\nFRAMEWORK-BOUND INPUT HISTORY:\n'+json.dumps(question)
                 + ('\nUNCONFIRMED AXIS INTERPRETATION:\n'+json.dumps(evidence['public_mapping_context'])
@@ -267,7 +296,8 @@ def review_counterexample(*, client, model, task, evidence, test_source, run_dir
             checked = None
             if response.finish_reason not in ('timeout','length'):
                 payload=json.loads(response.text)
-                checked = (_validate_bound(payload,packet,task.prompt) if packet else
+                checked = (_validate_bound(payload,packet,task.prompt,
+                    result.setdefault('validation_rejections', [])) if packet else
                     _validate(payload,task.prompt,test_source,failure.get('diagnostics',[])))
                 # Strict compatibility for previously saved reviewer fixtures;
                 # copied text still has to bind to THIS executed point.
@@ -279,7 +309,9 @@ def review_counterexample(*, client, model, task, evidence, test_source, run_dir
             result.update(_review_error(error))
         result["reviews"].append(checked)
         if checked is None:
-            result.setdefault('reason', 'review_representation_or_executed_evidence_invalid')
+            rejections = result.get('validation_rejections', [])
+            result.setdefault('reason', rejections[-1] if rejections else
+                              'review_representation_or_executed_evidence_invalid')
             break
     if len(result["reviews"]) == 2 and all(result["reviews"]):
         first, second = result["reviews"]

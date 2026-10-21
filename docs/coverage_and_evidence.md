@@ -815,3 +815,401 @@ descendant identities. Eleven owned generation/grading processes received TERM;
 no forced kill was needed. The inference health endpoint remained HTTP 200 and
 existing artifacts were retained. No captain process or inference service was
 stopped, and no upload was performed.
+
+## Run18 follow-up: public facts, source evidence and repair recovery
+
+The completed run18 has 114 L3, 30 L1 and one L0, no empty solutions, on the
+same 145-task set. This implementation addresses the observed engineering
+breaks; it does not claim that those historical scores have changed.
+
+- Literal stored-state graph facts are retained independently of plan JSON.
+  Initial generation, independent generation after rejected planning, existing
+  candidate review and repair receive the same parsed public transitions and
+  current-state output annotations. The parser and state interpreter are
+  reused. A graph with explicit reset state, polarity and timing can use the
+  existing sequential Moore driver. Missing reset facts do not acquire defaults.
+  Thus the public facts of 136 survive a failed plan, but its omitted reset
+  semantics still prevent claiming complete sequential verification.
+- Framework-bound failed-point review accepts source excerpt identifiers.
+  Exact excerpts are attached by the framework; models need not retype them.
+  Legacy exact quotes still work. Invalid source references, unknown public
+  premises and no observed difference have separate rejection diagnostics.
+  IDs establish provenance, not truth: two independent value derivations are
+  still required and authorize only that executed point. Runtime retry counts
+  and deadline budgets are unchanged. The raw specification remains present;
+  an initial experiment supplying only excerpt records made the live model
+  misinterpret width/concatenation and was not retained.
+- Sticky-event tests observe the first released edge using a non-event input,
+  then immediately test a transition. There is no hidden priming clock between
+  release sampling and the transition. At this stage the driver admitted both
+  reset-cleared and continuously sampled history; the known reset-boundary
+  observations below supersede that overly permissive assumption. It caught skipped first-sample updates
+  without prescribing unspecified history behavior; it does not establish that
+  all final-grader failures of 66 are resolved.
+- Repairs receive up to two failed and two passed executed observations from
+  their selected base candidate, including exact framework histories for bound
+  scenarios or literal waveform values. The packet is capped at 6000 JSON
+  characters and carries candidate/suite identities. Advisory or stale suites
+  supply no such constraints. Existing whole-suite replay and witness regression
+  protection still select the delivered candidate.
+- Two invalid compiler edit representations use the final existing retry for
+  complete-source recovery. This is only for compile/elaboration diagnostics,
+  keeps the original source/diagnostic and shared deadline, skips replanning,
+  rejects token-identical output, and recompiles an actual changed candidate.
+
+Validation: 796 ordinary tests passed, 69 opt-in tests skipped in the local full
+suite. An isolated in-memory cloud check ran eight unittest cases successfully,
+including three real AMD integration cases: correct/incorrect graph outputs;
+sticky falling/rising, positive/negative clock, two legitimate reset-history
+policies and missed-first-sample mutants; and two no-op edits followed by source
+recovery through the actual controller/compiler. These are engineering fixtures,
+not a live-model end-to-end benchmark gain. The installed release and old run
+artifacts were not overwritten by these checks.
+
+Saved run18 records for 101 and 133 replay into concrete fail/pass packets.
+A live low-effort probe of 118 with full public text and unchanged executed input
+history yielded one validated test_defect (expected 64) and one unknown that
+incorrectly treated an explicitly provided input value as missing. This removes
+the quote-copying obstacle but does NOT demonstrate reliable two-review semantic
+agreement. Changed-model/repeated-sampling effects must not be reported as a
+proven fix. Fresh same-configuration regression is required before claiming
+functional gains or absence of regressions.
+
+## Run19 follow-up: literal behavior realization after confirmed failure
+
+The run19 subset ended with 12 L3, three L1 and one L0. The remaining failures
+were 57 (long/truncated model repairs), 66 (reset-boundary history hidden by the
+driver), 133 (result retained through a later counting window), and 153 (late
+local declaration; three model edit protocols made no substantive change).
+
+The existing deterministic repair stage now has three finite public behavior
+realizations. It runs only after an executable functional mismatch authorizes
+RTL repair, with a complete, literal and uniquely bound public contract:
+
+- A public binary matrix becomes a canonical lookup. Care entries are mandatory;
+  explicitly marked don't-cares may be zero. Ordinal/unconfirmed coordinates,
+  incomplete matrices and signed ports abstain. The existing matrix parser is
+  reused; there is no minimizer or external answer source.
+- An already established repeating-window relation becomes a start flag,
+  bounded position/count and one-cycle result. Input roles, window size, target
+  count, polarity and reset events come from the existing literal relation.
+  Every non-result cycle returns the output to its stated idle value. This does
+  not claim a proof of minimum FSM state count or area optimality.
+- The per-bit sticky event parser is shared by the driver and implementation.
+  Previous input is sampled each active edge; reset clears captured output.
+  The driver now changes reset/data on the same inactive edge and checks the
+  first released edge against the known last sampled input, without priming it
+  away. This concerns observed input history across reset, not unspecified
+  power-up state. Explicit extra history qualifications abstain.
+
+Complete public realizations invalidate stale proposal equations/private names,
+then re-enter normal interface checks, AMD execution and candidate selection.
+They are not automatically passed or selected. The declared implementation is
+derived only from public facts, never grader mismatch values or task IDs.
+
+For diagnosed declaration-order failures, pyslang syntax positions can move
+uninitialized scalar int/integer declarations to the declaration region of
+their own block. UTF-8 byte offsets preserve non-ASCII comments. Initializers,
+pre-declaration uses/shadowing and macros abstain. The transformed candidate must
+still pass normal checking/compilation. No model call is added.
+
+Validation includes synthetic names/widths, unconfirmed axes, initializers,
+shadowing and Unicode positions. Actual AMD controller tests cover matrix
+care cells, two capture directions, a declaration repair with no model repair
+provider, and independent exhaustive window stimuli of sizes 2, 3 and 5 with
+consecutive windows and changing start inputs. SSH's default /usr/bin/python3
+lacks pyslang; the installed official-test environment is /opt/python/bin/python3
+with pyslang 12. Tests and the next benchmark explicitly use the latter.
+
+Final local validation: 799 passed, 73 opt-in skipped; diff whitespace check
+passed. The four actual AMD integration cases passed after enabling safe
+declaration relocation for both native/static declaration-order diagnosis and
+AMD compile failure. The first isolation run used the wrong Python and the next
+exposed a static-before-compile exit; these failures were corrected rather than
+counted as passing. The compiler case was rerun successfully through the same
+controller with no model repair provider. Fresh benchmark tasks are
+57,66,101,133,135,136,153; results must be compared with run19 and baseline_low.
+
+Run20 regression exposed the existing waveform repair weakness again on 101.
+Its public combinational waveform specifies all 16 input valuations and the
+single output bit. The same lookup realization therefore now accepts a complete
+literal combinational waveform as a binary function, without a second renderer.
+Incomplete input domains, unknown output bits, conflicting observations, signed
+ports or unconfirmed table coordinates abstain. A separate actual AMD controller
+test confirmed failure-to-repair-to-pass on a renamed complete waveform. The
+run20 source remains frozen; this extension is deployed only after that run
+finishes and is measured in a separate follow-up.
+
+### Measured run20 and run21 outcomes
+
+Run20 completed all seven generation and grading jobs: four L3, three L1,
+no L0 or empty output. Solve time is separate from grading time below.
+
+| Task | Run19 | Run20 | Run20 solve seconds | Run20 mismatches |
+| --- | --- | --- | ---: | --- |
+| 57 | L1 | L3 | 140.727 | 0/232 |
+| 66 | L1 | L1 | 180.740 | 6/266 |
+| 101 | L3 | L1 | 317.656 | 21/121 |
+| 133 | L1 | L3 | 284.253 | 0/1414 |
+| 135 | L3 | L3 | 249.400 | 0/100 |
+| 136 | L3 | L3 | 163.166 | 0/200 |
+| 153 | L0 | L1 | 237.176 | 529/1083 |
+
+The seven solve times total 1573.118 seconds versus 2238.731 in run19.
+This is a single-sample subset observation, not an official pass@1 estimate.
+57 and 133 exercised public realization after a failed candidate, rather than
+merely receiving correct first drafts. 153 exercised diagnosed declaration
+relocation and recovered compilation, but did not recover functional correctness.
+66 improved from 97/266 to 6/266 mismatches; those residual failures remain open.
+No unspecified initial history was invented to match the grader.
+
+After run20 finished, the complete combinational waveform extension was uploaded
+and 101 alone was measured in run21. It obtained L3, 0/121 mismatches, with
+135.975 seconds solve and 29.2 seconds grading. Its controller record shows an
+initial executed waveform mismatch at inputs (1,0,0,1), deterministic public
+rebuild, and a passing second candidate. Thus this follow-up demonstrates the
+repair path, not only initial-generation variation. The source changed between
+run20 and run21: their results must not be merged into a same-version seven-task
+score. A full same-version regression has not been run.
+
+Final validation including the waveform extension: 800 passed, 74 opt-in
+skipped locally; the additional actual AMD waveform controller test passed.
+Baseline files, official scoring and reference implementations were not changed.
+Baseline_low had 57/101/133 at L3 and 66/135/136/153 at L1: the latest observations
+recover 57/133, retain the prior 135/136 improvements, recover 101 only in the
+separate follow-up, and do not establish a tier improvement on 66 or 153.
+
+## Run22 follow-up: arithmetic boundaries and partial graph histories
+
+Run22 measured 33/95/123/148: L1/L3/L3/L1, with mismatches 24/116,
+0/200, 0/118 and 268/1054. All four controller records delivered round zero
+without an authoritative functional test. The two L3 results therefore do not
+demonstrate a repair contribution. The remaining gaps are addressed at the
+public verification entry, not by changing the grading or supplying answers.
+
+- Signed addition: bind two equal-width operands, a same-width result and a
+  scalar overflow flag by their public interface roles and an explicit signed
+  addition/overflow specification. Python integer sums determine truncation and
+  signed range overflow independently of DUT code or carry bits. Widths 2--4
+  are exhaustive; widths 5--64 use bounded sign/bit-boundary pairs. Packed ranges
+  are preserved. Carry-in, saturation, subtraction, inverted flags, mixed widths
+  and ambiguous interfaces abstain. This is not an arbitrary arithmetic parser.
+- Partial FSM edge lists: parse conjunctive public bit equalities and explicit
+  state-output annotations; resolve bit labels against the declared interface.
+  Require an explicit reset state, reset event/polarity and clock edge. Only
+  uniquely determined transitions reachable from reset are traversed. An
+  overlapping conflicting condition is excluded locally; an unsupported outgoing
+  condition blocks that source state's transitions. Missing states, transitions
+  and output bits are never filled in. Paths through an unannotated state can
+  reach an annotated output and expose an earlier wrong handoff. This supports
+  up to four non-clock/reset input bits, 64 output bits and 16 states, not
+  arbitrary graph prose. Alternative guard valuations on the shortest observable
+  suffix are retained: one representative per destination could mask reciprocal
+  wrong handoffs. Fair selection caps witnesses at 512; coverage records omitted
+  paths, conflicts, blocked states and the limited witness count.
+- Both drivers use the existing simulation/repair/selection entry. Failure
+  messages contain actual arithmetic inputs or the complete reset/input history;
+  only executed mismatches authorize RTL repair. Fixed-suite point records allow
+  the existing evidence comparator to retain pass/fail progress. Passing this
+  finite suite still does not prove the full public specification. No model
+  calls, dependencies or time-budget increases were added to construct checks.
+
+Local regression: 807 passed, 76 opt-in skipped. Regression cases vary names,
+widths, packed ranges, explicit indexed/compact bit labels, unknown resets,
+ambiguous bindings, conflicting edges and missing output annotations. The matrix
+range regression still requires unsupported status for legacy range-unsafe
+builders; the new range-aware builders must be not-applicable to those matrix
+fixtures rather than being falsely labelled range-unsafe.
+
+Isolated AMD validation ran nine tests successfully, including good and faulty
+3/8-bit adders and good, one-directional and reciprocal faulty handoff FSMs.
+Both run22 delivered failing candidates were then replayed without using grader
+expected values. 33 failed at a=1,b=127 (sum=128, signed overflow=1); 148 failed
+after reset with request history 1,2,3 (annotated B output g[0]=1, observed 0).
+Both entered functional_mismatch with RTL repair authorized. The initial partial
+graph experiment caught only one-directional mutants but missed the saved
+reciprocal bug; retaining alternate suffix valuations corrected that coverage
+gap. These are check/controller replays, not fresh live-model solutions or new
+L3 grades. No deployment, official scoring changes or inference restart occurred.
+
+## Run23 follow-up: reset-started finite output duration
+
+Run23 measured 33/95/123/148 as L3/L1/L3/L3. 33 exercised the new signed-add
+test, model repair and a passing second candidate. 148 passed its initial
+candidate with 62 partial graph histories; that is not evidence of repair
+contribution. 95 received neither new check, delivered its unverified first
+candidate, and failed 102/200 grader samples. Its counter repeats instead of
+remaining terminal, and its reset-state output is also wrong.
+
+The existing public storage test module now binds a reset-started finite output
+interval from an explicit public clock/reset/scalar-output interface and a
+reset-triggered duration clause. Duration, interval value and terminal value
+come from that clause, not output spelling, task IDs, candidate RTL or scores.
+The reset-established state is the first interval cycle. Deassertion-relative,
+delayed, recurring, contradictory or unspecified timing/value relations abstain.
+This bounded parser supports literal English reset/duration/terminal clauses,
+not every free-form temporal specification or an arbitrary model-proposed oracle.
+
+The driver checks held reset, first observation/release without an edge, N-1
+remaining active cycles, terminal entry, a further hold of at least two interval
+lengths, and restart both after completion and during an interval. It distinguishes
+synchronous reset-before-edge stability from asynchronous immediate reset.
+Durations 1--64, both values, both clock edges and both reset polarities use the
+same recurrence/driver. Passing these bounded histories does not prove forever
+or full specification coverage. Fixed public point records retain the existing
+candidate evidence comparison. No model call or enlarged timeout constructs
+these checks; confirmed failures enter the existing RTL repair path.
+
+Local validation: 810 passed, 77 opt-in skipped. Actual AMD validation passed
+four unittest cases, including twelve correct/faulty implementation runs across
+three duration/event configurations. Periodic, off-by-one and missing-restart
+mutants are rejected; correct implementations pass. A first isolation attempt
+found the deployed evaluation/check_candidate APIs inconsistent. The test then
+used an in-memory complete local-source snapshot rather than editing deployed
+files. A syntax error in the synthetic fixture's event control was corrected
+before counting actual AMD results. No cloud code, service or old run was changed.
+Saved 95 candidates were replayed with the same public prompt and new checker:
+run22's correct implementation passed; run23's repeating implementation failed
+at the first reset sampling edge (expected output 1, observed 0) and produced
+functional_mismatch with RTL repair authorized. This establishes detection and
+repair eligibility, not that a newly generated model repair already obtains L3.
+
+## Run25 follow-up: prompt-only interfaces and local FSM relations
+
+Official API_CONTRACT.md states that RTL evaluation supplies prompt and an empty
+interface field. The importer intentionally does not export a reference-derived
+module declaration. Therefore no supplemental task-specific interface, reference
+header or user-supplied 116 declaration was added to model inputs or task files.
+The original 116 prompt still lacks an explicit packed range. This uncertainty
+is not automatically resolved by seeing a header outside the public task.
+
+Public interface extraction previously returned as soon as width bullets were
+found. It now preserves compatible explicit module declarations *already inside
+the prompt*, including packed bounds/direction and signedness. Disagreeing names,
+directions, widths or multiple headers produce a specification conflict; they
+cannot silently replace the API or authorize RTL repair. Faulty example RTL in
+bug-fix tasks does not override an authoritative bullet interface. Width-only
+prompts retain their old interface and do not gain a supposedly known range.
+This fixes information loss where explicit public declarations exist, not the
+missing-information problem in the current raw 116 prompt.
+
+A restricted pyslang-backed finite next-state cone evaluation now separates
+explicit transition/output relations from unknown reset semantics. It accepts
+one bounded pure case/if next-state process, one state register and a continuous
+Moore output. Native symbols/constants determine private widths/codes; branches
+are evaluated for both public control values. A bounded output-preserving graph
+correspondence search allows renamed states and arbitrary private encodings.
+No correspondence, after exhaustive bounded search, establishes a static
+relation conflict only for a strongly connected, minimal public Moore machine.
+Redundant or unestablished reachable-state domains abstain: graph isomorphism
+alone is not behavioral equivalence for those machines. This safety restriction
+was added locally while run26 remained frozen, and requires final deployment
+after that run finishes. Search exhaustion, missing assignments, extra dependencies,
+loops and unsupported forms abstain. No hierarchical state forcing, initial
+state assumption or general-purpose RTL interpreter was introduced. A match
+does not establish reset correctness or full behavioral verification.
+
+The existing static-failure repair path consumes this diagnostic. An isolated
+AMD controller test verified that a native relation conflict requests repair,
+accepts a corrected candidate and compiles it, while retaining internal
+behavior_unverified because no public reset contract was invented. Saved 136
+run20 RTL matches; its run25 RTL fails the relation audit. All 21 L3 candidates
+from run25 were checked for newly introduced range/relation rejections: none.
+
+External-state coverage now records listed codes, zero-state and multi-hot
+domain separately. For 91, only the listed single-hot codes are established by
+the current parser. Extra encodings remain unestablished: no new OR oracle or
+repair authority was added. The observed final-grade mismatch has not been
+attributed to exact private stimuli, which were not read.
+
+After that investigation, generation context now recommends the ordinary
+one-hot implementation form: OR the incoming public arc conditions for each
+next-state bit, or asserted public state bits for a Moore output. This is a
+legal-domain-equivalent implementation preference, not an expected-value rule
+for unestablished zero/multi-hot inputs. It is applied to externally supplied
+one-hot state relations with resolved public encodings, independent of task IDs,
+port names and private tests. Domain checks remain unchanged for 91. For tasks
+that *explicitly* permit multi-hot combinations, the driver is also restricted
+to combinations of declared state bits; unused packed bits are not promoted to
+defined states. These follow-up changes are not hot-deployed into run26.
+
+Validation: 816 local tests passed, 78 opt-in skipped; seven isolated tests
+passed with actual AMD controller integration. Runtime source was uploaded only
+after active-job checks and checksum verification. Run26 measures raw-prompt
+33/91/95/116/136/148 with low, 900-second deadline and three grading workers.
+No baseline, inference service, scoring asset or historical run was changed.
+
+### Run26 raw-prompt measurement
+
+All six tasks completed generation and AMD grading: four L3 and two L1, no
+empty outputs or L0. Source remained frozen during the run.
+
+| Task | Grade | Mismatches | Solve seconds (grading excluded) |
+| --- | --- | --- | ---: |
+| 33 | L3 | 0/116 | 62.715 |
+| 91 | L1 | 216/600 | 63.563 |
+| 95 | L3 | 0/200 | 464.930 |
+| 116 | L1 | 33/100 | 152.403 |
+| 136 | L3 | 0/200 | 196.821 |
+| 148 | L3 | 0/1054 | 283.105 |
+
+95 exercised the existing reset-duration checker and two model repairs: round
+zero failed reset output, round one was a confirmed witness regression, and
+round two passed the whole fixed suite and final grading. Its solve time
+includes substantial planning and repairs, not just checker execution. 136's
+first delivered candidate was correct; the saved wrong run25 candidate replay,
+not this fresh L3, establishes the new relation check's detection contribution.
+91 and 116 remain unresolved in this raw-prompt measurement; no missing
+interface or off-domain expected outputs were supplied. The later safety gate
+and one-hot generation preference are measured separately, not retroactively
+credited to run26.
+
+### Run27 one-hot generation preference and relation safety gate
+
+Run27 separately measured 91 and 136: both L3, zero mismatches (0/600 and
+0/200), solve times 70.780 and 222.834 seconds; grading took 33.0 and 46.7
+seconds respectively. 91's first candidate adopted the public incoming-arc OR
+form instead of vector equality decoding. Its executable oracle still tests
+only the six stated one-hot codes; zero/multi-hot expectations were not added.
+This is evidence of a useful generation choice on one sample, not proof that
+the unestablished domain is fully verified or that the gain is stable.
+
+The final native-cone safety tightening also abstains on signed state/control
+types and indexed state expressions whose semantics are outside the adapter's
+unsigned whole-value subset. This prevents interpretation with an incorrect
+sign or bit-coordinate model. Final regression remains 816 passed, 78 opt-in
+skipped; seven isolated tests with AMD integration passed. The final source
+is deployed after run27 completes and 136 is checked separately; historical
+measurements must not be merged into a same-version full regression.
+
+### Output-decode coverage correction after run28
+
+Run28's 136 was L3 (0/200), solve 155.193 seconds and grading 43.7 seconds,
+but its local relation audit abstained: the candidate used a combinational
+case output decoder rather than a continuous assignment. Run27 had the same
+coverage gap. Neither run is evidence that the local audit checked that RTL.
+
+The existing restricted evaluator now accepts either continuous Moore output
+or a uniquely owned pure blocking combinational output process. It reuses the
+same finite case/if evaluator; missing assignments, extra dependencies,
+multiple owners, nonblocking output writes and wildcard cases still abstain.
+Native case tokens and comma-separated syntax lists are used rather than
+interpreting comments or list separators as expression text. No reset fact or
+new behavioral family is inferred. The next-state process is selected by its
+actual connection to the state-register update, not merely by finding a case.
+
+Validation: 817 local tests passed, 78 opt-in skipped. Eight isolated tests
+passed with real AMD controller integration. Saved 136 candidates from run20,
+run27 and run28 match the local relation audit; run25 still produces a conflict.
+Case-output mutations cover missing assignments, control-dependent outputs,
+multiple owners, nonblocking writes and wildcard matching. Run29 separately
+measures the deployed final source on 136; this is not a full 145-task run.
+
+Run29 completed: 136 L3, 0/200 mismatches, solve 184.381 seconds, AMD grading
+45.8 seconds, pipeline 230.2 seconds. Its actual initial static audit returned
+`matched` with all six public states bound to private codes and reset unchecked.
+Planning semantic review still timed out but generation continued; this is a
+remaining efficiency issue, not evidence that planning was successfully verified.
+The fresh first candidate was already correct: detection/repair contribution
+is demonstrated by wrong-candidate replay and the isolated controller test,
+not by attributing this first-draft L3 to a repair that did not happen.

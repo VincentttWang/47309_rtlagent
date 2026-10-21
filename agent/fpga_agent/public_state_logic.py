@@ -85,6 +85,138 @@ def audit_state_plan(ir, contract, prompt):
     return issues
 
 
+def stored_graph_facts(contract, prompt):
+    """Keep literal facts independently of plan JSON and unknown reset semantics."""
+    graph = _graph_rows(prompt)
+    controls = [p for p in contract.ports if p.direction == 'input'
+                and p.name not in contract.clock_ports + contract.reset_ports]
+    outputs = [p for p in contract.ports if p.direction == 'output']
+    if (graph is None or len(contract.clock_ports) != 1 or len(controls) != 1
+            or controls[0].width != 1 or len(outputs) != 1 or outputs[0].width != 1):
+        return None
+    edges, values = graph
+    if len(values) > 32 or any(len(v) != 1 for v in values.values()):
+        return None
+    # Mixed-case public state labels are valid identifiers. Accept an explicit
+    # reset-state declaration only when it binds to this complete graph.
+    declared = re.findall(r'\breset\s+state\s+(?:is|=)\s+([A-Za-z_]\w*)\b', prompt, re.I)
+    reset_states = set(declared)
+    if contract.reset_target is not None:
+        reset_states.add(contract.reset_target)
+    reset_state = next(iter(reset_states)) if len(reset_states) == 1 and reset_states <= set(values) else None
+    return dict(source='literal_public_graph', control=controls[0].name,
+                output=outputs[0].name,
+                states={s: {'output': v[0], 'next': [edges[s, 0], edges[s, 1]]}
+                        for s, v in values.items()},
+                reset_state=reset_state,
+                reset_style=contract.reset_style, reset_polarity=contract.reset_polarity,
+                whole_spec_coverage='not_proven')
+
+
+def stored_graph_context(contract, prompt):
+    import json
+    facts = stored_graph_facts(contract, prompt)
+    if facts is None:
+        return ''
+    return ('PUBLIC STORED-STATE GRAPH FACTS:\n' + json.dumps(facts)
+            + '\nEach next pair is indexed by control=0,1. Output annotations describe '
+              'the CURRENT state. Preserve every listed transition and output even if '
+              'planning is unavailable. These facts do not prescribe private encodings '
+              'or establish unspecified reset behavior.')
+
+
+def audit_literal_next_state(source, contract, prompt):
+    """Compare finite next-state relations modulo private code/name changes.
+
+    Reset is explicitly out of scope. No runtime state is forced or guessed;
+    only a pure, natively evaluated next-state cone can establish a conflict.
+    A bounded correspondence search abstains on exhaustion, never rejects then.
+    """
+    graph = stored_graph_facts(contract, prompt)
+    if (graph is None or len(contract.reset_ports) != 1
+            or len(contract.ports) != 4 or contract.clock_edge not in {'posedge', 'negedge'}):
+        return dict(status='unsupported', reason='public finite graph/control roles not established')
+    from fpga_agent.rtl_frontend import finite_next_state
+    native = finite_next_state(source, contract.design_top, graph['control'], graph['output'],
+                              contract.clock_ports[0], contract.reset_ports[0], contract.clock_edge)
+    if native is None:
+        return dict(status='unsupported', reason='next-state cone outside restricted native subset')
+    public, private = graph['states'], native['states']
+    # Graph isomorphism is NOT behavioral equivalence for redundant or
+    # unreachable states. Restrict the conflict proof to a strongly connected,
+    # minimal public Moore machine; otherwise preserve the candidate.
+    for start in public:
+        reachable, pending = {start}, [start]
+        while pending:
+            state = pending.pop()
+            for target in public[state]['next']:
+                if target not in reachable:
+                    reachable.add(target); pending.append(target)
+        if len(reachable) != len(public):
+            return dict(status='unsupported', reason='public graph has unestablished reachable domain')
+    partition = {s:row['output'] for s,row in public.items()}
+    while True:
+        signatures = {s:(row['output'], *(partition[t] for t in row['next'])) for s,row in public.items()}
+        groups = {signature:i for i,signature in enumerate(dict.fromkeys(signatures.values()))}
+        refined = {s:groups[signature] for s,signature in signatures.items()}
+        if all((partition[a]==partition[b]) == (refined[a]==refined[b]) for a in public for b in public):
+            partition = refined
+            break
+        partition = refined
+    if len(set(partition.values())) != len(public):
+        return dict(status='unsupported', reason='public graph contains behaviorally equivalent states')
+    if len(public) != len(private):
+        return dict(status='unsupported', reason='state-count correspondence not established')
+    choices = {state:[code for code,row in private.items() if row['output']==expected['output']]
+               for state,expected in public.items()}
+    order = sorted(public, key=lambda state:(len(choices[state]), state))
+    visited, exhausted, answer = 0, False, None
+    def search(mapping):
+        nonlocal visited, exhausted, answer
+        visited += 1
+        if visited > 4096:
+            exhausted = True
+            return
+        if len(mapping) == len(order):
+            answer = dict(mapping)
+            return
+        state = order[len(mapping)]
+        for code in choices[state]:
+            if code in mapping.values():
+                continue
+            mapping[state] = code
+            compatible = all(private[number]['next'][bit] == mapping[target]
+                for label,number in mapping.items() for bit,target in enumerate(public[label]['next'])
+                if target in mapping)
+            if compatible:
+                search(mapping)
+            del mapping[state]
+            if answer is not None or exhausted:
+                return
+    search({})
+    result = dict(scope=native['scope'], whole_spec_coverage='not_proven',
+                  correspondence_nodes=visited, reset_checked=False)
+    if exhausted:
+        return dict(result, status='unsupported', reason='correspondence search limit')
+    if answer is not None:
+        return dict(result, status='matched', correspondence=answer)
+    return dict(result, status='conflict', public_graph=public, native_graph=private,
+        message='No output-preserving correspondence between private state codes and the literal public graph '
+                'satisfies every next-state transition. Native evaluation covered both control values at '
+                'each declared state. Reconcile the public transition table; reset semantics were NOT checked. '
+                f'Private evaluated table: {private}')
+
+
+def external_state_domain(table):
+    """Record defined vs unestablished input domains; not a new answer oracle."""
+    return dict(encoding='one_hot' if table.one_hot else 'explicit_codes',
+                established_codes=sorted(table.encodings.values()),
+                multiple_active_states='explicitly_supported' if table.multi_hot else 'not_established',
+                zero_state='not_established',
+                scope='listed_state_codes' if not table.multi_hot else 'nonzero_combinations_of_declared_state_bits',
+                whole_input_domain_verified=False)
+
+
 def public_state_context(contract, prompt):
     """Reuse the checker's public encoding/binding, not a second solution parser."""
     table=extract_state_logic(contract,prompt)
@@ -108,7 +240,14 @@ def public_state_context(contract, prompt):
          'Reconcile every affected transition, code and target bit before returning RTL.'
         + (' Multiple active states are explicitly permitted: combine independent next/output '
            'contributions rather than using mutually-exclusive equality or priority branches. '
-           'The listed single-state points are not the full multi-hot domain.' if table.multi_hot else ''))
+           'The listed single-state points are not the full multi-hot domain.' if table.multi_hot else '')
+        + ('\nONE-HOT IMPLEMENTATION CHOICE: Prefer direct Boolean equations: for each next-state '
+           'output bit, OR the incoming public transition terms (current state bit AND its input '
+           'condition). For a Moore output, OR the public state bits where that output is asserted. '
+           'This realizes the declared single-hot relations without a full-vector equality decoder '
+           'or private default-state policy. If zero/multiple-hot inputs are not publicly defined, '
+           'this is an implementation choice, NOT an added correctness requirement or a verified '
+           'expectation outside the declared domain.' if table.one_hot else ''))
 
 
 def _graph_encodings(prompt, state_port, states):

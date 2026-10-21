@@ -8,6 +8,7 @@ from dataclasses import dataclass
 class DeterministicRepairResult:
     source: str
     transformations: tuple[str, ...]
+    public_rebuild: bool = False
 
     @property
     def changed(self) -> bool:
@@ -135,12 +136,37 @@ def apply_deterministic_repairs(
     *,
     failure: dict,
     static_issues: list[dict],
+    public_prompt: str | None = None,
+    design_top: str = 'TopModule',
 ) -> DeterministicRepairResult:
     """Apply only diagnosis-backed transformations with unambiguous intent."""
 
     repaired = source
     transformations: list[str] = []
+    public_rebuild = False
     diagnostics = _diagnostic_text(failure, static_issues)
+    declaration_order_error = ('DeclarationsAtStart' in diagnostics or
+        any(issue.get('code') == 'declaration_after_statement' for issue in static_issues))
+    if failure.get('category') in {'compile_error', 'static_check_failed'} and declaration_order_error:
+        from fpga_agent.rtl_frontend import relocate_late_declarations
+        relocated = relocate_late_declarations(repaired)
+        if relocated is not None and relocated != repaired:
+            repaired = relocated
+            transformations.append('moved diagnosed uninitialized integer declarations to their own block declaration region')
+    if (public_prompt and failure.get('category') == 'functional_mismatch'
+            and failure.get('rtl_repair_allowed') is True):
+        from fpga_agent.design_contract import extract_design_contract
+        from fpga_agent.public_binary_matrix import canonical_matrix_rtl
+        from fpga_agent.public_temporal import canonical_window_rtl
+        from fpga_agent.public_storage_tests import canonical_sticky_rtl
+        contract = extract_design_contract(public_prompt, design_top=design_top)
+        canonical = (canonical_matrix_rtl(contract, public_prompt)
+                     or canonical_window_rtl(contract, public_prompt)
+                     or canonical_sticky_rtl(contract, public_prompt))
+        if canonical is not None and canonical != repaired:
+            repaired = canonical
+            public_rebuild = True
+            transformations.append('rebuilt complete implementation from confirmed literal public behavior; requires full re-execution')
 
     # Loop keywords cannot name a Verilog block. In a diagnosed compile error,
     # `disable for;` unambiguously attempts to leave the current loop.
@@ -239,4 +265,5 @@ def apply_deterministic_repairs(
     return DeterministicRepairResult(
         source=repaired.rstrip() + "\n",
         transformations=tuple(transformations),
+        public_rebuild=public_rebuild,
     )

@@ -19,7 +19,7 @@ from fpga_agent.rtl_checks import check_candidate
 from fpga_agent.verilog_eval import PublicRTLTask
 from fpga_agent.vivado_lint import lint_repair_guidance
 from fpga_agent.rtl_edits import InvalidRepairEdit, executable_fingerprint
-from fpga_agent.verification_evidence import retain_scenario_witnesses
+from fpga_agent.verification_evidence import retain_scenario_witnesses, repair_regression_points
 from fpga_agent.test_scenarios import freeze_scenario_witness
 from fpga_agent.counterexample_review import CounterexampleReviewBudget
 
@@ -45,6 +45,7 @@ class RepairRequest:
     public_test_source: str | None = None
     repair_protocol: str = "complete_rtl"
     pending_verification: dict | None = None
+    public_regression_points: tuple[dict, ...] = ()
 
 
 class RepairProvider(Protocol):
@@ -574,6 +575,7 @@ def run_controller(
                 "failure": failure,
                 "static_issues": evaluation["static_check"].get("issues", []),
                 "knowledge": knowledge,
+                "regression_points": repair_regression_points(evaluation, task),
             }
         attempts.append(attempt)
 
@@ -639,6 +641,7 @@ def run_controller(
                 "failure": failure,
                 "static_issues": current_static_issues,
                 "knowledge": knowledge,
+                "regression_points": repair_regression_points(evaluation, task),
             }
             if (current_structural_failure or current_direct_failure
                 or record.comparison_reason in {"incomparable_preserve_incumbent", "same_suite_equal_preserve_incumbent"})
@@ -651,6 +654,8 @@ def run_controller(
         repair_failure = dict(selected_context["failure"])
         repair_static_issues = list(selected_context["static_issues"])
         repair_knowledge = list(selected_context["knowledge"])
+        regression_points = selected_context['regression_points']
+        attempt['public_regression_points'] = regression_points
 
         structural_failure = _requires_clean_regeneration(
             repair_failure, repair_static_issues
@@ -715,6 +720,8 @@ def run_controller(
             repair_source,
             failure=repair_failure,
             static_issues=repair_static_issues,
+            public_prompt=task.prompt,
+            design_top=task.design_top,
         )
         deterministic_changed = bool(deterministic and deterministic.changed)
         clean_regeneration = clean_regeneration_requested and not deterministic_changed
@@ -731,6 +738,7 @@ def run_controller(
         deterministic_metadata = {
             "base_round": repair_base_round,
             "changed": deterministic_changed,
+            "public_rebuild": bool(deterministic and deterministic.public_rebuild),
             "transformations": list(deterministic.transformations)
             if deterministic
             else [],
@@ -748,6 +756,12 @@ def run_controller(
                 deterministic.source.encode("utf-8")
             ).hexdigest()
             if deterministic_hash not in seen_hashes and executable_fingerprint(deterministic.source) not in seen_executable:
+                if deterministic.public_rebuild:
+                    # A complete realization of public behavior must not be
+                    # rejected by stale private names/equations from a proposal.
+                    accepted_plan, semantic_ir = None, None
+                    initial_plan_invalidated = True
+                    attempt['initial_plan_invalidated'] = True
                 (round_dir / "deterministic_repair.sv").write_text(
                     deterministic.source, encoding="utf-8"
                 )
@@ -864,6 +878,7 @@ def run_controller(
                         repair_protocol="diagnostic_edit" if diagnostic_edit else "complete_rtl",
                         pending_verification=pending_verification,
                         public_counterexamples=public_counterexamples,
+                        public_regression_points=tuple(regression_points),
                         initial_plan_invalidated=initial_plan_invalidated,
                         public_test_source=(self_testbench_file.read_text(encoding="utf-8", errors="replace")[:16000]
                             if self_test_repair_eligible and self_testbench_file is not None

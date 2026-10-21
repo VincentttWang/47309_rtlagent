@@ -71,6 +71,7 @@ class StaticCheckResult:
     issues: list[CheckIssue] = field(default_factory=list)
     frontend: dict = field(default_factory=dict)
     specification_conflicts: list[dict] = field(default_factory=list)
+    state_relation_audit: dict = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
@@ -99,7 +100,13 @@ def prompt_port_shape_is_authoritative(prompt: str) -> bool:
     )
 
 
-def extract_port_contract(prompt: str) -> list[PortContract]:
+def public_interface_evidence(prompt: str) -> dict:
+    """Resolve only declarations already present in the public prompt.
+
+    A width-only bullet does not erase a compatible explicit packed range.
+    Conflicting declarations are reported, never silently given precedence.
+    Faulty example implementations are not treated as replacement interfaces.
+    """
     ports: list[PortContract] = []
     for match in PORT_BULLET.finditer(prompt):
         ports.append(
@@ -109,27 +116,45 @@ def extract_port_contract(prompt: str) -> list[PortContract]:
                 width=int(match.group(3) or 1),
             )
         )
-    if ports:
-        return ports
+    if ports and BUG_FIX_REQUEST.search(prompt):
+        return dict(ports=ports, source='public_bullets', conflicts=[])
+    headers = []
+    for header in PROMPT_TOP_MODULE_HEADER.finditer(prompt):
+        facts = analyze_interface(header.group(0) + "\nendmodule")
+        if facts['status'] == 'parsed':
+            row = [PortContract(**p) for p in facts['ports']]
+        else:
+            signedness = _header_signedness(header.group('header'))
+            row = [PortContract(direction=d, name=n, width=w or 1, packed_range=r,
+                    signed=signedness.get(n), width_known=w is not None)
+                   for n, (d, w, r) in _header_port_contracts(header.group('header')).items() if d]
+        if row:
+            headers.append(row)
+    conflicts = []
+    chosen = headers[0] if headers else ports
+    def signature(rows):
+        return {p.name:(p.direction,p.width,p.packed_range,p.signed,p.width_known) for p in rows}
+    if any(signature(row) != signature(chosen) for row in headers[1:]):
+        conflicts.append(dict(kind='public_interface_header_conflict',
+            message='Multiple public module headers disagree; no replacement API is authorized.'))
+    if ports and headers:
+        by_name = {p.name:p for p in chosen}
+        if any(not p.width_known for p in chosen):
+            conflicts.append(dict(kind='public_interface_header_conflict',
+                message='Public module header contains unresolved widths; width bullets cannot establish its indices.'))
+        if (set(by_name) != {p.name for p in ports} or any(
+                p.name not in by_name or p.direction != by_name[p.name].direction
+                or (by_name[p.name].width_known and p.width != by_name[p.name].width) for p in ports)):
+            conflicts.append(dict(kind='public_interface_header_conflict',
+                message='Public port bullets and module declaration disagree in names, directions or widths.'))
+    if conflicts:
+        chosen = ports or chosen
+    return dict(ports=chosen, source='public_module_header' if headers and not conflicts else 'public_bullets',
+                conflicts=conflicts)
 
-    # Bug-fix prompts often embed the public interface in an ANSI module header
-    # instead of repeating it as bullet points.  This parses only that public
-    # header; it does not inspect any evaluator or reference artifact.
-    embedded_header = PROMPT_TOP_MODULE_HEADER.search(prompt)
-    if not embedded_header:
-        return ports
-    facts = analyze_interface(embedded_header.group(0) + "\nendmodule")
-    if facts["status"] == "parsed":
-        return [PortContract(**port) for port in facts["ports"]]
-    embedded_contracts = _header_port_contracts(embedded_header.group("header"))
-    signedness = _header_signedness(embedded_header.group("header"))
-    return [
-        PortContract(direction=direction, name=name, width=width or 1,
-                     packed_range=range_text, signed=signedness.get(name),
-                     width_known=width is not None)
-        for name, (direction, width, range_text) in embedded_contracts.items()
-        if direction is not None
-    ]
+
+def extract_port_contract(prompt: str) -> list[PortContract]:
+    return public_interface_evidence(prompt)['ports']
 
 
 def _header_signedness(header: str) -> dict[str, bool]:
@@ -1515,6 +1540,14 @@ def check_candidate(
                 for row in outputs if isinstance(row, dict)
                 and row.get("timing") == "combinational"
             ]}, result)
+    if result.passed and not result.specification_conflicts:
+        from fpga_agent.design_contract import extract_design_contract
+        from fpga_agent.public_state_logic import audit_literal_next_state
+        result.state_relation_audit = audit_literal_next_state(
+            source, extract_design_contract(prompt, design_top=design_top), prompt)
+        if result.state_relation_audit.get('status') == 'conflict':
+            result.issues.append(CheckIssue('error', 'public_next_state_conflict',
+                                           result.state_relation_audit['message']))
     record(
         "check_candidate",
         rc=0 if result.passed else 1,
