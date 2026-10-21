@@ -35,6 +35,23 @@ CONTRACT_HEADER = (
 )
 
 
+def _persist_metadata(run_dir: Path, metadata: dict[str, Any]) -> None:
+    """Record the verdict, creating the run directory if the caller has not.
+
+    Diagnostics must never break generation: a rejected read used to raise here
+    because the caller's directory did not exist yet, and the raise happened
+    inside the fallback branch.
+    """
+
+    try:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "deterministic_understanding.json").write_text(
+            json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except OSError:
+        pass
+
+
 def _load_build_spec():
     """Import the rule reader, tolerating both repository layouts.
 
@@ -97,9 +114,7 @@ def build_contract_context(
             if run_dir is not None:
                 spec.dump(run_dir / "deterministic_understanding")
         if run_dir is not None:
-            (run_dir / "deterministic_understanding.json").write_text(
-                json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+            _persist_metadata(run_dir, metadata)
         return suffix, metadata
     except Exception as error:  # never break generation because the reader failed
         metadata = {
@@ -108,7 +123,5 @@ def build_contract_context(
             "accepted": False,
         }
         if run_dir is not None:
-            (run_dir / "deterministic_understanding.json").write_text(
-                json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+            _persist_metadata(run_dir, metadata)
         return "", metadata
