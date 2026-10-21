@@ -176,19 +176,30 @@ def select_explicit_tasks(all_tasks: list[Path], specs: list[str]) -> list[Path]
     return selected
 
 
-def allocate_run_directory(root: Path) -> Path:
-    """Atomically allocate run1, run2, ... without changing existing outputs."""
+def allocate_run_directory(root: Path, prefix: str = "run") -> Path:
+    """Atomically allocate an independent numbered namespace, preserving outputs."""
+    if prefix not in {"run", "baseline_extra"}:
+        raise ValueError("Output prefix must be run or baseline_extra")
     root.mkdir(parents=True, exist_ok=True)
     numbers = [int(match.group(1)) for path in root.iterdir()
-               if (match := re.fullmatch(r"run([1-9][0-9]*)", path.name))]
+               if (match := re.fullmatch(re.escape(prefix) + r"([1-9][0-9]*)", path.name))]
     number = max(numbers, default=0) + 1
     while True:
-        path = root / f"run{number}"
+        path = root / f"{prefix}{number}"
         try:
             path.mkdir()
             return path.resolve()
         except FileExistsError:
             number += 1
+
+
+def default_output_directory(tasks: list[Path], mode: str) -> Path:
+    """Extra-dataset runs have separate baseline numbering; legacy defaults stay put."""
+    extra = bool(tasks) and (tasks[0].parent / "dataset_manifest.json").is_file()
+    if extra:
+        return allocate_run_directory(REPO_ROOT / "runs",
+                                      "baseline_extra" if mode == "baseline" else "run")
+    return REPO_ROOT / "runs" / ("agent_all" if mode == "agent" else "baseline_all")
 
 
 def run_single_generation(
@@ -354,8 +365,7 @@ def execute_pipeline(args: argparse.Namespace) -> int:
         return 0
 
     runner_script = REPO_ROOT / ("run.sh" if mode == "agent" else "run_baseline.sh")
-    default_out = REPO_ROOT / "runs" / ("agent_all" if mode == "agent" else "baseline_all")
-    output_dir = Path(args.output_dir) if args.output_dir else default_out
+    output_dir = Path(args.output_dir) if args.output_dir else default_output_directory(target_tasks, mode)
     output_dir.mkdir(parents=True, exist_ok=True)
     declared=json.loads((REPO_ROOT/'manifest.json').read_text(encoding='utf-8'))
     (output_dir / "run_manifest.json").write_text(json.dumps({
@@ -366,6 +376,7 @@ def execute_pipeline(args: argparse.Namespace) -> int:
         "official_revision":declared['official_revision'],"generation":declared.get('generation',{}),
         "configured_context":declared['context'],"deadline_s":float(os.environ.get('FPGA_DEADLINE_S','900')),
         "solver_timeout_s":args.timeout,
+        "reading_max_tokens":int(os.environ.get('READING_MAX_TOKENS','4096')) if mode=='agent' else None,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 
     mode_title = "智能体 (Agent)" if mode == "agent" else "基线 (Baseline)"

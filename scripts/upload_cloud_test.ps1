@@ -10,7 +10,7 @@ $taskArguments = if ($Tasks -eq 'all') { '--all' } else { '--tasks ' + ($Tasks -
 $uploadName = "$ReleaseName-upload-" + [guid]::NewGuid().ToString('N')
 $archive = Join-Path $env:TEMP "$uploadName.tar.gz"
 $remoteArchive = "/tmp/$uploadName.tar.gz"
-$remoteCode = "/workspace/fpga_agent_releases/$ReleaseName"
+$remoteCode = "/workspace/WYH_FPGA_SocChina/$ReleaseName"
 # Refuse active testing before overwriting source. Never kills any process.
 # Avoid embedded double-quoted messages: Windows PowerShell 5.1 strips those
 # quotes in native arguments, so a semicolon in a message becomes shell code.
@@ -24,7 +24,7 @@ if ($LASTEXITCODE -ne 0) { throw "Upload failed; no remote code extraction attem
 # Only update this existing, resolved code directory. Old runs/weights are not packaged.
 $targetCheck = 'test -d ''TARGET'' && test "$(readlink -f ''TARGET'')" = ''TARGET'''
 $targetCheck = $targetCheck.Replace('TARGET', $remoteCode)
-$obsolete = @('auto_agent_pipeline.py', 'scripts/run_agent_after_baseline.sh', 'scripts/run_batch_baseline.py', 'scripts/run_batch_baseline.sh', 'scripts/watch_and_grade.py')
+$obsolete = @('agent/fpga_agent/public_rotation_tests.py', 'auto_agent_pipeline.py', 'scripts/run_agent_after_baseline.sh', 'scripts/run_batch_baseline.py', 'scripts/run_batch_baseline.sh', 'scripts/watch_and_grade.py')
 $obsoletePaths = ($obsolete | ForEach-Object { "'$remoteCode/$_'" }) -join ' '
 $deploy = "$targetCheck && tar --no-same-owner -xzf '$remoteArchive' -C '$remoteCode' && python3 '$remoteCode/scripts/package_cloud_test.py' --verify '$remoteCode' && rm -f -- $obsoletePaths"
 & ssh.exe $HostAlias $deploy

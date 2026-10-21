@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import replace
 from pathlib import Path
 
 from fpga_agent.trace import record
 from fpga_agent.behavior_coverage import coverage_from_reading, canonical_public_quote
+from fpga_agent.public_relations import reading_relations
 
 
 ROUTER_PROMPT = """Read the public RTL specification before selecting an execution path.
@@ -28,8 +30,9 @@ Use direct for straightforward behavior that needs no standalone plan; this can
 include a simple register. Use general_plan for interacting conditions, timing,
 index/width relationships, mixed behavior, or unresolved ambiguity. Use state_card
 only for a controller naturally described by states and transitions, without
-auxiliary counters or a datapath. Do not write RTL, equations, state transitions,
-expected answers, or testbenches. Do not invent clocks, resets or initialization.
+auxiliary counters or a datapath. Do not write RTL, solution equations, simulated
+answers, or testbenches. Public transitions belong only in behavior_relations,
+not a proposed implementation. Do not invent clocks, resets or initialization.
 Python port facts identify the interface; Python classification is only a hint
 and may be corrected when your interpretation is supported by the public text.
 Quotes establish provenance, not proof that your interpretation is correct.
@@ -40,7 +43,150 @@ Also return optional "requirements": up to eight short entries
 when present, not just one task label. Do not invent internal signal names,
 equations, expected values or priorities. Complete routing fields first; keep
 requirements short enough to finish within the same response budget.
+When interface declarations conflict with functional prose, also return optional
+"interface_conflicts":[{"port":"exact declared port","declared_direction":"input",
+"proposed_direction":"output","behavior_quote":"exact conflicting public clause",
+"explanation":"why the declarations and behavior cannot both hold"}].
+Do not silently repair the interface. Record this even when outputs is empty.
+This is an unresolved interpretation, not permission to change a port direction.
+After core routing, assess the WHOLE public behavior, independently of script
+classification. Return "relation_assessment": {"status":"extracted|no_supported_relation|uncertain|not_representable",
+"quotes":["exact public excerpts"],"reason":"why relations can or cannot be extracted"}.
+Use no_supported_relation only when none of the supported forms below applies,
+not merely because no family keyword occurs. Use uncertain for ambiguous meaning;
+not_representable for behavior outside the supplied schemas, or representation size.
+For a supported unambiguous relation, extract at most ONE "behavior_relations"
+entry, especially when PROGRAM CHECK INVENTORY lacks corresponding comparisons.
+The inventory describes bounded applicability, NOT proof or whole-spec coverage.
+Do not just repeat a family name. If extraction cannot fit, record the reason;
+never silently omit it or guess missing behavior. No additional call is requested.
+Each entry has kind, signals (public signal roles), parameters, quotes (1..4 exact
+public excerpts). Supported relations, NOT equations or simulated answers:
+sequence_match: signals {clock,reset,sample,output}; parameters
+{pattern:"binary word",overlap:true|false,timing:"mealy|moore"}.
+window_count: signals {clock,reset,sample,start,output}; parameters
+{length:integer,count:integer,value:0|1,repeat:true,start_once:true} for repeating,
+non-overlapping count windows after a one-time start. Do not guess timing.
+For either temporal relation, optionally include output_active_value:0|1 only
+when the public output polarity is explicit; this does not confer authority.
+index_binding: signals {vector}; parameters {logical_indices:[public labels],
+physical_indices:[corresponding packed indices]}. Explicit public ranges cannot
+be overridden. If binding is ambiguous, record uncertainty rather than guess.
+These optional interpretations are advisory, not proof or expected-value lists.
+For a finite state machine, prefer kind="state_machine" instead of forcing a
+sequence/window label. signals={state:public_current_state_input} for externally
+supplied state, or {clock:public_clock,reset:public_reset} for stored state.
+parameters={inputs:[data input names],states:{label:{outputs:{port:integer},
+code:integer}},transitions:[{from:label,to:label,when:{input:integer},
+outputs:{port:integer}}],next_outputs:{port:null_or_declared_state_bit},reset_state:label}.
+Omit code for private stored state; reset_state only for stored state. Omit empty
+next_outputs. State outputs are Moore; transition outputs are Mealy (no duplicate
+owners). A condition is a partial input assignment: omitted inputs are don't-care,
+not priority. Do not invent missing transitions, encodings, reset or output values.
+You may omit inputs; Python derives the data-input domain from the supplied public
+interface and the chosen event/state roles. If supplied, inputs must match it.
+Use public excerpts for the extracted behavior; do not generate testcases or RTL.
+Partial observable output maps and incomplete transition sets are permitted:
+retain known observations, do not fill unknown output values or missing edges.
+This relation must fit the SAME reading response; otherwise report not_representable.
 """
+
+
+def routing_prompt(contract):
+    """Interface capability bounds, NOT semantic classification by keywords.
+
+    Reduce irrelevant protocols in the existing reading call. The model must
+    still decide from the whole public specification whether any form applies.
+    """
+    base=ROUTER_PROMPT.split('Each entry has kind,')[0]
+    base+='Return behavior_relations:[] unless an entry conforms to a schema below. '
+    base+='extracted means at least one COMPLETE entry including its OWN quotes list, not an explanation or an equation. '
+    base+='Schemas are representation capabilities, not evidence that this task has that behavior.\n'
+    ports=list(contract.ports);inputs=[p for p in ports if p.direction=='input'];outputs=[p for p in ports if p.direction=='output']
+    data=[p for p in inputs if p.name not in contract.clock_ports+contract.reset_ports]
+    event=(len(contract.clock_ports)==len(contract.reset_ports)==1
+           and contract.clock_edge in {'posedge','negedge'}
+           and contract.reset_style in {'synchronous','asynchronous'}
+           and contract.reset_polarity in {'active_high','active_low'})
+    schemas=[]
+    # Offer capabilities from interface facts, never an English family phrase
+    # or conventional signal name. Extraction stays in this same reading call.
+    if len(outputs)==1 and all(p.width_known and 1<=p.width<=512 for p in ports):
+        from fpga_agent.vector_relations import vector_schema
+        if len(contract.clock_ports)<=1:
+            schema=vector_schema(contract)
+            if schema:schemas.append(schema)
+    if any(p.width_known and 2<=p.width<=8 and p.packed_range is None for p in inputs):
+        schemas.append('index_binding: signals={vector:input_name}; parameters={logical_indices:[public labels],physical_indices:[packed indices]}. A full bijection; do not guess ambiguous numbering.')
+    external=[p for p in data if p.width>1]
+    if ((not contract.reset_ports and len(external)==1 and sum(p.width for p in data if p!=external[0])<=4)
+            or (event and sum(p.width for p in data)<=4)):
+        schemas.append('state_machine (2..16 states, no datapath counter): signals={state:external_current_state_input} OR {clock:clock_name,reset:reset_name}; parameters={states:{label:{code:public_integer_for_external_state_only,outputs:{output:integer}}},transitions:[{from:label,to:label,when:{input:integer},outputs:{output:integer}}],next_outputs:{output:null_for_vector_or_declared_state_bit},reset_state:label_for_stored_state_only}. Omit inapplicable fields. Conditions are partial input assignments, not priority. Do not invent reset, codes, missing transitions or output values. Partial observable outputs are allowed. Input domains come from the interface.')
+    if event and len(outputs)==1 and (not data or (len(data)==1 and data[0].width==1)):
+        schemas.append('counter (unit-step bounded wrap, not a pulse/window): signals={clock:clock_name,reset:reset_name,output:counter_output,enable:optional_enable_input}; parameters={lower:integer,upper:integer,step:1_or_minus1,reset_value:integer,enable_value:0_or_1_if_enabled,reset_priority:"reset"_if_enabled}. Omit both enable parameters when no enable. All bounds/reset/hold behavior require public evidence.')
+    if event and len(outputs)==1 and outputs[0].width==1 and len(data) in (1,2) and all(p.width==1 for p in data):
+        schemas.append('sequence_match: signals={clock,reset,sample,output}; parameters={pattern:"binary word",overlap:true_or_false,timing:"mealy|moore"}. window_count: signals={clock,reset,sample,start,output}; parameters={length:integer,count:integer,value:0_or_1,repeat:true,start_once:true}, ONLY non-overlapping count windows after a one-time start, not reset-triggered pulse counting.')
+    base+='\n'.join(schemas) if schemas else 'No listed schema can currently represent this interface; report not_representable with public evidence.'
+    return base+'\nEach entry MUST be {kind,signals,parameters,quotes:[1..4 exact public excerpts]}. Quotes establish provenance only, not semantic correctness. Finish core routing first; report limits rather than truncate.'
+
+
+def relation_entry_report(reading, prompt, packet, inventory):
+    """Model intent versus program coverage: a gap cue, never correctness proof."""
+    assessment = reading.get('relation_assessment')
+    errors = []
+    if not isinstance(assessment, dict):
+        assessment = {}
+        errors.append('relation assessment not returned')
+    status = assessment.get('status')
+    if status not in {'extracted', 'no_supported_relation', 'uncertain', 'not_representable'}:
+        errors.append('missing or invalid relation assessment status')
+    quotes = assessment.get('quotes', [])
+    if not isinstance(quotes, list) or len(quotes) > 4:
+        quotes = []
+        errors.append('assessment excerpts must be a list of at most four')
+    grounded = [canonical_public_quote(q, prompt) for q in quotes]
+    if any(q is None or len(q) > 1600 for q in grounded):
+        errors.append('assessment excerpt is not bounded public text')
+    if status in {'extracted', 'uncertain', 'not_representable'} and not grounded:
+        errors.append('relationship claim requires public evidence')
+    if not isinstance(assessment.get('reason'), str) or not assessment['reason'].strip():
+        errors.append('missing relation assessment explanation')
+    if status == 'extracted' and not packet['relations']:
+        errors.append('claimed extraction has no accepted typed relation')
+    return dict(status='recorded' if not errors else 'unconfirmed',
+        model_assessment=dict(assessment, quotes=[q for q in grounded if q]),
+        extraction_errors=errors + packet['rejected'],
+        program_checks=inventory, accepted_relations=len(packet['relations']),
+        gap_status='requires_interpretation_and_execution_not_proven',
+        affects_route=False, repair_authorized=False)
+
+
+def program_check_inventory(prompt, contract):
+    # Reuse exactly the execution-stage builders. No parallel keyword router,
+    # model call, EDA launch or generated expected-value list is introduced.
+    from fpga_agent.self_test import _deterministic_public_tests
+    from fpga_agent.verilog_eval import PublicRTLTask
+    _, inventory = _deterministic_public_tests(PublicRTLTask('public_reading', prompt,
+                                                           design_top=contract.design_top))
+    from fpga_agent.public_relations import literal_temporal_relation
+    temporal=literal_temporal_relation(prompt,contract)
+    if temporal is not None:
+        inventory.append(dict(check=temporal.kind+'_public_history',status='applicable',
+            semantic_authority=temporal.source,scope=dict(output_comparisons={temporal.signals['output']:{}},
+                outputs_without_identified_comparison=[p.name for p in contract.ports
+                    if p.direction=='output' and p.name!=temporal.signals['output']])))
+    from fpga_agent.public_state_logic import extract_state_logic
+    state=extract_state_logic(contract,prompt)
+    scope_facts=(dict(state_input=state.state,control_input=state.control,
+        output_bindings=state.bindings,module_owns_state_storage=False,
+        responsibility='combinational outputs of the externally supplied current state') if state else None)
+    return dict(public_scope_facts=scope_facts,applicable_checks=[dict(check=item['check'],
+        authority=item.get('semantic_authority', 'not_established'),
+        compared_outputs=sorted(item.get('scope', {}).get('output_comparisons', {})),
+        outputs_without_comparison=item.get('scope', {}).get('outputs_without_identified_comparison', []))
+        for item in inventory if item['status']=='applicable'],
+        unselected_checks=[item['check'] for item in inventory if item['status']!='applicable'],
+        whole_spec_coverage='not_proven')
 
 
 def normalize_reading_outputs(value):
@@ -68,6 +214,34 @@ def normalize_reading_outputs(value):
                 target["behaviors"] = None
             notes.append("grouped repeated output " + name + "; all interpretations retained")
     return dict(value, outputs=rows), notes
+
+
+def parse_reading_payload(text):
+    """Keep a complete core when ONLY the last optional relation is truncated.
+
+    No missing routing value, quote or proposal is reconstructed. A broken
+    required member still takes the established bounded recovery path.
+    """
+    try:return json.loads(text),[]
+    except ValueError:pass
+    decoder=json.JSONDecoder();offset=0;core={}
+    def space(i):
+        while i<len(text) and text[i].isspace():i+=1
+        return i
+    offset=space(offset)
+    if offset>=len(text) or text[offset]!='{':raise ValueError('not a reading object')
+    offset+=1
+    while True:
+        offset=space(offset);key,end=decoder.raw_decode(text,offset)
+        if not isinstance(key,str) or key in core:raise ValueError('invalid or duplicate reading member')
+        offset=space(end)
+        if offset>=len(text) or text[offset]!=':':raise ValueError('missing member value')
+        offset=space(offset+1)
+        if key=='behavior_relations' and {'route','behavior','outputs','uncertainties','reason'}<=set(core):
+            return core,['incomplete optional relation tail omitted; complete core retained']
+        value,end=decoder.raw_decode(text,offset);core[key]=value;offset=space(end)
+        if offset>=len(text) or text[offset]!=',':raise ValueError('incomplete core reading')
+        offset+=1
 
 
 def output_behaviors(row):
@@ -118,6 +292,12 @@ def validate_reading(value, prompt, contract):
                 errors.append("missing output interpretation")
     if len(seen) != len(expected) or set(x for x in seen if isinstance(x, str)) != expected:
         errors.append("each public output must occur exactly once")
+    from fpga_agent.public_state_logic import extract_state_logic
+    external=extract_state_logic(contract,prompt)
+    if external is not None and (value.get('behavior') in {'sequential','mixed'} or any(
+            isinstance(b,dict) and b.get('timing') in {'stored','state_based'}
+            for row in rows if isinstance(row,dict) for b in (output_behaviors(row) if isinstance(output_behaviors(row),list) else []))):
+        errors.append('reading contradicts literal external-state scope; input state is not owned storage')
     return errors
 
 
@@ -149,8 +329,23 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
                          config, run_dir: Path, timeout_seconds):
     # A failed retry must not inherit coverage from an earlier reading.
     (run_dir / "reading_coverage.json").unlink(missing_ok=True)
+    (run_dir / "reading_behavior_relations.json").unlink(missing_ok=True)
+    (run_dir / "reading_relation_entry.json").unlink(missing_ok=True)
+    inventory = program_check_inventory(prompt, contract)
+    system_prompt=routing_prompt(contract)
+    from fpga_agent.reading_schema import reading_response_format
+    output_format=os.environ.get('READING_OUTPUT_FORMAT','json_schema')
+    if output_format not in {'json_schema','json_object'}:
+        raise ValueError('READING_OUTPUT_FORMAT must be json_schema or json_object')
+    response_format=(reading_response_format(contract,system_prompt) if output_format=='json_schema'
+                     else {'type':'json_object'})
+    (run_dir/'reading_schema.json').write_text(json.dumps(response_format,ensure_ascii=False,indent=2),encoding='utf-8')
     metadata = {"script_decision": decision.to_dict(), "status": "unavailable",
-                "selected_route": "script", "semantic_correctness": "not_proven"}
+                "selected_route": "script", "semantic_correctness": "not_proven",
+                "reading_max_tokens": config.reading_max_tokens,
+                "reading_output_format":output_format,
+                "format_authority":"representation_only_not_semantic_confirmation",
+                "timeout_seconds": timeout_seconds}
     started = time.monotonic()
     if timeout_seconds <= 0:
         metadata["error"] = "no routing budget remains"
@@ -158,28 +353,33 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
         try:
             response = client.generate(
                 model=config.model,
-                messages=[{"role": "system", "content": ROUTER_PROMPT},
+                messages=[{"role": "system", "content": system_prompt},
                           {"role": "user", "content": "PUBLIC SPECIFICATION:\n" + prompt
                            + "\nINTERFACE FACTS:\n" + json.dumps([{"name": p.name, "direction": p.direction,
                                "width": p.width if p.width_known else None,
                                "packed_range": p.packed_range, "signed": p.signed}
                                for p in contract.ports])
-                           + "\nPROVISIONAL SCRIPT HINTS:\n" + json.dumps(decision.to_dict())}],
-                temperature=0.0, top_p=1.0, max_tokens=2048, seed=config.seed,
-                reasoning_effort="none", response_format={"type": "json_object"},
+                           + "\nPROVISIONAL SCRIPT HINTS:\n" + json.dumps(decision.to_dict())
+                           + "\nPROGRAM CHECK INVENTORY:\n" + json.dumps(inventory)}],
+                temperature=0.0, top_p=1.0, max_tokens=config.reading_max_tokens, seed=config.seed,
+                reasoning_effort="none", response_format=response_format,
                 timeout_seconds=timeout_seconds,
             )
             (run_dir / "reading_response.txt").write_text(response.text, encoding="utf-8")
             metadata.update(model=response.model, elapsed_seconds=response.elapsed_seconds,
                             usage=response.usage, finish_reason=response.finish_reason,
                             request_policy=response.request_policy)
+            optional_notes=[]
             try:
-                reading, normalizations = normalize_reading_outputs(json.loads(response.text))
-                metadata["normalizations"] = normalizations
+                decoded,optional_notes=parse_reading_payload(response.text)
+                reading, normalizations = normalize_reading_outputs(decoded)
+                metadata["normalizations"] = normalizations+optional_notes
                 errors = validate_reading(reading, prompt, contract)
             except (ValueError, TypeError):
                 reading, errors = None, ["reading must be one complete valid JSON object"]
-            if response.finish_reason == "length":
+            if response.finish_reason == "length" and optional_notes:
+                metadata['optional_tail_unavailable']=True
+            elif response.finish_reason == "length":
                 errors.append("truncated reading")
             metadata.update(reading=reading, validation_errors=errors)
             metadata["attempts"] = [{"validation_errors": errors, "finish_reason": response.finish_reason}]
@@ -188,26 +388,30 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
             # Missing/conflicting public interface facts cannot be repaired by
             # silently changing port directions; retain that uncertainty.
             if (errors and remaining > 5
+                    and not any(e.startswith('reading contradicts literal external-state scope') for e in errors)
                     and "public output interface could not be verified" not in errors):
                 corrected = client.generate(
                     model=config.model,
-                    messages=[{"role": "system", "content": ROUTER_PROMPT},
+                    messages=[{"role": "system", "content": system_prompt},
                               {"role": "user", "content": "PUBLIC SPECIFICATION:\n" + prompt
                                + "\nPUBLIC OUTPUT NAMES:\n" + json.dumps([p.name for p in contract.ports if p.direction == "output"])
+                               + "\nPROGRAM CHECK INVENTORY:\n" + json.dumps(inventory)
                                + "\nPREVIOUS READING:\n" + response.text
                                + "\nREADING FORMAT/EVIDENCE ERRORS:\n" + json.dumps(errors)
                                + "\nFix only the reading schema and quotations. Preserve interpretations supported by the public text. "
                                  "Use actual public excerpts; do not invent interface facts or silently resolve ambiguity. "
                                  "If interpretation is unsupported, record uncertainty rather than force a route."}],
-                    temperature=0.0, top_p=1.0, max_tokens=2048, seed=config.seed,
-                    reasoning_effort="none", response_format={"type": "json_object"},
+                    temperature=0.0, top_p=1.0, max_tokens=config.reading_max_tokens, seed=config.seed,
+                    reasoning_effort="none", response_format=response_format,
                     timeout_seconds=remaining,
                 )
                 (run_dir / "reading_repair_response.txt").write_text(corrected.text, encoding="utf-8")
-                reading, normalizations = normalize_reading_outputs(json.loads(corrected.text))
-                metadata["normalizations"] = normalizations
+                decoded,optional_notes=parse_reading_payload(corrected.text)
+                reading, normalizations = normalize_reading_outputs(decoded)
+                metadata["normalizations"] = normalizations+optional_notes
                 errors = validate_reading(reading, prompt, contract)
-                if corrected.finish_reason == "length": errors.append("truncated reading")
+                if corrected.finish_reason == "length" and not optional_notes: errors.append("truncated reading")
+                if optional_notes:metadata['optional_tail_unavailable']=True
                 metadata["attempts"].append({"validation_errors": errors, "finish_reason": corrected.finish_reason})
                 metadata.update(reading=reading, validation_errors=errors)
             if not errors:
@@ -216,15 +420,35 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
                         behavior["quote"] = canonical_public_quote(behavior["quote"], prompt)
                 coverage = coverage_from_reading(reading, prompt, {p.name for p in contract.ports if p.direction == "output"})
                 (run_dir / "reading_coverage.json").write_text(json.dumps(coverage, ensure_ascii=False, indent=2), encoding="utf-8")
+                relations=reading_relations(reading,prompt,contract)
+                entry = relation_entry_report(reading, prompt, relations, inventory)
+                (run_dir/'reading_relation_entry.json').write_text(json.dumps(entry,ensure_ascii=False,indent=2),encoding='utf-8')
+                metadata['relation_entry'] = dict(status=entry['status'],
+                    accepted_relations=entry['accepted_relations'], errors=entry['extraction_errors'])
+                (run_dir/'reading_behavior_relations.json').write_text(json.dumps(relations,ensure_ascii=False,indent=2),encoding='utf-8')
+                metadata['optional_relations']={'accepted':len(relations['relations']),'rejected':relations['rejected'],
+                                                'semantic_correctness':'not_proven'}
                 # Invalid optional rows cannot poison established routing or be
                 # forwarded as if they were grounded interpretation.
-                reading = dict(reading, requirements=coverage["requirements"])
+                # Keep inferred verification parameters out of RTL/planning
+                # context. The execution stage consumes the separate packet.
+                reading = dict({k:v for k,v in reading.items() if k not in {'behavior_relations','relation_assessment'}}, requirements=coverage["requirements"])
+                metadata['reading']=reading
                 metadata["coverage_status"] = coverage["status"]
                 decision, route, adjustments = apply_reading(decision, reading, card_supported=card_supported)
                 metadata.update(status="selected", selected_route=route,
                                 adjustments=adjustments, final_decision=decision.to_dict())
+                forwarded=reading
+                if inventory.get('public_scope_facts'):
+                    # This complete literal binding already establishes module
+                    # responsibility. A routing model's prose must not reframe
+                    # next-state outputs as copies of current-state bits.
+                    forwarded=dict(route=reading['route'],public_scope_facts=inventory['public_scope_facts'],
+                        output_quotes=[dict(name=row['name'],quotes=[b['quote'] for b in output_behaviors(row)])
+                                       for row in reading['outputs']],uncertainties=reading['uncertainties'])
+                    metadata['forwarding_policy']='literal_scope_facts_and_public_quotes_only'
                 context = ("MODEL PUBLIC READING (provisional; independently check against the full specification):\n"
-                           + json.dumps(reading, ensure_ascii=False)
+                           + json.dumps(forwarded, ensure_ascii=False)
                            + "\nScript classifications are routing hints, not authoritative behavior requirements.")
                 (run_dir / "reading.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
                 record("public_reading", rc=0, **metadata)

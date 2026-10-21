@@ -143,7 +143,7 @@ def test_new_generator_mode_is_selected_by_interface_not_task_name(tmp_path):
         for j,s in enumerate(scenario()['traces'][0]['steps'])]})])
     result=generate_public_self_test(task=PublicRTLTask('completely_new_name',PROMPT),
         client=SimpleNamespace(generate=lambda **kw:GenerationResponse(next(responses),'local',0,'stop')),
-        model='local',run_dir=tmp_path,max_tokens=2048,timeout_seconds=60,seed=0,scenario_mode=True)
+        model='local',run_dir=tmp_path,max_tokens=2048,timeout_seconds=60,seed=0,scenario_mode=True,allow_model_generation=True)
     assert result.accepted and result.source=='model_public_scenarios' and not result.repair_eligible
 
 
@@ -198,7 +198,8 @@ def test_agent_uses_one_review_cache_bound_to_exact_source(tmp_path,monkeypatch)
     assert events==['code','test','controller','full_review','full_review']
 
 
-def test_initial_and_recovery_model_tests_share_one_actual_time_budget(tmp_path,monkeypatch):
+@pytest.mark.parametrize('total,expected,limit',[(355,[71,31,31,31],71),(900,[180,120,100,60],180)])
+def test_initial_and_recovery_model_tests_share_one_actual_time_budget(tmp_path,monkeypatch,total,expected,limit):
     import fpga_agent.agent as module
     from fpga_agent.controller import ControllerConfig
     from fpga_agent.generation import GenerationConfig
@@ -211,7 +212,7 @@ def test_initial_and_recovery_model_tests_share_one_actual_time_budget(tmp_path,
     def test(**kw):
         allocation=kw['timeout_seconds'];allocations.append(allocation)
         # Mirror real low-budget abstention; no inference below useful budget.
-        if allocation>=30:clock[0]+=40;spent[0]+=40
+        if allocation>=60:clock[0]+=40;spent[0]+=40
         return SelfTestGenerationResult(False,'fixture',None)
     def controller(**kw):
         for i in range(3):kw['test_recovery_provider'](tmp_path/f'recover_{i}',120)
@@ -222,8 +223,8 @@ def test_initial_and_recovery_model_tests_share_one_actual_time_budget(tmp_path,
     module.run_agent(task=PublicRTLTask('unseen','Implement TopModule.\n - input signal\n - output result\nResult follows signal.'),
         run_dir=tmp_path/'run',tools=None,client=SimpleNamespace(generate=lambda **kw:GenerationResponse(source,'local',0,'stop')),
         generation_config=GenerationConfig('local',self_test_enabled=True),
-        controller_config=ControllerConfig(total_timeout_seconds=355),knowledge_base=VivadoKnowledgeBase([]))
-    assert allocations==[60.0,50.0,10.0,10.0] and spent[0]<=90
+        controller_config=ControllerConfig(total_timeout_seconds=total),knowledge_base=VivadoKnowledgeBase([]))
+    assert allocations==expected and spent[0]<=limit
 
 
 @pytest.mark.skipif(os.getenv('FPGA_AGENT_REAL_VIVADO')!='1',reason='explicit local Vivado integration check')

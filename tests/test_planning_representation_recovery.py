@@ -138,7 +138,7 @@ def test_actual_agent_recovers_incomplete_plan_without_accepting_it(tmp_path,alt
     meta={'attempts':[{'status':'schema_rejected','issues':['compact_plan_incomplete: root.boundary_checks is empty']}]}
     altmeta={'status':alternate,'plan_accepted':alternate=='accepted','confirmed_semantic_conflict':alternate=='semantic_rejected'}
     with patch('fpga_agent.agent.build_compact_plan',return_value=(None,meta,'compact_planning_failed')), \
-         patch('fpga_agent.agent.recover_behavior_checklist',return_value=(CHECKLIST if alternate=='accepted' else None,altmeta)) as alt, \
+         patch('fpga_agent.compact_plan.recover_behavior_checklist',return_value=(CHECKLIST if alternate=='accepted' else None,altmeta)) as alt, \
          patch('fpga_agent.agent.generate_public_self_test',return_value=SimpleNamespace(accepted=True,
                testbench_file=str(tb),repair_eligible=False,to_dict=lambda:{'accepted':True})), \
          patch('fpga_agent.agent.run_controller',return_value=dict(passed=True,termination_reason='passed',
@@ -147,15 +147,12 @@ def test_actual_agent_recovers_incomplete_plan_without_accepting_it(tmp_path,alt
             client=SimpleNamespace(generate=generate),generation_config=GenerationConfig('local',read_routing='script',
                 reasoning_mode='adaptive',self_test_enabled=True,planning_effort='high',planning_max_tokens=4096),
             controller_config=ControllerConfig(total_timeout_seconds=355),knowledge_base=VivadoKnowledgeBase([]))
-    assert alt.called and alt.call_args.kwargs['timeout_seconds']<=60
-    if alternate=='semantic_rejected':
-        assert not calls and not controller.called and not result['passed']
-    else:
-        assert calls and controller.called and result['passed']
-        assert controller.call_args.kwargs['require_behavioral_verification']
-        planmeta=result['initial_generation']['reasoning']['planning']
-        assert planmeta['plan_accepted']==(alternate=='accepted')
-        assert 'compact_plan_incomplete' not in calls[-1]['messages'][1]['content']
+    assert not alt.called
+    assert len(calls) == 1 and controller.called and result['passed']
+    assert controller.call_args.kwargs['require_behavioral_verification']
+    planmeta=result['initial_generation']['reasoning']['planning']
+    assert planmeta['plan_accepted'] is False
+    assert 'compact_plan_incomplete' not in calls[-1]['messages'][1]['content']
 
 
 def test_real_builder_to_checklist_to_rtl_path_does_not_return_empty(tmp_path,monkeypatch):
@@ -164,7 +161,7 @@ def test_real_builder_to_checklist_to_rtl_path_does_not_return_empty(tmp_path,mo
     from fpga_agent.knowledge import VivadoKnowledgeBase
     rtl='module TopModule(input source,output result); assign result=source; endmodule'
     best=tmp_path/'best.sv';best.write_text(rtl);tb=tmp_path/'test.sv';tb.write_text('fixture')
-    replies=iter([json.dumps(card()),json.dumps(card()),CHECKLIST,rtl]);calls=[]
+    replies=iter([json.dumps(card()),json.dumps(card()),rtl]);calls=[]
     def generate(**kw):calls.append(kw);return GenerationResponse(next(replies),'local',0,'stop')
     monkeypatch.setattr('fpga_agent.compact_plan.review_semantic_plan',lambda **kw:review())
     with patch('fpga_agent.agent.generate_public_self_test',return_value=SimpleNamespace(accepted=True,
@@ -175,8 +172,8 @@ def test_real_builder_to_checklist_to_rtl_path_does_not_return_empty(tmp_path,mo
             client=SimpleNamespace(generate=generate),generation_config=GenerationConfig('local',read_routing='script',
                 reasoning_mode='always',self_test_enabled=True,planning_effort='low',planning_max_tokens=4096),
             controller_config=ControllerConfig(total_timeout_seconds=355),knowledge_base=VivadoKnowledgeBase([]))
-    assert len(calls)==4 and result['final_rtl_file'] and controller.called
-    assert calls[2]['messages'][1]['content']=='ORIGINAL PUBLIC SPECIFICATION:\n'+PROMPT
+    assert len(calls)==3 and result['final_rtl_file'] and controller.called
+    assert calls[2]['messages'][1]['content'].startswith(PROMPT)
     assert 'CURRENT FINAL-CONTENT OBJECT' not in calls[2]['messages'][1]['content']
-    assert result['initial_generation']['reasoning']['planning']['status']=='independent_checklist_accepted'
+    assert result['initial_generation']['reasoning']['planning']['recovery']=='independent_public_spec_generation'
     assert controller.call_args.kwargs['require_behavioral_verification']

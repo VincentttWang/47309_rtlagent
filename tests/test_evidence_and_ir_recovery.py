@@ -119,7 +119,9 @@ def test_static_failure_and_tool_success_have_same_configured_structure_scope(tm
     assert results[0]['structural_key']==results[1]['structural_key']
 
 
-@pytest.mark.parametrize('issue',['semantic_ir_missing_or_invalid_json','semantic_ir_reset_polarity'])
+@pytest.mark.parametrize('issue',['semantic_ir_missing_or_invalid_json','semantic_ir_reset_polarity',
+    'semantic_ir_output_state','semantic_ir_transition_level','semantic_ir_unrequested_reset',
+    'semantic_ir_transition_input'])
 def test_state_card_failure_routes_by_cause_not_planner_encoding(tmp_path,monkeypatch,issue):
     import fpga_agent.agent as module
     from fpga_agent.generation import GenerationConfig
@@ -143,5 +145,7 @@ def test_state_card_failure_routes_by_cause_not_planner_encoding(tmp_path,monkey
         generation_config=GenerationConfig('local',reasoning_mode='always',self_test_enabled=True),
         controller_config=ControllerConfig(total_timeout_seconds=355),knowledge_base=VivadoKnowledgeBase([]))
     assert calls  # Both causes may try a fresh checklist, never accept the rejected card.
-    assert 'No previous plan is supplied' in calls[0]['messages'][0]['content']
-    assert bool(result['final_rtl_file'])==(issue=='semantic_ir_missing_or_invalid_json')
+    assert len(calls) == 1  # Fresh RTL replaces another checklist/review call.
+    assert 'SEMANTIC_IR_JSON' not in calls[0]['messages'][1]['content']
+    assert result['final_rtl_file'] and not result['passed']
+    assert result['initial_generation']['reasoning']['planning']['plan_accepted'] is False

@@ -30,7 +30,7 @@ def literal(value) -> int:
     raise ValueError('unsupported numeric witness')
 
 
-def assigned_value(expression: str, widths: dict, values: dict, destination: str) -> tuple[int, int]:
+def assigned_value(expression: str, widths: dict, values: dict, destination: str, *, source: str | None = None) -> tuple[int, int]:
     """Context-sized assignment arithmetic, not a whole DUT simulation."""
     match = re.fullmatch(r'([A-Za-z_]\w*)(?:\[(\d+)(?::(\d+))?\])?', destination)
     if not match or match[1] not in widths:
@@ -41,8 +41,15 @@ def assigned_value(expression: str, widths: dict, values: dict, destination: str
         if not 0 <= lo <= hi < width:
             raise ValueError('invalid destination slice')
         width = hi-lo+1
-    from fpga_agent.rtl_frontend import constant_expression
-    return constant_expression(expression, widths, {name: literal(value) for name, value in values.items()}, context_width=width)
+    from fpga_agent.rtl_frontend import constant_expression, analyze_interface
+    constants = {}
+    if source is not None:
+        facts = analyze_interface(source)
+        if facts['status'] != 'parsed':
+            raise ValueError('original declaration context unavailable')
+        constants = facts['constants']
+    return constant_expression(expression, widths, {name: literal(value) for name, value in values.items()},
+                               context_width=width, constants=constants)
 
 
 def packed_value(expression: str, widths: dict, values: dict) -> tuple[int, int]:

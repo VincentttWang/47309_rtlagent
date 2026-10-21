@@ -30,7 +30,7 @@ from fpga_agent.semantic_contract import (
     parse_semantic_plan,
 )
 from fpga_agent.semantic_ir import format_validated_semantic_ir
-from fpga_agent.rtl_edits import InvalidRepairEdit, apply_rtl_edit
+from fpga_agent.rtl_edits import InvalidRepairEdit, apply_rtl_edit, executable_fingerprint
 
 
 REPAIR_SYSTEM_PROMPT = """You repair synthesizable SystemVerilog RTL.
@@ -671,6 +671,7 @@ class LLMRepairProvider:
         base_hash = hashlib.sha256(source.encode()).hexdigest()
         protocol = ('anchored_edits' if request.retry_index == 0 and request.failure_repetition <= 1
                     else 'range_replacement')
+        recover_source = request.retry_index >= 2 and request.retry_reason == 'invalid_edit'
         shape = ({'schema_version': 1, 'base_sha256': base_hash,
                   'edits': [{'old': 'exact unique source fragment', 'new': 'corrected source fragment'}]}
                  if protocol == 'anchored_edits' else
@@ -688,6 +689,12 @@ class LLMRepairProvider:
             'not the entire design merely to change its appearance. '
             'A changed edit is NOT verified: the complete candidate will be checked and compiled again. '
             + IMPLEMENTATION_COMPLETENESS)
+        if recover_source:
+            protocol = 'complete_source_recovery'
+            system = (REPAIR_SYSTEM_PROMPT + '\nTwo source-edit representations failed without '
+                'producing a usable candidate. Return the complete corrected RTL source now. '
+                'Preserve the public interface and unrelated logic; fix the original compiler '
+                'diagnostic. This uses the remaining retry and deadline, not a new planning pass.')
         numbered = '\n'.join(f'{i}: {line}' for i, line in enumerate(source.splitlines(), 1))
         prompt = ('PUBLIC SPECIFICATION:\n' + request.task.prompt + '\nCURRENT SOURCE (verbatim):\n' + source
             + '\nLINE NUMBER REFERENCE (numbers are NOT source text):\n' + numbered
@@ -715,14 +722,21 @@ class LLMRepairProvider:
                 temperature=self.config.temperature, top_p=self.config.top_p,
                 max_tokens=self.config.max_tokens,
                 seed=None if self.config.seed is None else self.config.seed + request.round_index*100 + request.retry_index,
-                reasoning_effort=self.config.reasoning_effort, response_format={'type': 'json_object'},
+                reasoning_effort=self.config.reasoning_effort,
+                response_format=None if recover_source else {'type': 'json_object'},
                 timeout_seconds=min(90.0, remaining * 0.6))
             (round_dir / 'response_raw.txt').write_text(response.text, encoding='utf-8')
             metadata.update(finish_reason=response.finish_reason, usage=response.usage,
                             elapsed_seconds=response.elapsed_seconds, request_policy=response.request_policy)
             if response.finish_reason in ('length', 'timeout'):
                 raise InvalidRepairEdit('Incomplete edit response; no partial edit applied.')
-            changed = apply_rtl_edit(source, response.text, protocol=protocol)
+            if recover_source:
+                from fpga_agent.generation import extract_rtl
+                changed = extract_rtl(response.text)
+                if executable_fingerprint(changed) == executable_fingerprint(source):
+                    raise InvalidRepairEdit('Complete-source recovery still makes no executable change.')
+            else:
+                changed = apply_rtl_edit(source, response.text, protocol=protocol)
             if not has_complete_top_module(changed, request.task.design_top):
                 raise InvalidRepairEdit('Applied edit removes or truncates the required top module.')
             (round_dir / 'candidate_after.sv').write_text(changed, encoding='utf-8')
@@ -781,6 +795,10 @@ def _build_repair_prompt(
         "ORIGINAL SPECIFICATION:\n" + request.task.prompt,
         format_design_context(design_contract),
     ]
+    from fpga_agent.public_state_logic import public_state_context, stored_graph_context
+    state_context=public_state_context(design_contract,request.task.prompt)
+    state_context = state_context or stored_graph_context(design_contract, request.task.prompt)
+    if state_context:sections.append(state_context)
     if request.public_test_source and request.failure.get("category") == "functional_mismatch":
         sections.append(
             "EXECUTED AGENT PUBLIC SELF-TEST CONTEXT (NOT OFFICIAL/PRIVATE TESTS):\n"
@@ -920,6 +938,14 @@ def _build_repair_prompt(
               "recheck the full affected table/control modes; fixing the first failing case "
               "must not introduce another wrong case. Keep all unrelated behavior intact."
         )
+    if request.public_regression_points:
+        sections.append('EXECUTED PUBLIC FAIL/PASS EXAMPLES FOR THE REPAIR BASE:\n'
+            + json.dumps(request.public_regression_points, ensure_ascii=False)
+            + '\nDerive one causal relation that fixes failed points AND preserves passed '
+              'points. History is pre-bound by the framework; do not reinterpret phase, '
+              'insert a warm-up edge or change the expected value to fit the DUT. '
+              'These finite points are not a complete behavior specification. The whole '
+              'public suite and retained witnesses will be replayed on the repair.')
     if request.retry_reason == "preflight_static_failure":
         sections.append(
             "STATIC PREFLIGHT RETRY:\n"

@@ -44,6 +44,7 @@ def evaluate_public_candidate(
     accepted_plan: dict | None = None,
     lint_enabled: bool = True,
     defer_synthesis: bool = False,
+    public_interface_conflicts: list[dict] | None = None,
 ) -> dict:
     """Evaluate only information available to a competition agent.
 
@@ -68,8 +69,13 @@ def evaluate_public_candidate(
         semantic_ir=semantic_ir,
         check_reset_contract=True,
         accepted_plan=accepted_plan,
+        public_interface_conflicts=public_interface_conflicts,
     )
     static.write_json(run_dir / "static_check.json")
+    if static.specification_conflicts:
+        # Ambiguous public I/O cannot justify a generated oracle or an interface
+        # rewrite. Check the candidate structurally, preserving its behavior.
+        self_testbench_file = None
     evaluation: dict = {
         "task_id": task.task_id,
         "feedback_scope": "public_agent",
@@ -159,6 +165,8 @@ def evaluate_public_candidate(
                     evaluation["self_test"]["status"] = (
                         "invalid_discarded"
                         if verification.stop_reason.startswith(("compile_", "elaborate_"))
+                        else "unavailable"
+                        if original_failure and original_failure.category == "verification_incomplete"
                         else "advisory_failed"
                     )
                     evaluation["self_test"]["diagnostic"] = verification.stop_reason
@@ -223,11 +231,17 @@ def evaluate_public_candidate(
     evaluation["behavioral_verification"], evaluation["validation_scope"] = scoped_behavior(
         test_status, self_test_repair_eligible)
     evaluation["whole_spec_coverage"] = "not_proven"
+    if static.specification_conflicts:
+        evaluation.update(passed=False, stop_reason='specification_conflict', failure={
+            'stage':'public_specification', 'category':'specification_conflict',
+            'rtl_repair_allowed':False, 'repair_target':'specification',
+            'diagnostics':['Unresolved public interface/behavior conflict; preserve candidate, do not delete behavior or silently rewrite the API.'],
+            'conflicts':static.specification_conflicts})
     evaluation["requires_candidate_review"] = True
     if self_testbench_file:
         evaluation["executed_public_points"] = executed_points(
             evaluation.get("verification") or {}, testbench=self_testbench_file,
-            candidate_sha256=evaluation["candidate_sha256"], authoritative=self_test_repair_eligible)
+            candidate_sha256=evaluation["candidate_sha256"], authoritative=self_test_repair_eligible,task=task)
         inventory_file = self_testbench_file.parent / "coverage_inventory.json"
         if inventory_file.is_file():
             inventory = json.loads(inventory_file.read_text(encoding="utf-8"))
@@ -235,6 +249,9 @@ def evaluate_public_candidate(
                 "checks": [{"check": check, "status": "passed_in_suite" if test_status == "passed" else "not_confirmed"}
                            for check in inventory.get("selected_checks", [])],
                 "whole_spec_coverage": "not_proven"}
+            evaluation['coverage_evidence']['output_coverage'] = dict(
+                inventory.get('output_coverage', {}),
+                execution_status='suite_passed' if test_status == 'passed' else 'not_confirmed')
             # Capability comes from the framework's complete, explicitly
             # labelled public input/output matrix, not a model coverage claim.
             # Other trusted tests may be correct but cover only some behavior.

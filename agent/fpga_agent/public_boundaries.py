@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from fpga_agent.design_contract import extract_design_contract
-from fpga_agent.public_vector_contracts import vector_behavior_evidence, public_priority_direction
+from fpga_agent.public_vector_contracts import vector_behavior_evidence
 
 
 def public_boundary_review(prompt: str) -> dict:
@@ -44,13 +44,6 @@ def public_boundary_review(prompt: str) -> dict:
             "Check the planned mapping against every stated example, even when its illustrative "
             "width differs from the requested interface. Do not infer a priority from one-hot "
             "examples or a default bit convention; record ambiguity or contradiction explicitly."
-        )
-    priority = public_priority_direction(prompt)
-    if priority:
-        obligations.append(
-            "PUBLIC PRIORITY EVIDENCE: Explicit public prose/examples select the " + priority
-            + " set-bit index. Check single-set-bit position encoding independently from "
-            "multi-set-bit priority. Preserve the public zero-input behavior; no DUT code is supplied."
         )
     if re.search(r"\b(?:bits?|vector|bus|packed|concatenat\w*|reduction|parity|population|popcount)\b", prose):
         obligations.append(

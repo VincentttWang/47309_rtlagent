@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 
 from fpga_agent.design_contract import DesignContract
 from fpga_agent.semantic_contract import SemanticContract
+from fpga_agent.plan_conditions import PREDICATE_PROTOCOL, validate_predicates
 
 
 SEMANTIC_IR_MARKER = "SEMANTIC_IR_JSON"
@@ -33,6 +34,10 @@ class SemanticIRValidationResult:
     def to_dict(self) -> dict:
         return {
             "accepted": self.accepted,
+            "semantic_correctness": "not_proven",
+            "representation_status": ("invalid" if not self.accepted else
+                "partial" if any(i.code in {'semantic_ir_predicate_unsupported', 'semantic_ir_behavior_not_structured'}
+                                 for i in self.issues) else "supported"),
             "ir": self.ir,
             "issues": [asdict(issue) for issue in self.issues],
         }
@@ -41,7 +46,7 @@ class SemanticIRValidationResult:
 def semantic_ir_schema_prompt() -> str:
     """Return the compact public-contract IR schema shown to the planner."""
 
-    return """SEMANTIC_IR_JSON: append one compact valid JSON object with this shape:
+    return PREDICATE_PROTOCOL + """SEMANTIC_IR_JSON: append one compact valid JSON object with this shape:
 {"version":1,
  "states":[{"id":"stable_id","meaning":"public behavior"}],
  "inputs":[{"signal":"public_input","role":"event|control|data|qualifier","active_value":0_or_1_or_null}],
@@ -210,6 +215,7 @@ def validate_semantic_ir(
     plan: str,
     design_contract: DesignContract,
     semantic_contract: SemanticContract,
+    *, public_prompt: str = "",
 ) -> SemanticIRValidationResult:
     """Validate planner IR using only facts extracted from the public task."""
 
@@ -309,7 +315,9 @@ def validate_semantic_ir(
 
     priorities = _objects(ir.get("priorities"))
     parsed_priorities: set[tuple[str, int, str, int]] = set()
-    event_signals: set[str] = set()
+    predicate_issues, predicate_refs = validate_predicates(ir, input_ports, state_set, public_prompt)
+    result.issues.extend(SemanticIRIssue(*item) for item in predicate_issues)
+    event_signals: set[str] = set(predicate_refs)
     for transition in transitions:
         for condition in _objects(transition.get("when")):
             signal, _level = _event_pair(condition)
@@ -387,6 +395,10 @@ def validate_semantic_ir(
     elif reset is not None:
         _error(result, "semantic_ir_unrequested_reset", "IR adds reset behavior absent from the public interface.")
 
+    if public_prompt:
+        from fpga_agent.public_state_logic import audit_state_plan
+        for issue in audit_state_plan(ir,design_contract,public_prompt):
+            _error(result,issue['code'],issue['message'])
     return result
 
 

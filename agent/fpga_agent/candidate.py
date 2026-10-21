@@ -190,6 +190,17 @@ class CandidateLedger:
             witness_failed=tuple(p for p in item.witness_failed if p.startswith('sim:')) + tuple(replay.get('failed', []))) if item.round_index == round_index else item
             for item in self.records]
 
+    def refresh_executed_witnesses(self, round_index: int, replay: dict) -> None:
+        """Merge observed fixed-suite points, retaining every other known check."""
+        passed, failed = set(replay.get('passed', [])), set(replay.get('failed', []))
+        if passed & failed or any(not p.startswith('sim:') for p in passed | failed):
+            raise ValueError('invalid executed witness replay')
+        observed = passed | failed
+        self.records = [replace(item,
+            witness_passed=tuple(sorted((set(item.witness_passed)-observed) | passed)),
+            witness_failed=tuple(sorted((set(item.witness_failed)-observed) | failed)))
+            if item.round_index == round_index else item for item in self.records]
+
     def record(
         self,
         *,

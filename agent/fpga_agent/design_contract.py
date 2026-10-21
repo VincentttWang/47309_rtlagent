@@ -224,6 +224,13 @@ def _extract_clock_edge(prompt: str, clock_ports: tuple[str, ...]) -> str | None
     if not clock_ports:
         return None
     normalized = re.sub(r"\s+", " ", prompt)
+    explicit = set()
+    for name in clock_ports:
+        for edge, words in [('posedge','positive|rising'),('negedge','negative|falling')]:
+            if re.search(rf'\b{edge}\s+{re.escape(name)}\b|\b(?:{words})\s+edge\s+of\s+(?:the\s+)?{re.escape(name)}\b',normalized,re.I):
+                explicit.add(edge)
+    if explicit:
+        return next(iter(explicit)) if len(explicit)==1 else None
     if re.search(
         r"\b(?:negedge\s+(?:clk|clock)|(?:negative|falling)\s+edge"
         r"[^.]{0,40}(?:clk|clock)|(?:clk|clock)[^.]{0,40}"
@@ -302,7 +309,18 @@ def _extract_reset_contract(
             )
         )
     )
-    reset_polarity = "active_low" if active_low else "active_high" if active_high else None
+    # Explicit public levels dominate a naming hint such as *_n. Conflicting
+    # explicit levels remain unknown; a suffix must not resolve a contradiction.
+    levels=set()
+    for name in set(reset_ports)|{'reset'}:
+        token=re.escape(name)
+        before=rf'\b{token}\b\s*(?:input\s+)?(?:is\s+)?(?:an?\s+)?(?:(?:synchronous|asynchronous)[ ,\-]+)?active[- ]?(high|low)\b'
+        after=rf'\bactive[- ]?(high|low)\s+(?:(?:synchronous|asynchronous)\s+)?{token}\b'
+        levels.update(x.lower() for pattern in (before,after) for x in re.findall(pattern,normalized,re.I))
+    explicit_low='low' in levels or any(re.search(rf'\bnegedge\s+{re.escape(name)}\b',normalized,re.I) for name in reset_ports)
+    explicit_high='high' in levels or any(re.search(rf'\bposedge\s+{re.escape(name)}\b',normalized,re.I) for name in reset_ports)
+    reset_polarity = (None if explicit_low and explicit_high else 'active_low' if explicit_low
+        else 'active_high' if explicit_high else "active_low" if active_low else "active_high" if active_high else None)
 
     reset_target = _extract_explicit_reset_target(prompt)
     return reset_style, reset_polarity, reset_target
@@ -558,6 +576,25 @@ def extract_design_contract(
             re.IGNORECASE,
         )
     )
+    # Public event-role statements can bind arbitrary declared INPUT names.
+    # These are explicit subject/event relations, not an alias list or task tag.
+    event_text=re.sub(r'\s+',' ',prompt)
+    for port in ports:
+        if port.direction!='input' or port.width!=1:continue
+        name=re.escape(port.name)
+        if re.search(rf'\b(?:posedge|negedge)\s+{name}\b|\b(?:positive|negative|rising|falling)\s+edge\s+of\s+(?:the\s+)?{name}\b',event_text,re.I):
+            if port.name not in clock_ports and port.name not in reset_ports:
+                # Explicit reset descriptions take precedence over edge syntax.
+                if not re.search(rf'\b{name}\b[^.]{{0,100}}\b(?:asynchronous|synchronous)\b[^.]{{0,60}}\breset\b',event_text,re.I):
+                    clock_ports+= (port.name,)
+        role=re.search(rf'\b{name}\s+(?:input\s+)?(?:is|serves as|acts as)\s+([^.]{{0,100}})\breset\b',event_text,re.I)
+        explicit_reset=(role and not re.search(r'\b(?:when|if|while|unless|during|by)\b',role[1],re.I)
+            and re.search(r'\b(?:synchronous|asynchronous)\b',role[1],re.I)
+            and (re.search(r'\bactive[- ](?:high|low)\b',role[1],re.I)
+                 or re.fullmatch(r'(?:an?\s+)?(?:synchronous|asynchronous)\s+',role[1],re.I)))
+        if explicit_reset and port.name not in reset_ports:
+            reset_ports+=(port.name,)
+            clock_ports=tuple(n for n in clock_ports if n!=port.name)
     clock_edge = _extract_clock_edge(prompt, clock_ports)
     reset_style, reset_polarity, reset_target = _extract_reset_contract(
         prompt, reset_ports

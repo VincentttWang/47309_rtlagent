@@ -131,6 +131,14 @@ AWQ可通过`MODEL_PROFILE=awq`选择，原PowerShell测试脚本保留。
 
 本地PyYAML仅用于技能文档格式检查，不是模型推理依赖。
 
+## 2026-10-19 读题输出容量
+
+Agent读题与读题格式恢复共用独立的`READING_MAX_TOKENS`，默认4096；
+开发CLI对应`--reading-max-tokens`。这是单次输出上限，不是固定生成长度，
+也不是整题所有调用的总量。原有读题时间、整题900秒预算及统一low设置不变。
+baseline仍保持官方16384输出上限和840秒请求超时，不受此参数影响。
+实际容量写入读题记录和Agent开发测试的`run_manifest.json`。
+
 ## 2026-10-17 官方口径对齐
 
 正式单题900秒；Agent与官方baseline使用相同low思考设置、同一24576上下文服务。

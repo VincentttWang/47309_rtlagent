@@ -7,38 +7,6 @@ from __future__ import annotations
 import re
 
 
-def public_priority_direction(prompt: str) -> str | None:
-    """Infer index priority only from explicit clauses or discriminating examples.
-
-    Example widths may differ from the requested interface. One-hot examples
-    cannot distinguish priority. Contradictory examples/clauses abstain.
-    """
-    prose = re.sub(r"\s+", " ", prompt).lower()
-    if not re.search(r"priority encoder|priority encoding", prose):
-        return None
-    directions: set[str] = set()
-    if re.search(r"least significant|lowest[- ](?:index|bit|position)", prose):
-        directions.add("lowest")
-    if re.search(r"most significant|highest[- ](?:index|bit|position)", prose):
-        directions.add("highest")
-    for example in re.finditer(
-        r"\b(?:given|input)\b[^.]{0,80}?(\d+)'b([01_]+)[^.]{0,100}?"
-        r"\b(?:output|outputs|return|returns)\b[^.]{0,20}?(\d+)'d(\d+)", prose
-    ):
-        width, bits, out_width, position = example.groups()
-        bits = bits.replace("_", "")
-        if len(bits) != int(width) or int(width) > 512 or int(position) >= 2 ** min(int(out_width), 16):
-            return None
-        indices = [index for index, bit in enumerate(reversed(bits)) if bit == "1"]
-        if not indices or int(position) not in indices:
-            return None
-        if len(indices) < 2:
-            continue
-        if int(position) == min(indices): directions.add("lowest")
-        elif int(position) == max(indices): directions.add("highest")
-        else: return None
-    return next(iter(directions)) if len(directions) == 1 else None
-
 
 def _feedback_clauses(prompt: str):
     """Recognize distributed feedback behavior, not an algorithm's name."""

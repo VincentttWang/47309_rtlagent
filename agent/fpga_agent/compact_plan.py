@@ -49,7 +49,11 @@ def recover_behavior_checklist(*, task, semantic_contract, client, config,
         text = response.text.strip()
         (run_dir / "checklist.txt").write_text(text, encoding="utf-8")
         fields = ("INTERFACE", "UPDATES", "OUTPUTS", "CONTROLS", "SCENARIOS", "UNCERTAINTIES")
-        matches = list(re.finditer(r"\b(" + "|".join(fields) + r")\s*:", text, re.I))
+        # Formatting only: headings may be Markdown, but no missing behavior is
+        # synthesized here. This compatibility helper is not called by the
+        # live solve, which no longer spends a call on checklist recovery.
+        matches = list(re.finditer(r"(?im)^\s*(?:#{1,6}\s*|\*\*)?(" + "|".join(fields)
+            + r")(?:\*\*)?\s*(?::|$)", text))
         complete = (len(matches) == len(fields) and {m[1].upper() for m in matches} == set(fields)
             and all(text[m.end():matches[i+1].start() if i+1<len(matches) else len(text)].strip()
                     for i,m in enumerate(matches)))
@@ -373,8 +377,7 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
     """Five semantic proposals, each with two format repairs, under ONE deadline."""
     started = time.monotonic()
     attempts, feedback = [], []
-    # Reserve a different representation inside the same planning budget,
-    # instead of spending every second on repairing the same JSON structure.
+    # Unspent reserve returns to RTL generation, not a second planning protocol.
     recovery_reserve = min(60.0, timeout_seconds * 0.25) if config.self_test_enabled and timeout_seconds >= 120 else 0.0
     proposal_budget = timeout_seconds - recovery_reserve
     endpoint = getattr(client, "endpoint", "")
@@ -392,7 +395,7 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
         if proposal_index >= MAX_SEMANTIC_PROPOSALS:
             break
         remaining = proposal_budget - (time.monotonic() - started)
-        if remaining <= 0:
+        if remaining < 15:
             break
         prompt = public_context + "\n" + MODULE_SCOPE_GUIDANCE
         independent_rebuild = independent_rebuild_pending
@@ -457,6 +460,8 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
         draft_timeout = min(180.0, remaining * 0.55) if qwen_switch else remaining
         if gpt_oss:
             draft_timeout = min(120.0, remaining * 0.65)
+        if draft_timeout < 10:
+            break
         def persist(snapshot):
             prefix.with_suffix(".content.txt").write_text(snapshot.text, encoding="utf-8")
             prefix.with_suffix(".reasoning.txt").write_text(snapshot.reasoning or "", encoding="utf-8")
@@ -588,25 +593,5 @@ def build_compact_plan(*, task, contract, semantic_contract, public_context, cli
                     pass
             if format_repairs > MAX_FORMAT_REPAIRS_PER_PROPOSAL:
                 break
-    # A rejection applies to its candidate, not every future proposal. If a
-    # DIFFERENT candidate stalls on representation, allow a fresh, independently
-    # reviewed representation under this SAME deadline. Never pass the old plan.
-    if attempts and (config.self_test_enabled or (rejected_behaviors
-            and format_only_failure({'attempts': [attempts[-1]]}))):
-        remaining = max(0.0, timeout_seconds - (time.monotonic() - started))
-        fresh, recovery = recover_behavior_checklist(task=task,
-            semantic_contract=semantic_contract, client=client, config=config,
-            run_dir=run_dir / "candidate_representation_recovery",
-            timeout_seconds=min(60.0, remaining))
-        metadata = {"status": "compact_plan_rejected", "attempts": attempts,
-                    "checklist_recovery": recovery,
-                    "elapsed_seconds": round(time.monotonic() - started, 3)}
-        if fresh:
-            (run_dir / "implementation_plan.txt").write_text(fresh + "\n", encoding="utf-8")
-            metadata.update(status="independent_checklist_accepted", plan_accepted=True,
-                            plan_source="independent_public_checklist",
-                            behavioral_verification_required=True)
-            return fresh, metadata, None
-        return None, metadata, "compact_planning_failed"
     return None, {"status": "compact_plan_rejected", "attempts": attempts,
                   "elapsed_seconds": round(time.monotonic() - started, 3)}, "compact_planning_failed"

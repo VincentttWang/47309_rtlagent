@@ -180,7 +180,7 @@ def test_tiny_test_recovery_budget_does_not_make_futile_calls(tmp_path):
     calls=[]
     def generate(**kw):calls.append(kw);pytest.fail('No useful generation/review budget')
     r=generate_public_self_test(task=PublicRTLTask('unseen',STATE_PROMPT),client=SimpleNamespace(generate=generate),
-        model='local',run_dir=tmp_path,max_tokens=2048,timeout_seconds=5,seed=0)
+        model='local',run_dir=tmp_path,max_tokens=2048,timeout_seconds=5,seed=0,allow_model_generation=True)
     assert not r.accepted and not calls and 'insufficient' in r.reason
 
 
@@ -204,5 +204,5 @@ def test_rtl_generation_reserves_validation_and_drops_unfinished_thought(tmp_pat
             generation_config=GenerationConfig('gpt-oss-20b',self_test_enabled=True),
             controller_config=ControllerConfig(total_timeout_seconds=355),knowledge_base=VivadoKnowledgeBase([]))
     assert len(calls)==2 and r['final_rtl_file']
-    assert calls[0]['timeout_seconds']<=120 and calls[1]['timeout_seconds']<300
+    assert calls[0]['timeout_seconds']<=180 and calls[1]['timeout_seconds']<300
     assert 'UNTRUSTED_PARTIAL_MAPPING' not in calls[1]['messages'][1]['content']
