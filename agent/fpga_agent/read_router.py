@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -108,6 +109,13 @@ def routing_prompt(contract):
            and contract.reset_style in {'synchronous','asynchronous'}
            and contract.reset_polarity in {'active_high','active_low'})
     schemas=[]
+    # Offer capabilities from interface facts, never an English family phrase
+    # or conventional signal name. Extraction stays in this same reading call.
+    if len(outputs)==1 and all(p.width_known and 1<=p.width<=512 for p in ports):
+        from fpga_agent.vector_relations import vector_schema
+        if len(contract.clock_ports)<=1:
+            schema=vector_schema(contract)
+            if schema:schemas.append(schema)
     if any(p.width_known and 2<=p.width<=8 and p.packed_range is None for p in inputs):
         schemas.append('index_binding: signals={vector:input_name}; parameters={logical_indices:[public labels],physical_indices:[packed indices]}. A full bijection; do not guess ambiguous numbering.')
     external=[p for p in data if p.width>1]
@@ -325,9 +333,18 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
     (run_dir / "reading_relation_entry.json").unlink(missing_ok=True)
     inventory = program_check_inventory(prompt, contract)
     system_prompt=routing_prompt(contract)
+    from fpga_agent.reading_schema import reading_response_format
+    output_format=os.environ.get('READING_OUTPUT_FORMAT','json_schema')
+    if output_format not in {'json_schema','json_object'}:
+        raise ValueError('READING_OUTPUT_FORMAT must be json_schema or json_object')
+    response_format=(reading_response_format(contract,system_prompt) if output_format=='json_schema'
+                     else {'type':'json_object'})
+    (run_dir/'reading_schema.json').write_text(json.dumps(response_format,ensure_ascii=False,indent=2),encoding='utf-8')
     metadata = {"script_decision": decision.to_dict(), "status": "unavailable",
                 "selected_route": "script", "semantic_correctness": "not_proven",
                 "reading_max_tokens": config.reading_max_tokens,
+                "reading_output_format":output_format,
+                "format_authority":"representation_only_not_semantic_confirmation",
                 "timeout_seconds": timeout_seconds}
     started = time.monotonic()
     if timeout_seconds <= 0:
@@ -345,7 +362,7 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
                            + "\nPROVISIONAL SCRIPT HINTS:\n" + json.dumps(decision.to_dict())
                            + "\nPROGRAM CHECK INVENTORY:\n" + json.dumps(inventory)}],
                 temperature=0.0, top_p=1.0, max_tokens=config.reading_max_tokens, seed=config.seed,
-                reasoning_effort="none", response_format={"type": "json_object"},
+                reasoning_effort="none", response_format=response_format,
                 timeout_seconds=timeout_seconds,
             )
             (run_dir / "reading_response.txt").write_text(response.text, encoding="utf-8")
@@ -385,7 +402,7 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
                                  "Use actual public excerpts; do not invent interface facts or silently resolve ambiguity. "
                                  "If interpretation is unsupported, record uncertainty rather than force a route."}],
                     temperature=0.0, top_p=1.0, max_tokens=config.reading_max_tokens, seed=config.seed,
-                    reasoning_effort="none", response_format={"type": "json_object"},
+                    reasoning_effort="none", response_format=response_format,
                     timeout_seconds=remaining,
                 )
                 (run_dir / "reading_repair_response.txt").write_text(corrected.text, encoding="utf-8")

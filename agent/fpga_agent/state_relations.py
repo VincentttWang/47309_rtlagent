@@ -172,6 +172,72 @@ def from_moore_rows(rows,contract):
         contract,max_states=1024,max_transitions=2048)
 
 
+def semantic_card_relation(card, contract, prompt):
+    """Adapt an accepted pure Moore card to the SAME advisory interpreter.
+
+    Caller owns review acceptance. This adapter proves neither interpretation
+    nor coverage, and emits no design RTL. Unsupported datapath/predicate or
+    priority semantics are not flattened into a different state machine.
+    """
+    if (not isinstance(card, dict) or card.get('priorities') or card.get('symbols')
+            or card.get('unstructured_requirements')
+            or len(contract.clock_ports) != 1 or len(contract.reset_ports) != 1):
+        raise ValueError('card is not a pure stored Moore relation')
+    reset = card.get('reset')
+    if (not isinstance(reset, dict) or reset.get('signal') != contract.reset_ports[0]
+            or type(reset.get('active_value')) is not int
+            or reset['active_value'] != int(contract.reset_polarity == 'active_high')
+            or type(reset.get('asynchronous')) is not bool
+            or reset['asynchronous'] != (contract.reset_style == 'asynchronous')):
+        raise ValueError('card reset differs from public event contract')
+    states = card.get('states')
+    if not isinstance(states, list) or any(not isinstance(s, dict) for s in states):
+        raise ValueError('invalid card states')
+    ids = [s.get('id') for s in states]
+    if any(not isinstance(s, str) for s in ids) or len(set(ids)) != len(ids):
+        raise ValueError('invalid or duplicate card state labels')
+    outputs = {p.name:p for p in contract.ports if p.direction == 'output'}
+    values = {s:{'outputs':{}} for s in ids}
+    seen = set()
+    for out in card.get('outputs', []):
+        name = out.get('signal')
+        if (name not in outputs or name in seen or outputs[name].width != 1
+                or out.get('kind') != 'state_decode' or out.get('latency_cycles') != 0
+                or 'guard' in out or not isinstance(out.get('asserted_in'), list)
+                or not set(out['asserted_in']) <= set(ids)):
+            raise ValueError('unsupported card output observation')
+        seen.add(name)
+        for s in ids:values[s]['outputs'][name] = int(s in out['asserted_in'])
+    if seen != set(outputs):raise ValueError('card does not bind every output')
+    rows = []
+    for row in card.get('transitions', []):
+        if (not isinstance(row, dict) or row.get('updates') or 'guard' in row
+                or not isinstance(row.get('when'), list)):
+            raise ValueError('card transition requires a different interpreter')
+        when = {}
+        for condition in row['when']:
+            if (not isinstance(condition, dict) or set(condition) != {'signal','value'}
+                    or condition['signal'] in when):
+                raise ValueError('unsupported or duplicate card condition')
+            when[condition['signal']] = condition['value']
+        if reset['signal'] in when:
+            if when.pop(reset['signal']) != 1-reset['active_value']:
+                raise ValueError('normal card row includes active reset')
+        for source in ids if row.get('from') == '*' else [row.get('from')]:
+            rows.append({'from':source,'to':source if row.get('to') == 'hold' else row.get('to'),
+                         'when':dict(when)})
+    # Keep all public context within the existing four-excerpt protocol. No
+    # generated review prose/expected answers are passed off as source text.
+    quotes = [prompt[i:i+1600] for i in range(0,len(prompt),1600)]
+    if not 1 <= len(quotes) <= 4:raise ValueError('public evidence exceeds relation envelope')
+    from fpga_agent.public_relations import validate_relation
+    relation = validate_relation(dict(kind='state_machine',
+        signals={'clock':contract.clock_ports[0],'reset':contract.reset_ports[0]},
+        parameters={'states':values,'transitions':rows,'reset_state':reset.get('state')},
+        quotes=quotes),prompt,contract)
+    return relation.to_dict()
+
+
 def state_machine_scenarios(machine, contract, quotes):
     """Bounded public observations and reset-reachable histories, same interpreter.
 
@@ -200,33 +266,43 @@ def state_machine_scenarios(machine, contract, quotes):
                 result=machine.step(state,values)
                 if result and result[0] not in paths:
                     paths[result[0]]=paths[state]+[values];queue.append(result[0])
-        # Walk as many new state/input edges as fit each existing driver trace.
+        # Reachability is derived from the relation, never a forced DUT state.
+        # Reposition via public reset + a known path when a walk gets trapped
+        # in a closed component; otherwise reachable edges can be missed even
+        # for a tiny two-state machine. Keep the existing 3 x 24-step envelope.
         for _ in range(3):
             candidates=[(s,v) for s in paths for v in machine.domains
                         if machine.step(s,v) and (s,tuple(v.items())) not in covered and len(paths[s])<=10]
             if not candidates:break
-            state,values=candidates[0];stream=paths[state]+[values]
             state=machine.reset_state
             initial=dict.fromkeys(machine.inputs,0);initial[reset]=active
             steps=[_step(initial,'edge' if contract.reset_style=='synchronous' else 'settled',
-                         1 if contract.reset_style=='synchronous' else 0,quote=quote)]
-            for value in stream:
-                result=machine.step(state,value)
-                following=machine.step(result[0],value)
-                after=following[1] if following else machine.states[result[0]]['outputs']
-                steps += [_step(dict(value,**{reset:1-active}),'settled',0,result[1],quote),
-                          _step(dict(value,**{reset:1-active}),expect=after,quote=quote)]
-                covered.add((state,tuple(value.items())));state=result[0]
+                         1 if contract.reset_style=='synchronous' else 0,
+                         machine.states[state]['outputs'],quote)]
             while len(steps)+2<=24:
-                options=[v for v in machine.domains if machine.step(state,v)]
-                if not options:break
-                value=next((v for v in options if (state,tuple(v.items())) not in covered),options[0])
-                result=machine.step(state,value)
-                following=machine.step(result[0],value)
-                after=following[1] if following else machine.states[result[0]]['outputs']
-                steps += [_step(dict(value,**{reset:1-active}),'settled',0,result[1],quote),
-                          _step(dict(value,**{reset:1-active}),expect=after,quote=quote)]
-                covered.add((state,tuple(value.items())));state=result[0]
+                options=[v for v in machine.domains if machine.step(state,v)
+                         and (state,tuple(v.items())) not in covered]
+                if options:
+                    stream=[options[0]]
+                else:
+                    candidates=[(s,v) for s in paths for v in machine.domains
+                        if machine.step(s,v) and (s,tuple(v.items())) not in covered
+                        and len(paths[s])<=10]
+                    if not candidates:break
+                    target,value=min(candidates,key=lambda pair:len(paths[pair[0]]))
+                    stream=paths[target]+[value]
+                    if len(steps)+1+2*len(stream)>24:break
+                    state=machine.reset_state
+                    steps.append(_step(initial,'edge' if contract.reset_style=='synchronous' else 'settled',
+                        1 if contract.reset_style=='synchronous' else 0,
+                        machine.states[state]['outputs'],quote))
+                for value in stream:
+                    result=machine.step(state,value)
+                    following=machine.step(result[0],value)
+                    after=following[1] if following else machine.states[result[0]]['outputs']
+                    steps += [_step(dict(value,**{reset:1-active}),'settled',0,result[1],quote),
+                              _step(dict(value,**{reset:1-active}),expect=after,quote=quote)]
+                    covered.add((state,tuple(value.items())));state=result[0]
             traces.append({'name':f'state_history_{len(traces)}','steps':steps})
         targets=[(s,tuple(v.items())) for s in machine.states for v in machine.domains if machine.step(s,v)]
         omitted=len(set(targets)-covered)

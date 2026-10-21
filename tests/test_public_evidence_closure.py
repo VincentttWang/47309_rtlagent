@@ -11,7 +11,7 @@ from unittest.mock import patch
 from fpga_agent.counterexample_review import _validate_bound, public_evidence_spans
 from fpga_agent.design_contract import extract_design_contract
 from fpga_agent.public_state_logic import stored_graph_facts, stored_graph_context
-from fpga_agent.public_storage_tests import sticky_bit_event_testbench
+from vector_relation_fixtures import capture_testbench
 from fpga_agent.self_test import _deterministic_public_tests
 from fpga_agent.verilog_eval import PublicRTLTask
 from fpga_agent.llm import GenerationResponse
@@ -192,13 +192,13 @@ class PublicEvidenceClosure(unittest.TestCase):
         self.assertEqual(Path(result['best_candidate_file']).read_text().strip(), good)
 
     @unittest.skipUnless(os.environ.get('FPGA_AGENT_REAL_VIVADO') == '1', 'actual AMD opt-in')
-    def test_actual_amd_sticky_release_preserves_observed_input_history(self):
+    def test_actual_amd_sticky_checks_released_history_without_prescribing_reset_history(self):
         from fpga_agent.config import resolve_vivado_tools
         from fpga_agent.evaluation import evaluate_public_candidate
         for width, rising, negative in [(3, False, False), (7, True, True)]:
             prompt = sticky_prompt(width, rising, negative)
             contract = extract_design_contract(prompt)
-            source = sticky_bit_event_testbench(contract, prompt)
+            source = capture_testbench(contract,prompt,rising=rising,output='caught')
             self.assertIsNotNone(source)
             edge = 'negedge' if negative else 'posedge'
             relation = '~prev & data' if rising else 'prev & ~data'
@@ -216,7 +216,7 @@ class PublicEvidenceClosure(unittest.TestCase):
                 result = evaluate_public_candidate(task=PublicRTLTask('unseen', prompt), candidate_file=dut,
                     run_dir=directory/'evaluation', tools=resolve_vivado_tools(), self_testbench_file=tb,
                     self_test_repair_eligible=True, defer_synthesis=True, total_timeout=120)
-                self.assertEqual(result['passed'], mode == 'sample_history', result)
+                self.assertEqual(result['passed'], mode != 'miss_first_sample', result)
 
 
 if __name__ == '__main__':

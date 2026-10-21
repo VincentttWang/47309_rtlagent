@@ -156,173 +156,50 @@ def reset_duration_testbench(contract: DesignContract, prompt: str):
     return '\n'.join(lines) + '\n'
 
 
-def _sticky_event_contract(contract: DesignContract, prompt: str):
-    """Recognize explicit per-bit falling/rising capture with synchronous reset.
+def edge_output_stability_testbench(contract: DesignContract, prompt: str) -> str | None:
+    """Check only inter-edge hold, without guessing an unspecified clock edge.
 
-    The public relation is between adjacent sampled INPUT values. Reset clears
-    the captured output; known sampled input values remain public observations.
-    Additional explicit history/reset qualifications abstain.
+    A public cycle-delayed edge output cannot change while the clock is held
+    fixed. This does not establish pulse values, latency or full correctness.
+    Both half cycles are checked, so either active-edge implementation is valid.
     """
-    signals = _signals(contract, prompt)
-    if signals is None:
+    if (contract.design_type != 'sequential' or contract.operation != 'edge_detection'
+            or len(contract.clock_ports) != 1 or contract.reset_ports
+            or any(p.signed or not p.width_known or not p.canonical_indexing for p in contract.ports)):
         return None
-    clock, reset, inputs, output, active, drive = signals
+    clock = contract.clock_ports[0]
+    inputs = [p for p in contract.ports if p.direction == 'input' and p.name != clock]
+    outputs = [p for p in contract.ports if p.direction == 'output']
     prose = re.sub(r'\s+', ' ', prompt).lower()
-    # A generic reset-target extractor can mistake the sampled transition's
-    # "to 1" for a reset assignment. Abstain on additional explicit reset-value
-    # clauses instead of allowing that unrelated extraction to pick an oracle.
-    if re.search(r'\breset\s+(?:sets|initializes|loads)\b', prose):
+    if (len(inputs) != 1 or len(outputs) != 1 or inputs[0].width != outputs[0].width
+            or not 1 <= outputs[0].width <= 256
+            or not re.search(r'\boutput\s+(?:bit\s+)?should be set\s+(?:the|one)\s+(?:clock\s+)?cycle after\b', prose)
+            or re.search(r'\b(?:asynchronous|capture|sticky|latched|enable)\b', prose)):
         return None
-    if (len(inputs) != 1 or inputs[0].width != output.width
-        or not re.search(r'\beach bit\b', prose)
-        or not re.search(r'\bcapture\b', prose)
-        or not re.search(r'output will remain 1 until .*?reset', prose)
-        or not re.search(r'from [01] in one clock cycle to [01] the next', prose)
-        or re.search(r'\b(?:enable|mask|toggle|clear|asynchronous|latency|delayed|history)\b', prose)
-        or any(p.signed or not p.canonical_indexing for p in contract.ports)):
+    # A complete pulse checker already covers this invariant when the active
+    # clock edge is explicit. Do not add a redundant suite to those tasks.
+    if re.search(r'\b(?:positive|rising)[- ]edge triggered\b|\bposedge\s+\w+\b|'
+                 r'\b(?:positive|rising) edge of (?:the )?clock\b', prose):
         return None
-    transitions = set(re.findall(r'from ([01]) in one clock cycle to ([01]) the next', prose))
-    if len(transitions) != 1 or next(iter(transitions)) not in {('1','0'),('0','1')}:
-        return None
-    before, after = next(iter(transitions))
-    return clock, reset, inputs, output, active, drive, before, after
-
-
-def sticky_bit_event_testbench(contract: DesignContract, prompt: str) -> str | None:
-    facts = _sticky_event_contract(contract, prompt)
-    if facts is None:
-        return None
-    clock, reset, inputs, output, active, drive, before, after = facts
-    data, n, edge = inputs[0].name, output.width, contract.clock_edge
-    event_value = '~pattern' if before == '1' else 'pattern'
-    before_all = "'1" if before == '1' else "'0"
-    after_all = "'0" if after == '0' else "'1"
-    # Release and drive the transition on one inactive edge. There must not be
-    # an unobserved active edge that hides a lost reset-boundary input sample.
-    expression = 'previous & ~value' if before == '1' else '~previous & value'
-    lines = _header(contract) + [
-        f'  logic [{n-1}:0] previous, expected, pattern;', '  integer i; bit drive_ready=0;',
-        f"  initial {clock}=0; always #5 {clock}=~{clock};",
-        '  task automatic tick;', f'    input logic [{n-1}:0] value;', '    begin',
-        f'      if (!drive_ready) @({drive} {clock}); drive_ready=0; {data}=value;',
-        f'      expected = expected | ({expression});',
-        f'      @({edge} {clock}); #1;',
-        f'      if ({output.name} !== expected) begin',
-        f'        $display("SELFTEST_FAIL per_bit_capture input=%h previous=%h expected=%h actual=%h", value,previous,expected,{output.name}); $finish;',
-        '      end', '      previous=value;',
-        f'      {data}=~value; #1;',
-        f'      if ({output.name} !== expected) begin $display("SELFTEST_FAIL midcycle capture output"); $finish; end',
-        '    end', '  endtask',
-        '  task automatic establish;', f'    input logic [{n-1}:0] value;', '    begin',
-        f'      @({drive} {clock}); {reset}={active}; {data}=value;',
-        f'      repeat(2) begin @({edge} {clock}); #1; end',
-        f'      @({drive} {clock}); {reset}={1-active};',
-        f'      repeat(2) begin @({edge} {clock}); #1; end',
-        f'      @({drive} {clock}); {reset}={active};',
-        f'      @({edge} {clock}); #1;',
-        f'      @({drive} {clock}); {reset}={1-active}; drive_ready=1;',
-        "      previous=value; expected='0;",
-        '    end', '  endtask', '  initial begin',
-        f"    {reset}={active}; {data}='0;",
-        f'    for(i=0;i<{n};i=i+1) begin',
+    data, output, width = inputs[0].name, outputs[0].name, outputs[0].width
+    return '\n'.join(_header(contract) + [
+        f'  logic [{width-1}:0] snapshot, pattern;',
+        '  integer i, points=0; bit violation=0;',
+        '  task automatic probe;', f'    input logic [{width-1}:0] value;', '    begin',
+        f'      snapshot={output}; {data}=value; #1;',
+        '      if (!$isunknown(snapshot)) begin',
+        '        points=points+1;',
+        f'        if ({output} !== snapshot) begin',
+        f'          $display("SELFTEST_FAIL edge_output_stability clock=%b output={output} held=%h actual=%h", {clock},snapshot,{output});',
+        '          violation=1;', '        end', '      end', '    end', '  endtask',
+        '  initial begin', f"    {clock}=0; {data}='0;",
+        f'    repeat(3) begin #2; {clock}=1; #2; {clock}=0; end #1;',
+        f'    for(i=0;i<{width};i=i+1) begin',
         "      pattern='0; pattern[i]=1;",
-        f'      establish({before_all});',
-        f'      tick({event_value});',
-        '      tick(previous);',
-        f'      tick({before_all});',
-        f'      tick({event_value});',
-        '    end',
-        f'    establish({before_all});',
-        f'    pattern={before_all};',
-        f'    for(i=0;i<{n};i=i+1) begin pattern[i]={after}; tick(pattern); end',
-        f'    tick({after_all}); tick(previous);',
-        '    $display("SELFTEST_PASS"); $finish;', '  end', 'endmodule',
-    ]
-    return '\n'.join(lines) + '\n'
-
-
-def canonical_sticky_rtl(contract, prompt):
-    """Realize the same literal per-bit input-history relation as the checker."""
-    facts = _sticky_event_contract(contract, prompt)
-    if facts is None:
-        return None
-    clock, reset, inputs, output, active, _, before, _ = facts
-    data = inputs[0].name
-    previous = 'public_previous'
-    while previous in {p.name for p in contract.ports}:
-        previous += '_'
-    ports = []
-    for port in contract.ports:
-        packed = port.packed_range or (f'[{port.width-1}:0]' if port.width > 1 else '')
-        ports.append(f'    {port.direction} logic {packed} {port.name}')
-    event = f'{previous} & ~{data}' if before == '1' else f'~{previous} & {data}'
-    asserted = reset if active else '~'+reset
-    return '\n'.join([f'module {contract.design_top} (', ',\n'.join(ports), ');',
-        f'  logic [{output.width-1}:0] {previous};',
-        f'  always @({contract.clock_edge} {clock}) begin', f'    {previous} <= {data};',
-        f'    if ({asserted}) {output.name} <= \'0;',
-        f'    else {output.name} <= {output.name} | ({event});', '  end', 'endmodule'])+'\n'
-
-
-def independently_enabled_slices_testbench(contract: DesignContract, prompt: str) -> str | None:
-    """Exercise explicit enable-to-data-slice mappings, never a guessed byte order."""
-    signals = _signals(contract, prompt)
-    if signals is None:
-        return None
-    clock, reset, inputs, output, active, drive = signals
-    prose = re.sub(r'\s+', ' ', prompt)
-    if (len(inputs) != 2 or not re.search(r'flip.flops|registers', prose, re.I)
-        or not re.search(r'control.*?whether.*?written.*?(?:cycle|clock)', prose, re.I)
-        or re.search(r'\b(?:priority|else|rotate|shift|asynchronous)\b', prose, re.I)):
-        return None
-    mappings = re.findall(
-        r'\b(\w+)\[(\d+)\]\s+controls\s+(?:the\s+)?(?:\w+\s+)?(?:byte|lane|slice)\s+(\w+)\[(\d+):(\d+)\]', prose, re.I)
-    if len(mappings) < 2:
-        return None
-    control_names = {m[0] for m in mappings}; data_names = {m[2] for m in mappings}
-    if len(control_names) != 1 or len(data_names) != 1:
-        return None
-    ports = {p.name:p for p in inputs}
-    control_name, data_name = next(iter(control_names)), next(iter(data_names))
-    if control_name not in ports or data_name not in ports or control_name == data_name:
-        return None
-    control, data = ports[control_name], ports[data_name]
-    n = output.width
-    if data.width != n or not 2 <= control.width <= 8:
-        return None
-    lanes = [(int(m[1]),int(m[3]),int(m[4])) for m in mappings]
-    if len(lanes) != control.width or {m[0] for m in lanes} != set(range(control.width)):
-        return None
-    covered = []
-    for _,hi,lo in lanes:
-        if not 0 <= lo <= hi < n:
-            return None
-        covered.extend(range(lo,hi+1))
-    if sorted(covered) != list(range(n)):
-        return None
-    edge = contract.clock_edge
-    lines = _header(contract) + [
-        f'  logic [{n-1}:0] expected, pattern;', '  integer mask, i;',
-        f'  initial {clock}=0; always #5 {clock}=~{clock};',
-        f'  task automatic tick(input logic [{control.width-1}:0] enables, input logic [{n-1}:0] value);',
-        '    begin', f'      @({drive} {clock}); {control.name}=enables; {data.name}=value;',
-    ]
-    for index, hi, lo in lanes:
-        lines.append(f'      if (enables[{index}]) expected[{hi}:{lo}]=value[{hi}:{lo}];')
-    lines += [f'      @({edge} {clock}); #1;',
-        f'      if ({output.name} !== expected) begin $display("SELFTEST_FAIL enabled_slices mask=%h data=%h expected=%h actual=%h", enables,value,expected,{output.name}); $finish; end',
-        f'      {data.name}=~value; #1;',
-        f'      if ({output.name} !== expected) begin $display("SELFTEST_FAIL midcycle slice update"); $finish; end',
-        '    end', '  endtask', '  initial begin',
-        f"    {reset}={active}; {control.name}=0; {data.name}=0; expected='0;",
-        f'    repeat(2) begin @({edge} {clock}); #1; end',
-        f'    @({drive} {clock}); {reset}={1-active};',
-        '    // Establish known state by writing all slices; reset value is unspecified.',
-        "    tick('1,'0);",
-        f'    for(mask=0;mask<{2**control.width};mask=mask+1) begin',
-        f'      for(i=0;i<{n};i=i+1) begin',
-        "        pattern='0; pattern[i]=1;",
-        "        tick('1,~pattern); tick(mask,pattern); tick(0,~pattern);",
-        '      end', '    end',
-        '    $display("SELFTEST_PASS"); $finish;', '  end', 'endmodule']
-    return '\n'.join(lines) + '\n'
+        '      probe(pattern); probe(~pattern);',
+        f'      {clock}=1; #1; probe(pattern); probe(~pattern);',
+        f'      {clock}=0; #1;', '    end',
+        '    if (violation) $display("SELFTEST_DONE with failures");',
+        '    else if(points>0) $display("SELFTEST_PASS");',
+        '    else $display("SELFTEST_UNAVAILABLE output never became known");',
+        '    $finish;', '  end', 'endmodule']) + '\n'

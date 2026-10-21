@@ -77,17 +77,9 @@ def scenario_observations(verification: dict, *, testbench: Path, task) -> dict:
     result = {"status": "unavailable", "points": {},
               "test_sha256": hashlib.sha256(testbench.read_bytes()).hexdigest()}
     try:
-        from fpga_agent.design_contract import extract_design_contract
-        from fpga_agent.test_scenarios import validate_scenarios, render_scenarios
-        contract = extract_design_contract(task.prompt, design_top=task.design_top)
-        for name in ("independent_scenarios.json", "scenarios.json"):
-            path = testbench.parent / name
-            if not path.is_file():
-                continue
-            value = json.loads(path.read_text(encoding="utf-8"))
-            if not validate_scenarios(value, contract, task.prompt) and render_scenarios(value, contract) == testbench.read_text(encoding="utf-8"):
-                break
-        else:
+        from fpga_agent.test_scenarios import bound_scenarios
+        value=bound_scenarios(testbench,task)
+        if value is None:
             return dict(result, reason="not_framework_bound")
         stages = verification.get("stages", {})
         simulation = stages.get("simulate", {})
@@ -151,7 +143,7 @@ def executed_scenario_witness(evidence, test_source, task):
     No missing log, phase, reset or expected value is reconstructed.
     """
     from fpga_agent.test_scenarios import bound_scenarios
-    from fpga_agent.design_contract import extract_design_contract
+    from fpga_agent.test_scenarios import scenario_contract
     try:
         if hashlib.sha256(test_source.encode()).hexdigest()!=evidence.get('test_sha256'):return None
         verification = evidence.get('verification') or {}
@@ -166,7 +158,7 @@ def executed_scenario_witness(evidence, test_source, task):
             return None
         text = Path(verification['stages']['simulate']['log_file']).read_text(encoding='utf-8', errors='replace')
         diagnostics = (evidence.get('failure') or {}).get('diagnostics', [])
-        contract = extract_design_contract(task.prompt, design_top=task.design_top)
+        contract = scenario_contract(path,task)
         widths = {p.name:p.width for p in contract.ports if p.direction=='output'}
         for line in diagnostics:
             match = re.fullmatch(r'SELFTEST_FAIL trace=(\d+) step=(\d+) output=([A-Za-z_]\w*) expected=(\d+) actual=([0-9a-fA-FxXzZ]+)',line.strip())

@@ -111,6 +111,24 @@ def test_numbered_runs_preserve_previous_outputs_and_ignore_unrelated_names(tmp_
     assert {p.name for p in paths}=={'run3','run4','run5','run6'}
 
 
+def test_extra_baseline_numbering_is_independent_and_safe(tmp_path, monkeypatch):
+    monkeypatch.setattr(bench, 'REPO_ROOT', tmp_path)
+    tasks = tmp_path / 'extra'
+    tasks.mkdir()
+    (tasks / 'dataset_manifest.json').write_text('{}')
+    pool = [tasks / 'Prob001_variant']
+    first = bench.default_output_directory(pool, 'baseline')
+    agent = bench.default_output_directory(pool, 'agent')
+    second = bench.default_output_directory(pool, 'baseline')
+    assert [p.name for p in (first, agent, second)] == ['baseline_extra1', 'run1', 'baseline_extra2']
+    assert bench.default_output_directory([tmp_path / 'original' / 'Prob001_x'], 'baseline').name == 'baseline_all'
+    with pytest.raises(ValueError):
+        bench.allocate_run_directory(tmp_path / 'runs', '../unsafe')
+    with DirectoryPool(max_workers=4) as executor:
+        allocated = list(executor.map(lambda _: bench.allocate_run_directory(tmp_path / 'runs', 'baseline_extra'), range(4)))
+    assert {p.name for p in allocated} == {'baseline_extra3', 'baseline_extra4', 'baseline_extra5', 'baseline_extra6'}
+
+
 def test_pipeline_explicit_list_records_only_selected_tasks(tmp_path,monkeypatch):
     tasks=tmp_path/'tasks'
     for name in ['Prob031_dff','Prob032_vector0','Prob035_count1to10']:

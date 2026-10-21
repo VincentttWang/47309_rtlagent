@@ -224,6 +224,13 @@ def _extract_clock_edge(prompt: str, clock_ports: tuple[str, ...]) -> str | None
     if not clock_ports:
         return None
     normalized = re.sub(r"\s+", " ", prompt)
+    explicit = set()
+    for name in clock_ports:
+        for edge, words in [('posedge','positive|rising'),('negedge','negative|falling')]:
+            if re.search(rf'\b{edge}\s+{re.escape(name)}\b|\b(?:{words})\s+edge\s+of\s+(?:the\s+)?{re.escape(name)}\b',normalized,re.I):
+                explicit.add(edge)
+    if explicit:
+        return next(iter(explicit)) if len(explicit)==1 else None
     if re.search(
         r"\b(?:negedge\s+(?:clk|clock)|(?:negative|falling)\s+edge"
         r"[^.]{0,40}(?:clk|clock)|(?:clk|clock)[^.]{0,40}"

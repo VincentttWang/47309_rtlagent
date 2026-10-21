@@ -40,7 +40,10 @@ def validate_relation(row, prompt, contract):
     ports={p.name:p for p in contract.ports}
     if any(not isinstance(n,str) or n not in ports for n in signals.values()):raise ValueError('unbound signal role')
     if len(set(signals.values()))!=len(signals):raise ValueError('conflicting signal roles')
-    if kind=='index_binding':
+    from fpga_agent.vector_relations import KINDS, validate_vector
+    if kind in KINDS:
+        validate_vector(kind,signals,parameters,contract)
+    elif kind=='index_binding':
         if set(signals)!={'vector'} or set(parameters)!={'logical_indices','physical_indices'}:raise ValueError('unsupported binding relation')
         port=ports[signals['vector']];logical,physical=(parameters[k] for k in ('logical_indices','physical_indices'))
         if (port.direction!='input' or not port.width_known or port.packed_range is not None
@@ -229,7 +232,13 @@ def resolve_relations(rows, prompt, contract):
     identities={json.dumps([r.signals,r.parameters],sort_keys=True) for r in state_rows}
     state_relation=state_rows[0] if len(identities)==1 else None
     if len(identities)>1:conflicts.append('competing state relations remain unverified')
+    from fpga_agent.vector_relations import KINDS
+    vector_rows=[r for r in relations if r.kind in KINDS]
+    identities={json.dumps([r.kind,r.signals,r.parameters],sort_keys=True) for r in vector_rows}
+    vector=vector_rows[0] if len(identities)==1 else None
+    if len(identities)>1:conflicts.append('competing vector interpretations remain unverified')
     return bindings,temporal,dict(packet,conflicts=conflicts,
+        selected_vector=vector.to_dict() if vector else None,
         selected_state_machine=state_relation.to_dict() if state_relation else None,
         selected_temporal=temporal.to_dict() if temporal else None,
         binding_authority='unconfirmed',adds_model_calls=False)

@@ -82,7 +82,9 @@ def test_sequential_pre_and_post_edge_checks_use_the_same_state_interpreter(tmp_
         state='QUIET'
         for step in trace['steps']:
             if step['inputs']['rst_n']==0:
-                state='QUIET';assert not step['expect'];continue
+                state='QUIET'
+                assert step['expect']==machine.states[state]['outputs']
+                continue
             value=step['inputs']['enable']
             if step['phase']=='edge' and value:state='BUSY' if state=='QUIET' else 'QUIET'
             expected=int(state=='BUSY' and (value==1 if mealy else True))

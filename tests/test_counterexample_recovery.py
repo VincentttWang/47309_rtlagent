@@ -115,6 +115,25 @@ def test_test_compiler_feedback_is_refreshed_after_each_recovery(tmp_path):
     assert feedback==[['TEST compiler error 1'],['TEST compiler error 2']]
 
 
+@pytest.mark.parametrize('retryable,source,expected',[
+    (False,'deterministic_only',1), (False,'public_interface_guard',1),
+    (True,'deterministic_only',2), (False,'llm_public_prompt',2)])
+def test_permanent_capability_gap_does_not_repeat_identical_recovery(tmp_path,stages,retryable,source,expected):
+    rtl,tb=files(tmp_path,GOOD);calls=[]
+    def recover(directory,budget):
+        calls.append(directory);directory.mkdir(parents=True,exist_ok=True)
+        (directory/'result.json').write_text(json.dumps(dict(accepted=False,retryable=retryable,
+            source=source,reason='no applicable public check')))
+        return None
+    result=run_controller(task=TASK,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
+        tools=TOOLS,config=ControllerConfig(total_timeout_seconds=100),
+        knowledge_base=VivadoKnowledgeBase([]),require_behavioral_verification=True,
+        test_recovery_provider=recover)
+    assert len(calls)==expected
+    assert result['behavioral_verification']=='unverified'
+    assert result['termination_reason']=='behavior_unverified'
+
+
 def test_passing_model_test_does_not_add_witness_review(tmp_path,stages):
     rtl,tb=files(tmp_path,GOOD)
     def unexpected(*args):

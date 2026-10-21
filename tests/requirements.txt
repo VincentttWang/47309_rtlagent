@@ -1,0 +1,2 @@
+# Development schema validation only; not imported or installed by the Agent.
+jsonschema==4.26.0

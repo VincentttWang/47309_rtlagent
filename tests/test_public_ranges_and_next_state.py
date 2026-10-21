@@ -140,6 +140,28 @@ class PublicRangesAndNextState(unittest.TestCase):
                     result=audit_literal_next_state(broken,contract,text)
                     self.assertEqual(result['status'],'unsupported',result)
 
+    def test_native_relation_is_invariant_to_comments_not_blind_to_writes(self):
+        text=graph_prompt();contract=extract_design_contract(text)
+        for bad in (False,True):
+            source=graph_rtl(flip=bad)
+            expected='conflict' if bad else 'matched'
+            variants=[source,
+                source.replace('following=', '/* current[0] is only a comment */ following /*lhs*/ = /*rhs*/ '),
+                source.replace('current<=', '// state owner\n current /*lhs*/ <= /*rhs*/ '),
+                source.replace('case(current)', 'case(/* selector */ current)'),
+                source.replace('assign ready=', '/* owner */ assign /*lhs*/ ready = /*rhs*/ ')]
+            for variant in variants:
+                self.assertEqual(audit_literal_next_state(variant,contract,text)['status'],expected)
+        holding=graph_rtl().replace('current<=PrivateLow;', 'current<=current;')
+        for variant in (holding,holding.replace('current<=current;', '// no reset value is known\n current<=current;')):
+            self.assertEqual(audit_literal_next_state(variant,contract,text)['status'],'unsupported')
+        from fpga_agent.rtl_frontend import analyze_interface
+        plain='module TopModule(input clk,d,output reg q);always @(posedge clk)if(d)q<=d;endmodule'
+        commented=plain.replace('if(d)q<=d;', 'if(/*control*/ d) /*owner*/ q /*lhs*/ <= /*rhs*/ d;')
+        left=analyze_interface(plain,'TopModule')['assignments']
+        right=analyze_interface(commented,'TopModule')['assignments']
+        self.assertEqual(left,right)
+
     def test_external_input_domain_is_not_expanded_by_assumption(self):
         prompt=('Implement TopModule.\n - input state (2 bits)\n - input request\n - output next_bit\n'
                 'A (0) --0--> B\nA (0) --1--> A\nB (1) --0--> A\nB (1) --1--> B\n'

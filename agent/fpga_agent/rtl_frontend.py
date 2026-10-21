@@ -11,12 +11,18 @@ import re
 FRONTEND_VERSION = "12.0.0"
 
 
+def _syntax_text(node):
+    """Print native syntax without comment trivia, preserving token spacing."""
+    import pyslang as slang
+    return slang.syntax.SyntaxPrinter().setIncludeComments(False).print(node).str().strip()
+
+
 @lru_cache(maxsize=16)
 def finite_next_state(source, top, control, output, clock, reset, edge):
     """Evaluate a restricted, pure next-state cone with native SV constants.
 
     Not a general RTL interpreter or reset proof. Only one bounded case-based
-    next-state process, its state register, and a continuous Moore output qualify.
+    next-state process, its state register, and a pure Moore output qualify.
     Unsupported procedural effects, incomplete paths and private dependencies
     abstain. Native syntax, symbols, widths and expression semantics are reused.
     """
@@ -40,12 +46,14 @@ def finite_next_state(source, top, control, output, clock, reset, edge):
         if len(roots) != 1:
             return None
         body = roots[0].body
+        syntax_text = _syntax_text
+        clean_source = syntax_text(body.syntax)
         nodes = []
         body.syntax.visit(lambda n: nodes.append(n))
         cases = [n for n in nodes if n.kind.name == 'CaseStatement']
         candidates = []
         for case in cases:
-            state = str(case.expr).strip()
+            state = syntax_text(case.expr)
             if not re.fullmatch(r'[A-Za-z_]\w*', state):
                 continue
             block = case.parent
@@ -53,19 +61,19 @@ def finite_next_state(source, top, control, output, clock, reset, edge):
                 block = block.parent
             if block is None or block.kind.name not in ('AlwaysCombBlock', 'AlwaysBlock'):
                 continue
-            if block.kind.name == 'AlwaysBlock' and not re.match(r'\s*always\s*@\s*(?:\*|\(\s*\*\s*\))', str(block)):
+            if block.kind.name == 'AlwaysBlock' and not re.match(r'\s*always\s*@\s*(?:\*|\(\s*\*\s*\))', syntax_text(block)):
                 continue
             assignments = []
             block.visit(lambda n: assignments.append(n) if n.kind.name.endswith('AssignmentExpression') else None)
-            destinations = {str(n.left).strip() for n in assignments}
+            destinations = {syntax_text(n.left) for n in assignments}
             if len(destinations) != 1 or not assignments:
                 continue
             next_name = next(iter(destinations))
             if (next_name == state or not re.fullmatch(r'[A-Za-z_]\w*', next_name)
-                    or any(n.kind.name != 'AssignmentExpression' or str(n.operatorToken).strip() != '=' for n in assignments)):
+                    or any(n.kind.name != 'AssignmentExpression' or n.operatorToken.kind.name != 'Equals' for n in assignments)):
                 continue
             if not any(n.kind.name == 'NonblockingAssignmentExpression'
-                       and str(n.left).strip() == state and str(n.right).strip() == next_name
+                       and syntax_text(n.left) == state and syntax_text(n.right) == next_name
                        for n in nodes):
                 continue
             candidates.append((case, block, state, next_name, assignments))
@@ -78,10 +86,10 @@ def finite_next_state(source, top, control, output, clock, reset, edge):
         widths = {name:v.type.bitWidth for name,v in symbols.items()}
         if (widths[state] != widths[next_name] or not 1 <= widths[state] <= 8 or widths[control] != 1 or widths[output] != 1
                 or any(v.type.isSigned for v in symbols.values())
-                or any(re.search(rf'\b{re.escape(name)}\s*\[', source) for name in symbols)):
+                or any(re.search(rf'\b{re.escape(name)}\s*\[', clean_source) for name in symbols)):
             return None
         constants = {}
-        for name in set(re.findall(r'\b[A-Za-z_]\w*\b', source)):
+        for name in set(re.findall(r'\b[A-Za-z_]\w*\b', clean_source)):
             symbol = body.find(name)
             if symbol is not None and symbol.kind.name in ('EnumValue', 'Parameter'):
                 if symbol.value.hasUnknown():
@@ -90,7 +98,7 @@ def finite_next_state(source, top, control, output, clock, reset, edge):
                     value=int(symbol.value.value) & ((1 << symbol.type.bitWidth)-1))
         # Establish unique state ownership. Only reset-dependent guards may
         # select a constant instead of the ordinary next-state register value.
-        state_writes = [n for n in nodes if n.kind.name.endswith('AssignmentExpression') and str(n.left).strip() == state]
+        state_writes = [n for n in nodes if n.kind.name.endswith('AssignmentExpression') and syntax_text(n.left) == state]
         if not state_writes:
             return None
         registers, next_writes = set(), 0
@@ -102,7 +110,7 @@ def finite_next_state(source, top, control, output, clock, reset, edge):
                 if parent.kind.name in ('ForLoopStatement', 'CaseStatement', 'WhileLoopStatement'):
                     return None
                 if parent.kind.name == 'ConditionalStatement':
-                    predicate = re.sub(r"\b\d+'[sS]?[bBoOdDhH][0-9a-fA-F_xXzZ?]+|'[01xXzZ]", ' ', str(parent.predicate))
+                    predicate = re.sub(r"\b\d+'[sS]?[bBoOdDhH][0-9a-fA-F_xXzZ?]+|'[01xXzZ]", ' ', syntax_text(parent.predicate))
                     names = set(re.findall(r'\b[A-Za-z_]\w*\b', predicate))
                     # The actual public reset name is supplied by the caller's
                     # cone eligibility below, not inferred from spelling here.
@@ -111,35 +119,35 @@ def finite_next_state(source, top, control, output, clock, reset, edge):
                 parent = parent.parent
             if parent is None or parent.kind.name == 'ModuleDeclaration':
                 return None
-            if not re.search(rf'\b{edge}\s+{re.escape(clock)}\b', str(parent)):
+            if not re.search(rf'\b{edge}\s+{re.escape(clock)}\b', syntax_text(parent)):
                 return None
             registers.add(parent.sourceRange.start.offset)
-            if str(write.right).strip() == next_name:
+            if syntax_text(write.right) == next_name:
                 next_writes += 1
-            elif str(write.right).strip() not in constants:
+            elif syntax_text(write.right) not in constants:
                 return None
         if len(registers) != 1 or next_writes != 1:
             return None
-        all_next_writes = [n for n in nodes if n.kind.name.endswith('AssignmentExpression') and str(n.left).strip() == next_name]
-        if len(all_next_writes) != len([n for n in assignments if str(n.left).strip() == next_name]):
+        all_next_writes = [n for n in nodes if n.kind.name.endswith('AssignmentExpression') and syntax_text(n.left) == next_name]
+        if len(all_next_writes) != len([n for n in assignments if syntax_text(n.left) == next_name]):
             return None
-        out_writes = [n for n in nodes if n.kind.name.endswith('AssignmentExpression') and str(n.left).strip() == output]
+        out_writes = [n for n in nodes if n.kind.name.endswith('AssignmentExpression') and syntax_text(n.left) == output]
         if not out_writes:
             return None
         out_expression, out_block = None, None
         if len(out_writes) == 1 and out_writes[0].parent.kind.name == 'ContinuousAssign':
-            out_expression = str(out_writes[0].right).strip()
+            out_expression = syntax_text(out_writes[0].right)
         else:
             owners = {}
             for write in out_writes:
-                if write.kind.name != 'AssignmentExpression' or str(write.operatorToken).strip() != '=':
+                if write.kind.name != 'AssignmentExpression' or write.operatorToken.kind.name != 'Equals':
                     return None
                 owner = write.parent
                 while owner is not None and owner.kind.name not in ('AlwaysCombBlock', 'AlwaysBlock', 'ModuleDeclaration'):
                     owner = owner.parent
                 if owner is None or owner.kind.name == 'ModuleDeclaration':
                     return None
-                if owner.kind.name == 'AlwaysBlock' and not re.match(r'\s*always\s*@\s*(?:\*|\(\s*\*\s*\))', str(owner)):
+                if owner.kind.name == 'AlwaysBlock' and not re.match(r'\s*always\s*@\s*(?:\*|\(\s*\*\s*\))', syntax_text(owner)):
                     return None
                 owners[owner.sourceRange.start.offset] = owner
             if len(owners) != 1:
@@ -147,15 +155,15 @@ def finite_next_state(source, top, control, output, clock, reset, edge):
             out_block = next(iter(owners.values()))
             writes = []
             out_block.visit(lambda n: writes.append(n) if n.kind.name.endswith('AssignmentExpression') else None)
-            if any(n.kind.name != 'AssignmentExpression' or str(n.operatorToken).strip() != '='
-                   or str(n.left).strip() != output for n in writes):
+            if any(n.kind.name != 'AssignmentExpression' or n.operatorToken.kind.name != 'Equals'
+                   or syntax_text(n.left) != output for n in writes):
                 return None
         def evaluate(expression, env, width=None):
             return constant_expression(expression, widths, env, context_width=width, constants=constants)[0]
         labels = []
         for item in case.items:
             if item.kind.name == 'StandardCaseItem':
-                labels.extend(evaluate(str(expr), {}, widths[state]) for expr in item.expressions if expr.kind.name != 'Comma')
+                labels.extend(evaluate(syntax_text(expr), {}, widths[state]) for expr in item.expressions if expr.kind.name != 'Comma')
             elif item.kind.name != 'DefaultCaseItem':
                 return None
         if not 2 <= len(labels) <= 8 or len(set(labels)) != len(labels):
@@ -166,24 +174,24 @@ def finite_next_state(source, top, control, output, clock, reset, edge):
                 for child in node.items:
                     execute(child, env, destination)
             elif kind == 'ExpressionStatement' and node.expr.kind.name == 'AssignmentExpression':
-                if str(node.expr.left).strip() != destination or str(node.expr.operatorToken).strip() != '=':
+                if syntax_text(node.expr.left) != destination or node.expr.operatorToken.kind.name != 'Equals':
                     raise ValueError('side effect')
-                env[destination] = evaluate(str(node.expr.right), env, widths[destination])
+                env[destination] = evaluate(syntax_text(node.expr.right), env, widths[destination])
             elif kind == 'ConditionalStatement':
-                if evaluate(str(node.predicate), env):
+                if evaluate(syntax_text(node.predicate), env):
                     execute(node.statement, env, destination)
                 elif node.elseClause is not None:
                     execute(node.elseClause.clause, env, destination)
-            elif kind == 'TimingControlStatement' and re.fullmatch(r'@\s*(?:\*|\(\s*\*\s*\))', str(node.timingControl).strip()):
+            elif kind == 'TimingControlStatement' and re.fullmatch(r'@\s*(?:\*|\(\s*\*\s*\))', syntax_text(node.timingControl)):
                 execute(node.statement, env, destination)
             elif (kind == 'CaseStatement' and node.caseKeyword.kind.name == 'CaseKeyword'
-                  and node.matchesOrInside.kind.name == 'Unknown' and str(node.expr).strip() == state):
-                value = evaluate(str(node.expr), env)
+                  and node.matchesOrInside.kind.name == 'Unknown' and syntax_text(node.expr) == state):
+                value = evaluate(syntax_text(node.expr), env)
                 matches, default = [], None
                 for item in node.items:
                     if item.kind.name == 'DefaultCaseItem':
                         default = item.clause
-                    elif any(evaluate(str(expr), env, widths[state]) == value for expr in item.expressions if expr.kind.name != 'Comma'):
+                    elif any(evaluate(syntax_text(expr), env, widths[state]) == value for expr in item.expressions if expr.kind.name != 'Comma'):
                         matches.append(item.clause)
                 if len(matches) > 1:
                     raise ValueError('overlapping case')
@@ -370,18 +378,18 @@ def _analyze(source: str, top: str) -> dict:
                 while parent is not None and parent.kind.name != 'ModuleDeclaration':
                     kind = parent.kind.name
                     if kind == 'ConditionalStatement':
-                        guards.append(dict(expression=str(parent.predicate).strip(),
+                        guards.append(dict(expression=_syntax_text(parent.predicate),
                                            truth=child.kind.name != 'ElseClause'))
                     elif kind == 'TimingControlStatement':
-                        timing = str(parent.timingControl).strip()
+                        timing = _syntax_text(parent.timingControl)
                     elif kind == 'InitialBlock':
                         initial = True
                     elif kind in ('CaseStatement', 'ForLoopStatement', 'ForeachLoopStatement',
                                   'WhileLoopStatement', 'RepeatLoopStatement'):
                         supported = False
                     child, parent = parent, parent.parent
-                assignments.append({"destination": str(node.left).strip(),
-                                    "expression": str(node.right).strip(),
+                assignments.append({"destination": _syntax_text(node.left),
+                                    "expression": _syntax_text(node.right),
                                     "guards": guards, "timing": timing,
                                     "initial_block": initial,
                                     "context_supported": supported})

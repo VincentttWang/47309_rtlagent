@@ -130,6 +130,29 @@ def public_condition_rules(prompt: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*conditional, *enumerated)))
 
 
+def public_recovery_scope(prompt, contract):
+    """Carry public questions across a rejected plan, never its proposed answers.
+
+    The finite domain comes from the interface, not task IDs, event names or
+    rejected destinations. The model still derives states and effects anew.
+    """
+    data = [p for p in contract.ports if p.direction == 'input'
+            and p.name not in contract.clock_ports + contract.reset_ports]
+    domain = []
+    if (contract.state_required and data
+            and all(p.width_known and not p.signed for p in data)
+            and sum(p.width for p in data) <= 4):
+        domain = [dict(zip((p.name for p in data), values)) for values in
+                  itertools.product(*(range(1 << p.width) for p in data))]
+    return dict(public_clauses=list(public_condition_rules(prompt)), input_valuations=domain,
+        instruction=('Re-derive behavior from the complete public specification. For each '
+                     'applicable current state, resolve each listed input valuation separately, '
+                     'including holds and simultaneous events. Determine reset and output '
+                     'timing separately. These are questions, not expected answers; an event '
+                     'may affect only some states. Do not reuse rejected transitions.'),
+        rejected_plan_supplied=False, expected_targets_supplied=False)
+
+
 def _decode_review_json(
     text: str, required_rules: tuple[str, ...] = ()
 ) -> tuple[bool, tuple[str, ...], tuple[dict, ...], bool]:
@@ -365,17 +388,28 @@ def review_semantic_plan(
     )
 
 
-def _card_input_cases(card: dict) -> list[dict]:
+def _card_input_cases(card: dict, contract=None) -> list[dict]:
     """Project a small binary card; do not infer correct public behavior.
 
     Show all matching rows without picking a priority or assuming uncovered
     cases hold. This is plan evidence, never an oracle or an RTL generator.
     """
     rows, states = card.get("transitions", []), card.get("states", [])
-    if card.get('history'):
-        return []  # Auxiliary history/counters need temporal rather than binary-state projection.
     if not isinstance(rows, list) or not isinstance(states, list) or len(rows) > 64 or len(states) > 8:
         return []
+    if any('guard' in row for row in rows if isinstance(row, dict)):
+        return []  # Typed predicates require their own interpreter, not an empty when.
+    if card.get('history'):
+        # A description of retained state is not necessarily an auxiliary
+        # datapath. Project only when the executable card has no history-fed
+        # updates/outputs. Keep the history metadata; this is not a claim that
+        # its prose or the public behavior has been proved.
+        if (card.get('symbols') or card.get('unstructured_requirements')
+                or any(row.get('updates') for row in rows if isinstance(row, dict))
+                or any(out.get('kind') != 'state_decode' or out.get('latency_cycles') != 0
+                       or 'guard' in out
+                       for out in card.get('outputs', []) if isinstance(out, dict))):
+            return []
     reset = card.get("reset")
     reset_signal = reset.get("signal") if isinstance(reset, dict) else None
     reset_level = reset.get("active_value") if isinstance(reset, dict) else None
@@ -394,6 +428,15 @@ def _card_input_cases(card: dict) -> list[dict]:
                 return []
             if not reset_valid or condition["signal"] != reset_signal:
                 signals.add(condition["signal"])
+    declared = {p.get('signal') for p in card.get('inputs', []) if isinstance(p, dict)}
+    if not signals <= declared:
+        return []  # Never enumerate a private history register as an input.
+    if contract is not None:
+        ports = {p.name:p for p in contract.ports if p.direction == 'input'
+                 and p.name not in contract.clock_ports}
+        if any(n not in ports or not ports[n].width_known or ports[n].width != 1
+               or ports[n].signed for n in signals):
+            return []  # A vector is not a Boolean merely because the card used 0/1.
     if len(signals) > 4:
         return []
     names = sorted(signals)
@@ -531,7 +574,7 @@ def _review_single_batch(
         try:
             card, _ = json.JSONDecoder().raw_decode(plan.split("SEMANTIC_IR_JSON:", 1)[1].lstrip())
             review_plan = json.dumps(card, ensure_ascii=False, separators=(",", ":"))
-            input_cases = _card_input_cases(card)
+            input_cases = _card_input_cases(card, extract_design_contract(public_prompt))
         except (ValueError, TypeError):
             pass
     if input_cases:

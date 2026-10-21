@@ -158,11 +158,9 @@ def apply_deterministic_repairs(
         from fpga_agent.design_contract import extract_design_contract
         from fpga_agent.public_binary_matrix import canonical_matrix_rtl
         from fpga_agent.public_temporal import canonical_window_rtl
-        from fpga_agent.public_storage_tests import canonical_sticky_rtl
         contract = extract_design_contract(public_prompt, design_top=design_top)
         canonical = (canonical_matrix_rtl(contract, public_prompt)
-                     or canonical_window_rtl(contract, public_prompt)
-                     or canonical_sticky_rtl(contract, public_prompt))
+                     or canonical_window_rtl(contract, public_prompt))
         if canonical is not None and canonical != repaired:
             repaired = canonical
             public_rebuild = True

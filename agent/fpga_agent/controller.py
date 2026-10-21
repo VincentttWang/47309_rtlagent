@@ -431,6 +431,22 @@ def run_controller(
                     except (TimeoutError, ValueError, OSError) as error:
                         recovery_records.append({"attempt": recovery_index+1,
                                                  "error": type(error).__name__, "message": str(error)})
+                    if not recovery or not recovery[0]:
+                        # Read only the generator's own bounded result, not a
+                        # model verdict. Permanent lack of capability cannot
+                        # improve by repeating the identical recovery request.
+                        metadata_file = recovery_dir / 'result.json'
+                        try:
+                            metadata = (json.loads(metadata_file.read_text(encoding='utf-8'))
+                                        if metadata_file.is_file() and metadata_file.stat().st_size <= 65536 else {})
+                        except (OSError, ValueError, TypeError):
+                            metadata = {}
+                        if (isinstance(metadata,dict) and metadata.get('accepted') is False
+                                and metadata.get('retryable') is False
+                                and metadata.get('source') in {'deterministic_only','public_interface_guard'}):
+                            recovery_records[-1].update(retryable=False,
+                                reason=metadata.get('reason'),next_action='stop_nonretryable_test_recovery')
+                            break
                     if recovery and recovery[0]:
                         self_testbench_file, self_test_repair_eligible = recovery
                         evaluation_arguments.update(

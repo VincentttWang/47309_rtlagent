@@ -1213,3 +1213,239 @@ remaining efficiency issue, not evidence that planning was successfully verified
 The fresh first candidate was already correct: detection/repair contribution
 is demonstrated by wrong-candidate replay and the isolated controller test,
 not by attributing this first-draft L3 to a repair that did not happen.
+
+### 2026-10-21: verification boundaries and first coverage increment
+
+This change addresses three observed defects without changing baseline files,
+scoring, model effort, total deadlines or enabling model-generated self-tests.
+
+- Native syntax facts now use pyslang's comment-free printer. Comments are not
+  identifier names or expressions. FSM ownership, expressions and exported
+  assignment facts use the same conversion. Run30's 136 self-hold on reset is
+  no longer hidden by a leading comment: both commented and uncommented forms
+  abstain consistently. This does not infer a missing reset state.
+- A cycle-delayed edge output has a testable inter-edge stability invariant
+  even when the public text does not establish the active clock edge. The new
+  check holds the clock fixed in both halves, changes data and compares the
+  output with its previously known value. It checks no pulse truth table,
+  initialization value or clock-edge choice. Unknown output history cannot
+  become a pass without observations. This replaces reliance on a fallible
+  expected-value interpretation for the run30 54 example, not all pulse tasks.
+- Sticky capture tests no longer require retention of input history through
+  reset. They check output clearing while reset is sampled, release at the
+  event's non-triggering input level, establish a released sample, then check
+  observed input pairs, hold and midcycle stability. Both cleared and sampled
+  private reset histories are allowed. Previous opt-in tests that wrongly
+  required sampled reset history have been corrected; missing hold, reversed
+  edge, missing clear and lost released samples still have negative tests.
+- Permanent deterministic capability gaps are cached inside one task. Recovery
+  reads the generator's bounded nonretryable metadata and does not repeat an
+  unchanged unavailable test. Transient/model-review errors retain their old
+  recovery policy. No extra model call or broader RTL-repair permission is added.
+
+The first P1 increment adds complete truth-table tests for scalar constants,
+wire/buffer and standard unary/binary Boolean gates. It requires a complete
+recognized behavior clause and compatible public ports; extra or contradictory
+clauses abstain. It is intentionally not an arbitrary natural-language parser.
+It constructs only testbenches, never candidate designs. Public prompt scanning
+finds nine applicable examples (1,2,3,5,7,11,12,13,14), previously unverified in
+run30; applicability alone is not performance or semantic-generalization proof.
+
+Validation so far: 825 local tests passed, 81 environment-dependent skipped;
+14 isolated tests with actual AMD compilation/simulation passed for the P0
+snapshot, and three additional Boolean-family tests passed (including four
+correct/faulty AMD executions). No upstream baseline/scoring asset was edited.
+The whole-RTL canonical rebuild branches are unchanged pending official guidance;
+their results must remain separate from model-repair contributions.
+
+Run31 freezes the P0 source and measures 54,66,135,136 with low, 900 seconds,
+three grading workers. The Boolean-family addition is developed/tested locally
+and in isolated snapshots, not hot-deployed during run31. Do not merge these
+versions into one purported all-task regression. Broad model-relation coverage
+and complex-controller verification are still incomplete; this change does not
+claim to solve the 101-task verification gap.
+
+Run31 completed all four grades: 54 L3 (0/227, solve 144.950 s), 66 L1
+(97/266, 151.963 s), 135 L3 (0/100, 315.089 s), 136 L1 (6/200,
+129.725 s). 54's fresh first candidate was already registered: the new check
+executed but did not repair it. The saved run30 wrong candidate fails the new
+check in actual AMD replay. 135 required three model-repair rounds. 66's first
+candidate passed the corrected public-domain test without canonical rebuilding,
+but still failed final grading: its residual difference remains unresolved.
+136's local match still excludes reset and does not establish a full pass.
+Its unavailable-test recovery now stops after one cached nonretryable result.
+
+The final source (including basic logic) was uploaded only after run31 ended.
+Run32 separately measured 1,5,11,12: four L3 and four internal public-test
+passes, solve times 24.308/27.255/25.603/30.719 s, pipeline 137.3 s.
+All nine new basic-logic checks also passed saved run30 L3 candidates under
+actual AMD. The new native relation audit rejected none of run30's 124 L3
+candidates. Full static replay has no new rejection when preserving existing
+public-specification conflict context; 31 still requires its recorded unresolved
+input/output conflict and is not silently assigned a different public API.
+Final local regression is 825 passed, 81 opt-in skipped; diff whitespace check
+passed. These are targeted measurements, not a new 145-task score or proof of
+stability. No baseline/scoring/weight/service changes, commit or push occurred.
+
+### 2026-10-21: state-conditioned event closure
+
+The saved run30 narrative two-state failure implemented a global event OR
+toggle instead of state-conditioned events. It was not a deadline failure.
+The card review's finite projection had been disabled by *any* history metadata,
+including a redundant description of storing the current state. The revision
+path therefore missed its existing complete state/input evidence protocol.
+
+Finite review now tests executable dependencies: retained-state metadata alone
+does not disable the projection when outputs are zero-latency state decodes,
+conditions are public scalar inputs and no auxiliary updates/symbols or typed
+guards need another interpreter. Real datapath/history dependencies abstain.
+Typed guards are never treated as empty unconditional guards. Vector input
+domains are never reduced to Boolean merely because a card used values 0/1.
+Overlapping/missing transitions remain explicit; no priority/default is guessed.
+
+Independent generation after rejected planning retains public clauses and a
+bounded interface-derived input domain as **questions**. It still discards
+rejected code, card destinations and proposed expected answers. The scope is
+saved in `initial_generation/planning_recovery_scope.json`; it does not assert
+that reviewer prose was correct or grant RTL-repair authority.
+
+Accepted pure stored Moore cards can now adapt into the existing state relation
+interpreter/scenario driver when reading extraction did not provide a usable
+relation. No new oracle language or design generator was introduced. Competing
+model relations still conflict rather than selecting the latest. Missing
+transitions, complex predicates, priority and reset ambiguity are not silently
+completed. The adapter's evidence envelope is at most four 1600-character
+public excerpts; unsupported adapters record why in `semantic_card_relation.json`.
+These checks remain advisory even after a model review accepts the card. A
+failed executable observation still requires independent public-evidence review
+before an RTL repair. A passing model-derived suite is not whole-spec proof.
+
+The existing bounded state-history driver now resets/replays a public reachable
+path when a walk becomes trapped, rather than spending remaining steps on
+already checked edges. It checks specified Moore outputs on reset, preserves
+pre/post-edge timing and still stays within three traces of 24 steps. Cases
+outside that envelope are recorded, not claimed covered. No internal DUT state
+is forced. This may add EDA work for newly applicable card-derived suites, but
+does not add a model-call stage or increase timeout budgets.
+
+Validation: local full regression **842 passed, 85 opt-in skipped**. Separate
+isolated actual AMD execution passed four discriminating cases (state-specific
+versus global-toggle specs, each with correct and wrong RTL), and both existing
+repair-containment cases (trusted corroboration permits repair; wrong oracle
+preserves the candidate). These integration fixtures do not prove model semantic
+extraction is always correct. No new official grade for the dataset failure or
+new full benchmark has been measured. Runtime source was tested through an
+in-memory isolated import, not deployed over the cloud release. No baseline,
+scorer, canonical whole-design generators or model service was changed.
+
+### 2026-10-21: separate BenchMT variant evaluation pool
+
+RTL-BenchMT source is pinned to `4a773170f80b80a216a6ecb6b5948f53684eee22`.
+The original archive SHA-256 is
+`ab0e5377f1a22cc7bb0a6839a9ee34f98fe66300c730653a7829f73631f18c0c`.
+Raw data lives under `/workspace/WYH_FPGA_SocChina/datasets/RTL-BenchMT-<commit>`;
+the prepared pool is
+`/workspace/WYH_FPGA_SocChina/datasets/benchmt_ve2_variants_4a773170`.
+This is independent of the old 145-task pool and model-release directories.
+
+`scripts/prepare_benchmt.py` is a development-only data packager. It copies each
+variant's `description.txt` byte-for-byte to `prompt.txt`, with no interface,
+expected outputs or behavior inferred from a reference implementation added to
+model input. It compares reference interfaces only for evaluator compatibility.
+The existing differential testbench comes from the parent record's `test` field.
+The variant golden RTL is the NEW evaluator reference, not the parent answer.
+Only the evaluator copy's module identifier changes from TopModule to RefModule;
+design logic, stimulus and grading policy are untouched. Parent tasks are not
+submitted to the Agent and their scores are not mixed into variant results.
+Original evaluator assets remain private to grading, as in the existing task
+layout. The output includes task.json/ref.sv/tb.sv for the unchanged bench/judge.
+Preparation refuses existing destinations, incomplete pools and unavailable
+native interface parsing. The original source archive is not edited.
+
+Static audit: 282 variants, 280 matching interfaces; two quarantined:
+`VE2_case_0098_operator_substitution` (m2014_q6c, output port names differ), and
+`VE2_case_0150_register_progression` (review2015_fsm, native interface analysis
+unsupported). These are evaluator-compatibility exclusions, not Agent failures.
+Existing bench.py was checked to discover exactly the prepared directories,
+without its fallback to the old 145-task pool.
+
+Actual AMD fixture checks sampled one case in each of five categories. All five
+reference-as-DUT runs reached L3 with zero mismatches and positive sample counts.
+Negative controls using OLD parent behavior were rejected in four categories:
+operator 102/202, branch 114/114, control 396/439, progression 420/439 mismatches.
+The sampled state-transition variant (`Prob087_bmt_case_0074_state_transition_behavior`,
+counter_2bc) accepted old behavior too. Its public prompt changes fixed reset
+into incrementing the current state without specifying initialization. A separate
+non-driving observation module found its reference output contained unknowns in
+all 525 observed falling-edge samples, despite zero reported mismatches. This is
+not a valid functional-pass certificate. No expected values or reference logic
+were changed to resolve it.
+
+That case was recoverably moved into `quarantined_fixtures/` and added to the
+pool's quarantine.json with the executed evidence path. The current active pool
+therefore has **279 tasks; 3 quarantined of 282**, not 280 certified-good fixtures.
+The raw source and prepared files for the additional exclusion remain intact.
+Fixture reports are under the pool's `fixture_validation/` directory. Sampled
+fixture checks are not complete coverage, a proof that all published references
+match their prose, or Agent/Baseline performance measurements. No model benchmark
+was started. Local regression after adding the packager: 851 passed, 85 opt-in
+skipped; no solver, baseline, judge policy, service or existing dataset changed.
+
+After isolating the unknown-reference case, the replacement state-transition
+sample `Prob092_bmt_case_0078_state_transition_behavior` reached L3 with its own
+reference (0/200), and the old parent behavior was rejected (133/200 mismatches).
+Thus the sampled retained fixtures cover all five variant categories with both
+positive and discriminating negative controls. Existing bench.py discovery was
+rechecked at exactly 279 active tasks. This remains sampled fixture validation,
+not a complete 279-task fixture or Agent evaluation.
+# Vector entry migration: reader semantics, not original-sentence dispatch
+
+The rotation/arithmetic-shift, sticky sampled-event, independently enabled
+slices, distributed-feedback, local-cell-update and priority-index checks now
+consume the existing public reading `behavior_relations` packet. The old
+original-sentence builders, their dispatch/capability entries, the tap-specific
+plan equation gate, and the sticky whole-RTL rebuild fallback were removed.
+Public table/formula parsers remain; this is not a claim that every other
+parser in the repository has arbitrary-prose support.
+
+`vector_relations.py` defines six bounded representations and one history
+execution path. Schemas are offered by interface capability, never task ID,
+familiar port names, or an English family sentence. Controls, mode encodings,
+reset/hold behavior, tap indices, cell boundaries and lane bindings must come
+from the current public specification. Physical lane/tap indices are distinct
+from packed significance. Missing controls or unknown initialization are not
+filled with familiar defaults. Event metadata can preserve a reader's explicit
+clock/reset interpretation when a literal event parser abstains; it cannot
+override an established conflicting fact and remains advisory.
+
+All model-derived histories use the existing advisory execution and independent
+counterexample-review policy, NOT literal-oracle authority. A passed scenario
+does not prove the interpretation or the entire design. No new reading call,
+free-form model testbench generation, timeout expansion or scoring change is
+introduced. An unavailable relation records a coverage gap; the old sentence
+builder is not used as a fallback. Existing trusted checks and advisory histories
+are not combined into a suite with mixed authority.
+
+Regression evidence is deliberately separated: hand-authored relation fixtures
+test validators/executors/driver binding; opt-in live-reader cases supply ONLY
+public prose/interface to the actual reading call and compare its extracted
+relations afterward. Live variants rename every role and change behavior
+(direction, priority, event polarity, lane mapping or cell table/boundary).
+These finite cases are not evidence of arbitrary-language comprehension.
+Opt-in AMD tests execute both correct and incorrect fixture RTL and check that
+advisory failures do not directly authorize RTL changes. New task-set runs must
+still measure extraction omissions, false rejections, actual repairs and solve
+time independently of grading time; old-template benchmark scores are not a
+reason to restore the removed narrow entries.
+
+Validation note (2026-10-21): local regression: 880 passed, 102 opt-in/skipped;
+AMD fixture execution: six correct implementations passed and six deliberately
+incorrect implementations failed, without direct advisory repair authority.
+Live reading is NOT uniformly successful. In the production-size reading audit
+(4096 default output allowance, 60-second reading cap), an event paraphrase
+explicitly describing a high-to-low transition was extracted as low-to-high.
+The schema accepted its types/provenance, not its truth. Another mode relation
+omitted the load polarity and was rejected. These are recorded extraction gaps,
+not successes and not reasons to restore sentence-specific fallback rules.
+The existing independent counterexample confirmation remains necessary; the
+migration alone does not establish better hidden-set accuracy or lower latency.

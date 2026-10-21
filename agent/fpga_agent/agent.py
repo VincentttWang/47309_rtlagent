@@ -1356,6 +1356,13 @@ def run_agent(
         trace_record("planning_recovery", reason=planning_failure_reason or "no_usable_plan",
                      action="independent_public_spec_generation", rejected_plan_supplied=False)
         public_context = public_fact_context
+        from fpga_agent.semantic_review import public_recovery_scope
+        recovery_scope = public_recovery_scope(task.prompt, design_contract)
+        (initial_dir / 'planning_recovery_scope.json').write_text(
+            json.dumps(recovery_scope, ensure_ascii=False, indent=2), encoding='utf-8')
+        public_context += ('\n\nUNRESOLVED PUBLIC OBLIGATIONS AFTER PLANNING FAILURE '
+                           '(not a rejected plan or a trusted answer):\n'
+                           + json.dumps(recovery_scope, ensure_ascii=False))
         implementation_plan, validated_semantic_ir = None, None
         quality_gate_feedback = []
     if (decision.enabled and not implementation_plan and not independent_planning_recovery
@@ -1587,6 +1594,17 @@ def run_agent(
                 reading_relation_rows=reading_relations({'behavior_relations':packet.get('relations',[])},task.prompt,design_contract)['relations']
         except (OSError,ValueError,TypeError,AttributeError):
             trace_record('reading_relations_unavailable',reason='optional artifact invalid; candidate preserved')
+    if implementation_plan and validated_semantic_ir is not None and not review_unconfirmed:
+        from fpga_agent.state_relations import semantic_card_relation
+        try:
+            relation = semantic_card_relation(validated_semantic_ir, design_contract, task.prompt)
+            reading_relation_rows.append(relation)
+            card_bridge = dict(status='adapted_advisory', relation=relation,
+                               repair_authorized=False, whole_spec_coverage='not_proven')
+        except (ValueError,TypeError,KeyError,AttributeError) as error:
+            card_bridge = dict(status='unsupported', reason=str(error), repair_authorized=False)
+        (initial_dir/'semantic_card_relation.json').write_text(
+            json.dumps(card_bridge,ensure_ascii=False,indent=2),encoding='utf-8')
     # A single whole-candidate review owns semantic coverage. Do not run a
     # separate sampled audit before the independent public test is even known.
     # Targeted relation derivation is a fallback inside that review, not an
@@ -1604,6 +1622,13 @@ def run_agent(
         # Use the same candidate-specific conflict decision as evaluation,
         # BEFORE paying to construct an oracle evaluation cannot safely use.
         # This also guards controller recovery, not only the initial test.
+        terminal = model_test_budget.get('terminal_result')
+        if terminal is not None:
+            evidence_dir=kwargs['run_dir']
+            evidence_dir.mkdir(parents=True,exist_ok=True)
+            (evidence_dir/'result.json').write_text(json.dumps(dict(terminal.to_dict(),
+                cached_nonretryable=True,model_called=False),ensure_ascii=False,indent=2),encoding='utf-8')
+            return terminal
         if initial_static.specification_conflicts:
             evidence_dir=kwargs['run_dir']
             evidence_dir.mkdir(parents=True,exist_ok=True)
@@ -1614,6 +1639,7 @@ def run_agent(
                           model_called=False,rtl_repair_authorized=False)
             (evidence_dir/'result.json').write_text(json.dumps(metadata,ensure_ascii=False,indent=2),encoding='utf-8')
             trace_record('public_test_skipped',reason='unresolved_public_interface',model_called=False)
+            model_test_budget['terminal_result']=skipped
             return skipped
         global_remaining = controller_config.total_timeout_seconds - (time.monotonic() - started)
         allocated=max(0.0,min(float(kwargs.pop('timeout_seconds')),model_test_budget['remaining'],
@@ -1629,6 +1655,10 @@ def run_agent(
                 syntax_checker=syntax_checker if tools is not None else None)
             if not getattr(generated,'retryable',True):
                 model_test_budget['retryable']=False
+                if not generated.accepted and generated.source == 'deterministic_only':
+                    # Capability is prompt-scoped and no DUT enters this
+                    # builder. A different candidate cannot make it applicable.
+                    model_test_budget['terminal_result']=generated
             return generated
         finally:
             model_test_budget['remaining']=max(0.0,model_test_budget['remaining']-(time.monotonic()-test_started))

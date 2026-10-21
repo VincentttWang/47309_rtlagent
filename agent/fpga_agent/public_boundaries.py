@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from fpga_agent.design_contract import extract_design_contract
-from fpga_agent.public_vector_contracts import extract_galois_contract, vector_behavior_evidence, public_priority_direction
+from fpga_agent.public_vector_contracts import vector_behavior_evidence
 
 
 def public_boundary_review(prompt: str) -> dict:
@@ -44,13 +44,6 @@ def public_boundary_review(prompt: str) -> dict:
             "Check the planned mapping against every stated example, even when its illustrative "
             "width differs from the requested interface. Do not infer a priority from one-hot "
             "examples or a default bit convention; record ambiguity or contradiction explicitly."
-        )
-    priority = public_priority_direction(prompt)
-    if priority:
-        obligations.append(
-            "PUBLIC PRIORITY EVIDENCE: Explicit public prose/examples select the " + priority
-            + " set-bit index. Check single-set-bit position encoding independently from "
-            "multi-set-bit priority. Preserve the public zero-input behavior; no DUT code is supplied."
         )
     if re.search(r"\b(?:bits?|vector|bus|packed|concatenat\w*|reduction|parity|population|popcount)\b", prose):
         obligations.append(
@@ -115,19 +108,6 @@ def public_boundary_review(prompt: str) -> dict:
             "nonblocking temporary read in the same clocked block reads its OLD value "
             "and may introduce an unstated extra timestep."
         )
-    if 'feedback_shift' in behaviors:
-        spec = extract_galois_contract(extract_design_contract(prompt), prompt)
-        if spec is not None:
-            positions = ", ".join(str(tap) for tap in spec.taps)
-            indices = ", ".join(str(index) for index in spec.indices)
-            obligations.append(
-                f"PUBLIC PARAMETER NORMALIZATION: {spec.width}-bit {spec.direction}-shifting "
-                f"distributed-feedback register {spec.state}; {spec.numbering} tap locations [{positions}] "
-                f"map to packed destination indices [{indices}]. Each tap modifies "
-                f"that destination's shifted value with the OLD {spec.state}[{0 if spec.direction == 'right' else spec.width-1}]; "
-                "it is not a multi-tap XOR centralized at the LSB. Check all "
-                "other destinations and the zero-filled endpoint explicitly."
-            )
     if re.search(r"\b(?:mux|multiplexer|decoder|casez|case statement|truth table|combinational)\b", prose):
         obligations.append(
             "For combinational selection/decode, cover every output on every path "

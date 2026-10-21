@@ -310,13 +310,34 @@ def render_scenarios(value, contract):
     return '\n'.join(text)+'\n'
 
 
+def scenario_contract(testbench, task):
+    """Keep advisory event bindings attached to the exact generated driver.
+
+    These are interpretation metadata, not independent confirmation. Public
+    interface facts cannot be overridden and task provenance must match.
+    """
+    import hashlib
+    from pathlib import Path
+    from fpga_agent.design_contract import extract_design_contract
+    contract=extract_design_contract(task.prompt,design_top=task.design_top)
+    path=Path(testbench).parent/'vector_relation.json'
+    if not path.is_file():return contract
+    packet=json.loads(path.read_text(encoding='utf-8'))
+    if packet.get('prompt_sha256')!=hashlib.sha256(task.prompt.encode()).hexdigest():
+        raise ValueError('vector relation belongs to a different public task')
+    from fpga_agent.public_relations import validate_relation
+    from fpga_agent.vector_relations import KINDS,vector_contract
+    relation=validate_relation(packet['relation'],task.prompt,contract)
+    if relation.kind not in KINDS:raise ValueError('not a vector event binding')
+    return vector_contract(relation.signals,relation.parameters,contract)
+
+
 def bound_scenarios(testbench, task):
     """Read only a sidecar whose driver regenerates exactly; no oracle authority."""
     from pathlib import Path
-    from fpga_agent.design_contract import extract_design_contract
     try:
         testbench = Path(testbench)
-        contract = extract_design_contract(task.prompt, design_top=task.design_top)
+        contract = scenario_contract(testbench, task)
         original = testbench.read_text(encoding='utf-8')
         for name in ('independent_scenarios.json', 'scenarios.json'):
             sidecar = testbench.parent/name
@@ -333,14 +354,17 @@ def bound_scenarios(testbench, task):
 
 def freeze_scenario_witness(testbench, task, destination):
     """Freeze one short framework history, never an arbitrary proposed program."""
-    from fpga_agent.design_contract import extract_design_contract
+    from pathlib import Path
     value = bound_scenarios(testbench, task)
     if value is None or len(value['traces']) != 1 or len(value['traces'][0]['steps']) > 12:
         return None
     destination.mkdir(parents=True, exist_ok=True)
     (destination/'scenarios.json').write_text(json.dumps(value,indent=2),encoding='utf-8')
     path = destination/'self_test.sv'
-    path.write_text(render_scenarios(value,extract_design_contract(task.prompt,design_top=task.design_top)),encoding='utf-8')
+    path.write_text(render_scenarios(value,scenario_contract(testbench,task)),encoding='utf-8')
+    metadata=Path(testbench).parent/'vector_relation.json'
+    if metadata.is_file():
+        (destination/metadata.name).write_bytes(metadata.read_bytes())
     return path
 
 

@@ -14,10 +14,9 @@ from fpga_agent.generation import extract_rtl
 from fpga_agent.llm import GenerationResponse, GenerationTimeoutError, OpenAICompatibleClient, reasoning_request_policy
 from fpga_agent.rtl_checks import PortContract, extract_port_contract
 from fpga_agent.public_boundaries import public_boundary_review, format_public_boundary_review
-from fpga_agent.public_vector_contracts import extract_galois_contract, extract_cell_contract, public_priority_direction
 from fpga_agent.verilog_eval import PublicRTLTask
-from fpga_agent.public_storage_tests import sticky_bit_event_testbench, independently_enabled_slices_testbench, reset_duration_testbench
-from fpga_agent.public_rotation_tests import explicit_rotation_testbench
+from fpga_agent.public_storage_tests import reset_duration_testbench, edge_output_stability_testbench
+from fpga_agent.public_basic_logic import basic_logic_testbench
 from fpga_agent.trace import record
 from fpga_agent.public_binary_matrix import explicit_binary_matrix
 from fpga_agent.public_waveform import explicit_combinational_observations
@@ -283,88 +282,6 @@ def _bit_reverse_testbench(contract: DesignContract, prompt: str) -> str | None:
             "endmodule",
         ]
     )
-    return "\n".join(lines) + "\n"
-
-
-def _priority_encoder_testbench(contract: DesignContract, prompt: str) -> str | None:
-    """Exercise an explicitly directed priority encoder from public prose."""
-
-    io = _single_io(contract)
-    if (
-        contract.design_type != "combinational"
-        or contract.operation != "priority_encoding"
-        or io is None
-        or contract.clock_ports
-        or contract.reset_ports
-    ):
-        return None
-    input_port, output_port = io
-    if input_port.width < 2 or (1 << output_port.width) < input_port.width:
-        return None
-    prose = re.sub(r"\s+", " ", prompt).lower()
-    direction = public_priority_direction(prompt)
-    if direction is None:
-        return None
-    lowest = direction == "lowest"
-    # Explanatory parentheticals (e.g. "i.e., input is zero") must not split
-    # the governing no-active-input clause into artificial sentences.
-    prose = re.sub(r"\([^)]*\)", " ", prose)
-    if not re.search(
-        r"\b(?:report|return|output|produce) zero if [^.]{0,120}\bno\b|"
-        r"\b(?:no|none) [^.]{0,120}\b(?:report|return|output|produce) zero\b|"
-        r"\bif [^.]{0,120}\binput is zero[^.]{0,30}\boutput zero\b",
-        prose,
-    ):
-        return None
-
-    width = input_port.width
-    order = (
-        f"j = 0; j < {width}; j = j + 1"
-        if lowest
-        else f"j = {width - 1}; j >= 0; j = j - 1"
-    )
-    lines = [
-        "`timescale 1ns/1ps",
-        "module fpga_agent_selftest;",
-        *_port_declarations(contract),
-        _dut_instance(contract),
-        "  integer i;",
-        f"  logic [{width - 1}:0] pattern;",
-        "  task automatic check_value;",
-        f"    input logic [{width - 1}:0] value;",
-        "    integer j;",
-        "    integer expected;",
-        "    bit found;",
-        "    begin",
-        f"      {input_port.name} = value;",
-        "      expected = 0; found = 0;",
-        f"      for ({order}) begin",
-        "        if (value[j] && !found) begin expected = j; found = 1; end",
-        "      end",
-        "      #1;",
-        f"      if ({output_port.name} !== expected[{output_port.width - 1}:0]) begin",
-        f'        $display("SELFTEST_FAIL input=%h expected=%0d actual=%h", value, expected, {output_port.name});',
-        "        $finish;",
-        "      end",
-        "    end",
-        "  endtask",
-        "  initial begin",
-        "    check_value('0);",
-        "    check_value('1);",
-        f"    for (i = 0; i < {width}; i = i + 1) begin",
-        "      pattern = '0; pattern[i] = 1'b1; check_value(pattern);",
-        f"      if (i + 1 < {width}) begin",
-        "        pattern[i+1] = 1'b1; check_value(pattern);",
-        "      end",
-        "    end",
-        '    $display("SELFTEST_PASS");',
-        "    $finish;",
-        "  end",
-        "endmodule",
-    ]
-    if width <= 8:
-        lines.insert(lines.index('    $display("SELFTEST_PASS");'),
-                     f"    for (i = 0; i < {1 << width}; i = i + 1) check_value(i[{width - 1}:0]);")
     return "\n".join(lines) + "\n"
 
 
@@ -746,106 +663,6 @@ def _serial_shift_mux_testbench(contract: DesignContract, prompt: str) -> str | 
     return "\n".join(lines) + "\n"
 
 
-def _galois_lfsr_testbench(contract: DesignContract, prompt: str) -> str | None:
-    """Check explicit distributed-feedback shifts, without requiring a family name."""
-    spec = extract_galois_contract(contract, prompt)
-    if spec is None:
-        return None
-    width, clock, reset = spec.width, spec.clock, spec.reset
-    mask, reset_value = spec.mask, spec.reset_value
-    lines = [
-        "`timescale 1ns/1ps",
-        "module fpga_agent_selftest;",
-        *_port_declarations(contract),
-        _dut_instance(contract),
-        f"  localparam logic [{width - 1}:0] TAP_MASK = {width}'h{mask:x};",
-        f"  localparam logic [{width - 1}:0] RESET_VALUE = {width}'h{reset_value:x};",
-        f"  logic [{width - 1}:0] expected;",
-        "  logic feedback;",
-        "  integer cycle;",
-        "  task automatic check_state(input integer step);",
-        "    begin",
-        f"      if ({spec.state} !== expected) begin",
-        f'        $display("SELFTEST_FAIL cycle=%0d expected=%h actual=%h", step, expected, {spec.state});',
-        "        $finish;",
-        "      end",
-        "    end",
-        "  endtask",
-        "  initial begin",
-        f"    {clock} = 0; {reset} = 0; expected = '0; #2;",
-        f"    {reset} = 1; #2; {clock} = 1; expected = RESET_VALUE; #1; check_state(-1);",
-        f"    {clock} = 0; #1; {reset} = 0;",
-        f"    for (cycle = 0; cycle < {width + 8}; cycle = cycle + 1) begin",
-        f"      #2; {clock} = 1;",
-        f"      feedback = expected[{0 if spec.direction == 'right' else width-1}];",
-        f"      expected = (expected {'>>' if spec.direction == 'right' else '<<'} 1) ^ (feedback ? TAP_MASK : '0);",
-        "      #1; check_state(cycle);",
-        f"      #2; {clock} = 0;",
-        "    end",
-        f"    {reset} = 1; #1; check_state({width + 8});",
-        f"    #1; {clock} = 1; expected = RESET_VALUE; #1; check_state({width + 9});",
-        '    $display("SELFTEST_PASS");',
-        "    $finish;",
-        "  end",
-        "endmodule",
-    ]
-    return "\n".join(lines) + "\n"
-
-
-def _cellular_testbench(contract: DesignContract, prompt: str) -> str | None:
-    """Compute a simultaneous next generation from a complete public truth table."""
-    spec = extract_cell_contract(contract, prompt)
-    if spec is None:
-        return None
-    w, clk, load, data, state = spec.width, spec.clock, spec.load, spec.data, spec.state
-    prefix = "pa_cell_"
-    while any(port.name.startswith(prefix) for port in contract.ports):
-        prefix = "_" + prefix
-    table = sum(value << index for index, value in enumerate(spec.table))
-    lines = [
-        "`timescale 1ns/1ps", "module fpga_agent_selftest;",
-        *_port_declarations(contract), _dut_instance(contract),
-        f"  localparam logic [7:0] @table@ = 8'h{table:02x};",
-        f"  logic [{w-1}:0] @expected@, @next_expected@, @pattern@;",
-        "  logic @left@, @right@; integer @i@, @j@, @k@, @step@;",
-        f"  task automatic @tick@(input logic @ld@, input logic [{w-1}:0] @stimulus@);",
-        "    begin",
-        f"      {clk}=0; {load}=@ld@; {data}=@stimulus@; #2;",
-        "      if (@ld@) @next_expected@=@stimulus@; else begin",
-        f"        for (@j@=0; @j@<{w}; @j@=@j@+1) begin",
-        f"          @left@=(@j@=={w-1}) ? 1'b0 : @expected@[@j@+1];",
-        "          @right@=(@j@==0) ? 1'b0 : @expected@[@j@-1];",
-        "          @next_expected@[@j@]=@table@[{@left@,@expected@[@j@],@right@}];",
-        "        end",
-        "      end",
-        f"      {clk}=1; @expected@=@next_expected@; #1;",
-        f"      if ({state} !== @expected@) begin",
-        f'        $display("SELFTEST_FAIL cell cycle=%0d load=%b expected=%h actual=%h",@step@,@ld@,@expected@,{state});',
-        "        $finish; end",
-        f"      #1; {clk}=0; #1;",
-        f"      if ({state} !== @expected@) begin",
-        '        $display("SELFTEST_FAIL cell changed between sampling edges"); $finish; end',
-        "      @step@=@step@+1;",
-        "    end", "  endtask", "  initial begin",
-        f"    {clk}=0; {load}=0; {data}='0; @expected@='0; @step@=0;",
-        "    @tick@(1,'0); @tick@(0,'0); @tick@(1,'1); @tick@(0,'0);",
-        f"    for (@i@=0; @i@<{w}; @i@=@i@+1) begin",
-        "      @pattern@='0; @pattern@[@i@]=1'b1; @tick@(1,@pattern@);",
-        "      for (@k@=0; @k@<4; @k@=@k@+1) @tick@(0,'0);",
-        "      @tick@(1,~@pattern@); @tick@(0,'0);",
-        "    end",
-        "    @pattern@='0;",
-        f"    for (@i@=0; @i@<{w}; @i@=@i@+1) @pattern@[@i@]=@i@%2;",
-        "    @tick@(1,@pattern@); for (@k@=0; @k@<12; @k@=@k@+1) @tick@(0,'0);",
-        '    $display("SELFTEST_PASS"); $finish;', "  end", "endmodule",
-    ]
-    source = "\n".join(lines)
-    for name in ("table", "expected", "next_expected", "pattern", "left", "right",
-                 "i", "j", "k", "step", "tick", "ld", "stimulus"):
-        source = source.replace(f"@{name}@", prefix + name)
-    return source + "\n"
-
-
 def _registered_edge_testbench(contract: DesignContract, prompt: str) -> str | None:
     """Test a public, per-bit edge pulse only when its cycle timing is explicit."""
 
@@ -1179,53 +996,6 @@ def _neighbor_vectors_testbench(contract: DesignContract, prompt: str) -> str | 
     return "\n".join(lines) + "\n"
 
 
-def _arithmetic_shift_testbench(contract: DesignContract, prompt: str) -> str | None:
-    text = re.sub(r"\s+", " ", prompt.lower())
-    if "arithmetic shift register" not in text or not re.search(r"\bsynchronous load\b", text):
-        return None
-    ports = {p.name: p for p in contract.ports}
-    # This grammar binds the explicitly named public signals, not a task id.
-    names = ("clk", "load", "ena", "amount", "data", "q")
-    if set(ports) != set(names):
-        return None
-    n = ports["data"].width
-    if n < 2 or ports["q"].width != n or ports["amount"].width != 2:
-        return None
-    if any(ports[x].width != 1 for x in ("clk", "load", "ena")):
-        return None
-    if any(ports[x].direction != "input" for x in names[:-1]) or ports["q"].direction != "output":
-        return None
-    if not re.search(r"load:.*?instead of shifting.*?active high", text) or not re.search(r"ena:.*?whether to shift.*?active high", text):
-        return None
-    shifts = re.findall(r"2'b([01]{2}):\s*shift (left|right) by (\d+) bits?", text)
-    if len(shifts) != 4 or {s[0] for s in shifts} != {"00", "01", "10", "11"}:
-        return None
-    if any(not 0 < int(s[2]) < n for s in shifts):
-        return None
-    sample_edge = contract.clock_edge or "posedge"
-    drive_edge = "posedge" if sample_edge == "negedge" else "negedge"
-    lines = ["`timescale 1ns/1ps", "module fpga_agent_selftest;", *_port_declarations(contract), _dut_instance(contract),
-             f"  logic signed [{n-1}:0] expected; logic [{n-1}:0] pattern; integer i,k;",
-             "  initial clk=0; always #5 clk=~clk;",
-             "  task automatic step; input logic ld,en; input logic [1:0] sel;",
-             f"    input logic [{n-1}:0] value; begin",
-             f"      @({drive_edge} clk); load=ld; ena=en; amount=sel; data=value;",
-             "      if (ld) expected=value; else if (en) case(sel)"]
-    for code, direction, distance in shifts:
-        operator = "<<<" if direction == "left" else ">>>"
-        lines += [f"        2'b{code}: expected=expected {operator} {distance};"]
-    lines += ["      endcase", f"      @({sample_edge} clk); #1;",
-              '      if(q !== expected) begin $display("SELFTEST_FAIL arithmetic_shift load=%b ena=%b amount=%b data=%h expected=%h actual=%h", load,ena,amount,data,expected,q); $finish; end',
-              "    end endtask", "  initial begin load=0; ena=0; amount=0; data=0; expected=0;",
-              f"    for(i=0; i<{n}+2; i=i+1) begin",
-              f"      pattern='0; if(i<{n}) pattern[i]=1'b1; else if(i=={n}) pattern='1; else for(k=0;k<{n};k=k+1) pattern[k]=(k%2);",
-              "      for(k=0;k<4;k=k+1) begin",
-              "        step(1,1,k,pattern); step(0,0,k,~pattern); step(0,1,k,0); step(0,1,k,0);",
-              "        step(1,0,k,~pattern); step(0,1,k,0);",
-              "      end end", '    $display("SELFTEST_PASS"); $finish; end', "endmodule"]
-    return "\n".join(lines) + "\n"
-
-
 def _deterministic_public_tests(task: PublicRTLTask, *, bindings=None) -> tuple[list[tuple[str, str]], list[dict]]:
     """Retain each builder's applicability gate; inspect all, not first-match."""
     contract = extract_design_contract(task.prompt, design_top=task.design_top)
@@ -1251,27 +1021,23 @@ def _deterministic_public_tests(task: PublicRTLTask, *, bindings=None) -> tuple[
             coverage='public_graph_reachable_histories_only'))
         if source:
             checks.append((source, reason))
-    builders = ((signed_addition_testbench, "signed_addition_boundaries"),
+    builders = ((basic_logic_testbench, "basic_scalar_logic_public_contract"),
+                            (signed_addition_testbench, "signed_addition_boundaries"),
                             (reset_duration_testbench, "reset_duration_public_contract"),
                             (partial_graph_testbench, "literal_partial_graph_histories"),
-                            (sticky_bit_event_testbench, "per_bit_sticky_event_public_contract"),
-                            (independently_enabled_slices_testbench, "independent_slices_public_contract"),
-                            (explicit_rotation_testbench, "explicit_rotation_modes_public_contract"),
                             (_neighbor_vectors_testbench, "neighbor_vectors_public_contract"),
-                            (_arithmetic_shift_testbench, "arithmetic_shift_public_contract"),
                             (_plain_dff_testbench, "direct_dff_public_sampling_contract"),
                             (lambda c, p: _popcount_testbench(c), "population_count_public_contract"),
                             (_bit_reverse_testbench, "bit_reverse_public_contract"),
-                            (_priority_encoder_testbench, "priority_encoder_public_contract"),
                             (_karnaugh_map_testbench, "complete_public_karnaugh_map"),
                             (_combinational_waveform_testbench, "literal_combinational_waveform"),
                             (_external_state_logic_testbench, "explicit_external_state_logic"),
                             (_serial_count_testbench, "serial_load_modular_decrement"),
                             (_bcd_count_testbench, "decimal_counter_recurrence"),
                             (_registered_edge_testbench, "registered_edge_public_contract"),
+                            (edge_output_stability_testbench, "edge_output_stability_public_contract"),
                             (_serial_shift_mux_testbench, "serial_shift_mux_public_contract"),
-                            (_galois_lfsr_testbench, "galois_lfsr_public_contract"),
-                            (_cellular_testbench, "cellular_public_truth_table"))
+                            )
     for builder, reason in builders:
         if not legacy_indices_supported and builder not in (_karnaugh_map_testbench, signed_addition_testbench, partial_graph_testbench):
             inventory.append({"check": reason, "status": "unsupported",
@@ -1281,6 +1047,9 @@ def _deterministic_public_tests(task: PublicRTLTask, *, bindings=None) -> tuple[
                   else builder(contract, task.prompt))
         inventory.append({"check": reason, "status": "applicable" if source else "not_applicable",
                           "coverage": "builder_contract_only_not_whole_spec_proof"})
+        if source and builder is edge_output_stability_testbench:
+            inventory[-1].update(coverage='inter_edge_output_hold_only',
+                active_clock_edge='not_inferred',pulse_values='not_checked',whole_spec_coverage='not_proven')
         if source and builder is partial_graph_testbench:
             facts = partial_graph_facts(contract, task.prompt)
             inventory[-1].update(coverage='unambiguous_reachable_graph_histories_only',
@@ -1391,6 +1160,21 @@ def generate_public_self_test(
     bindings,temporal,resolution=resolve_relations(reading_relation_rows,task.prompt,contract)
     (run_dir/'public_behavior_resolution.json').write_text(json.dumps(resolution,ensure_ascii=False,indent=2),encoding='utf-8')
     checks, inventory = _deterministic_public_tests(task,bindings=bindings)
+    # Retired original-sentence builders are not fallback oracles. Their
+    # replacements use the existing advisory relation execution/review policy.
+    vector_row=resolution.get('selected_vector')
+    vector_history=None
+    if vector_row:
+        from fpga_agent.public_relations import validate_relation
+        from fpga_agent.vector_relations import vector_scenarios, vector_contract
+        vector_relation=validate_relation(vector_row,task.prompt,contract)
+        vector_execution_contract=vector_contract(vector_relation.signals,vector_relation.parameters,contract)
+        vector_history=vector_scenarios(vector_relation,contract)
+        errors=validate_scenarios(vector_history,vector_execution_contract,task.prompt)
+        inventory.append(dict(check=vector_relation.kind+'_public_history',
+            status='unsupported' if errors else 'advisory',reason=errors,
+            semantic_authority='model_reading_unconfirmed'))
+        if errors:vector_history=None
     state_row=resolution.get('selected_state_machine')
     state_history=None
     if state_row:
@@ -1446,6 +1230,19 @@ def generate_public_self_test(
             from fpga_agent.public_relations import validate_relation
             temporal=validate_relation(state_row,task.prompt,contract)
             relation_history=state_history
+    if vector_history:
+        if checks or relation_history:
+            (run_dir/'deferred_vector_scenarios.json').write_text(json.dumps(vector_history,indent=2),encoding='utf-8')
+            for item in inventory:
+                if item['check']==vector_relation.kind+'_public_history':
+                    item.update(status='deferred',reason='advisory vector relation cannot contaminate an existing suite')
+        else:
+            temporal=vector_relation
+            relation_history=vector_history
+            contract=vector_execution_contract
+            (run_dir/'vector_relation.json').write_text(json.dumps(dict(
+                prompt_sha256=resolution['prompt_sha256'],relation=vector_row,
+                event_authority='model_reading_unconfirmed'),indent=2),encoding='utf-8')
     selected_checks=[reason for _,reason in checks]
     if relation_history:selected_checks.append(temporal.kind+'_public_history')
     check_sources = {name: source for source, name in checks}

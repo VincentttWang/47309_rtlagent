@@ -9,7 +9,6 @@ from pathlib import Path
 from fpga_agent.design_contract import extract_design_contract
 from fpga_agent.public_binary_matrix import canonical_matrix_rtl
 from fpga_agent.public_temporal import canonical_window_rtl
-from fpga_agent.public_storage_tests import canonical_sticky_rtl
 from fpga_agent.rtl_frontend import relocate_late_declarations
 from fpga_agent.deterministic_repair import apply_deterministic_repairs
 from fpga_agent.verilog_eval import PublicRTLTask
@@ -175,19 +174,16 @@ class LiteralImplementationRepair(unittest.TestCase):
               '$display("SELFTEST_PASS");$finish;end endmodule')
         self.actual_controller(prompt, bad, self.root/'declaration', tb)
 
-    @unittest.skipUnless(os.environ.get('FPGA_AGENT_REAL_VIVADO') == '1', 'actual AMD opt-in')
-    def test_actual_capture_reset_boundary_failure_and_repair(self):
-        for width, before, after in [(3, 1, 0), (7, 0, 1)]:
-            prompt = (f'Implement TopModule.\n - input clk\n - input reset\n - input data ({width} bits)\n'
-                f' - output captured ({width} bits)\nExamine each bit and capture when it changes '
-                f'from {before} in one clock cycle to {after} the next. The output will remain 1 until '
-                'the register is reset (active high synchronous reset). All sequential logic uses the positive edge of the clock.')
-            expression = 'previous & ~data' if before else '~previous & data'
-            reset_value = '0' if before else "'1"
-            bad = (f'module TopModule(input clk,reset,input [{width-1}:0] data,output reg [{width-1}:0] captured); '
-                   f'reg [{width-1}:0] previous; always @(posedge clk) if(reset) begin captured<=0; '
-                   f'previous<={reset_value}; end else begin previous<=data; captured<=captured | ({expression}); end endmodule')
-            self.actual_controller(prompt, bad, self.root/f'capture_{width}')
+    def test_capture_sentence_cannot_authorize_whole_design_rebuild(self):
+        prompt = ('Implement TopModule.\\n - input clk\\n - input reset\\n - input data (5 bits)\\n'
+            ' - output captured (5 bits)\\nExamine each bit and capture when it changes '
+            'from 0 in one clock cycle to 1 the next. The output will remain 1 until '
+            'the register is reset (active high synchronous reset). All sequential logic uses the positive edge of the clock.')
+        source='module TopModule; endmodule'
+        result=apply_deterministic_repairs(source, failure=dict(category='functional_mismatch',rtl_repair_allowed=True),
+            static_issues=[],public_prompt=prompt)
+        self.assertFalse(result.public_rebuild)
+
 
 
 if __name__ == '__main__':
