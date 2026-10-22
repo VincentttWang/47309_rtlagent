@@ -1,0 +1,129 @@
+"""Waveform tracing: a mismatch must name the line that produced it.
+
+Regression basis: the repair loop used to pass the whole failing transcript to
+the model. On 0059 the reported mismatch was in `out`, whose driver was a
+single bit of `sr`; nothing in the transcript said so, and the model edited the
+shift direction instead.
+"""
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+import sys
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "agent"))
+
+from fpga_agent.waveform_trace import (  # noqa: E402
+    Assignment,
+    base_name,
+    assignments,
+    parse_vcd,
+    trace,
+)
+
+VCD = """$timescale 1ns $end
+$scope module TopModule $end
+$var wire 1 ! clk $end
+$var wire 4 " sr $end
+$var wire 1 # out $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+0!
+b0001 "
+0#
+$end
+#5
+1!
+#10
+0!
+b0010 "
+#15
+1!
+"""
+
+HAS_SLANG = importlib.util.find_spec("pyslang") is not None
+
+SHIFT_SOURCE = """module TopModule(input logic clk, output logic [3:0] sr);
+  assign out = sr[3];
+endmodule
+"""
+
+
+def test_vcd_values_are_read_by_time():
+    signals = parse_vcd(VCD)
+    assert signals["sr"].width == 4
+    assert signals["sr"].value_at(0) == "0001"
+    assert signals["sr"].value_at(5) == "0001"     # holds until the next change
+    assert signals["sr"].value_at(10) == "0010"
+    assert signals["clk"].value_at(5) == "1"
+    assert signals["clk"].value_at(0) == "0"
+
+
+def test_unknown_values_are_detectable():
+    vcd = "$var wire 1 ! q $end\n#0\nx!\n#5\n0!\n"
+    signals = parse_vcd(vcd)
+    assert signals["q"].is_undetermined(0) is True
+    assert signals["q"].is_undetermined(5) is False
+
+
+def test_reference_forms_resolve_to_one_signal():
+    assert base_name("tb.dut.min[3]") == "min"
+    assert base_name("sr") == "sr"
+
+
+def test_trace_names_the_driving_statement_without_the_slang_frontend():
+    """The tracing logic itself must be testable without pyslang installed."""
+    graph = (Assignment(target="out", sources=("sr",), statement="out = sr[3]", line=2),)
+    signals = parse_vcd(VCD)
+    finding = trace("out", graph=graph, signals=signals, time=10, expected="1", actual="0")
+    assert finding is not None
+    assert finding.line == 2 and "sr[3]" in finding.statement
+    assert finding.inputs["sr"] == "0010"
+    assert finding.reason == "driving_statement"
+
+
+def test_trace_reports_no_driver_instead_of_guessing():
+    finding = trace("ghost", graph=(), signals=parse_vcd(VCD), time=10)
+    assert finding is not None and finding.reason == "no_driving_statement"
+
+
+def test_trace_descends_only_into_undetermined_inputs():
+    graph = (Assignment(target="out", sources=("mid",), statement="out = mid", line=3),
+             Assignment(target="mid", sources=("sr",), statement="mid = sr[0]", line=4))
+    vcd = "$var wire 1 ! out $end\n$var wire 1 \" mid $end\n$var wire 1 # sr $end\n" \
+          "#0\n0!\nx\"\n1#\n"
+    finding = trace("out", graph=graph, signals=parse_vcd(vcd), time=0, max_depth=3)
+    assert finding is not None
+    assert finding.line == 4 and "sr[0]" in finding.statement
+    assert finding.depth == 1
+
+
+@pytest.mark.skipif(not HAS_SLANG, reason="offline slang frontend not installed")
+def test_assignments_come_from_the_syntax_tree_with_line_numbers():
+    source = (
+        "module TopModule(input logic a, b, output logic y);\n"
+        "  assign y = a & b;\n"
+        "endmodule\n"
+    )
+    found = assignments(source)
+    assert len(found) == 1
+    assert found[0].target == "y"
+    assert set(found[0].sources) == {"a", "b"}
+    assert found[0].line == 2
+
+
+@pytest.mark.skipif(not HAS_SLANG, reason="offline slang frontend not installed")
+def test_procedural_assignment_is_attributed_to_its_line():
+    source = (
+        "module TopModule(input logic clk, d, output logic q);\n"
+        "  always_ff @(posedge clk) begin\n"
+        "    q <= d;\n"
+        "  end\n"
+        "endmodule\n"
+    )
+    found = assignments(source)
+    assert [(item.target, item.line, item.kind) for item in found] == [("q", 3, "procedural")]
