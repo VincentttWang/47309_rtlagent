@@ -11,6 +11,7 @@ from fpga_agent.spec_ir import (  # noqa: E402
     extract_facts,
     extract_overrides,
     lint_against_overrides,
+    render,
     render_overrides,
 )
 
@@ -183,7 +184,6 @@ def test_fsm_transitions_are_structured_with_conditions():
 
 
 def test_render_includes_tables_and_caps_the_row_count():
-    from fpga_agent.spec_ir import render
     rows = tuple((str(i), "0", "1") for i in range(20))
     ir = build_spec_ir(PLAIN, tool_context=_reader(tables=[_table(rows=rows)]), verified=True)
     rendered = render(ir, max_table_rows=4)
@@ -193,10 +193,18 @@ def test_render_includes_tables_and_caps_the_row_count():
 
 
 def test_render_can_skip_tables_but_keeps_overrides():
-    from fpga_agent.spec_ir import render
     ir = build_spec_ir(XNOR, tool_context=_reader(tables=[_table()]), verified=True)
     rendered = render(ir, include_tables=False)
     assert "PUBLIC OVERRIDES" in rendered and "PUBLIC TABLES" not in rendered
+
+
+def test_statements_without_overrides_do_not_claim_an_override_section():
+    """A prompt can state behaviour without naming a deviation point."""
+    ir = build_spec_ir("The output q is set to a bitwise-OR b.")
+    assert ir.facts and not ir.overrides
+    rendered = render(ir)
+    assert "PUBLIC OVERRIDES" not in rendered
+    assert "PUBLIC STATEMENTS" in rendered
 
 
 def test_node_ids_are_unique_and_ordered():

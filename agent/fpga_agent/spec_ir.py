@@ -537,7 +537,8 @@ def render_overrides(ir: SpecIR) -> str:
     """Prompt section listing every literal deviation point and statement."""
     if not ir.overrides and not ir.facts:
         return ""
-    return "\n".join(list(_HEADER) + _override_lines(ir) + _statement_lines(ir))
+    lines = list(_HEADER) if ir.overrides else []
+    return "\n".join(lines + _override_lines(ir) + _statement_lines(ir))
 
 
 def render(ir: SpecIR, *, include_tables: bool = True,
@@ -548,13 +549,13 @@ def render(ir: SpecIR, *, include_tables: bool = True,
     source rows the derived prose contract was reduced from; a minimisation
     error shows up here instead of staying hidden behind an equation.
     """
-    lines = list(_HEADER)
+    lines = list(_HEADER) if ir.overrides else []
     lines += _override_lines(ir)
     if include_tables:
         lines += _table_lines(ir, max_table_rows)
     lines += _fsm_lines(ir)
     lines += _statement_lines(ir)
-    if len(lines) == len(_HEADER):
+    if not lines:
         return ""
     return "\n".join(lines)
 
