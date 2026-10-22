@@ -29,6 +29,9 @@ __all__ = [
     "VcdSignal",
     "assignments",
     "base_name",
+    "changed_between",
+    "cone",
+    "hint",
     "parse_vcd",
     "trace",
 ]
@@ -62,6 +65,7 @@ class Assignment:
     statement: str = ""
     line: int = 0
     kind: str = "continuous"
+    right: str = ""
 
     def to_dict(self) -> dict:
         return {"target": self.target, "sources": list(self.sources),
@@ -92,7 +96,13 @@ class VcdSignal:
 
 @dataclass(frozen=True)
 class Finding:
-    """A localisation result: the statement behind one mismatched observation."""
+    """A localisation result: the statements that could have produced a value.
+
+    ``cone`` is the dependency cone of the mismatched signal, closest statement
+    first. Without a specification nothing in the waveform can say which of
+    them is *wrong*; what it can say is which of them read an input that
+    actually changed in the error window, and those come first.
+    """
 
     signal: str
     statement: str = ""
@@ -103,11 +113,15 @@ class Finding:
     inputs: dict = field(default_factory=dict)
     depth: int = 0
     reason: str = ""
+    cone: tuple = ()
+    changed: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         return {"signal": self.signal, "statement": self.statement, "line": self.line,
                 "time": self.time, "expected": self.expected, "actual": self.actual,
-                "inputs": dict(self.inputs), "depth": self.depth, "reason": self.reason}
+                "inputs": dict(self.inputs), "depth": self.depth, "reason": self.reason,
+                "cone": [item.to_dict() for item in self.cone],
+                "changed": list(self.changed)}
 
 
 # --- VCD ---------------------------------------------------------------------
@@ -225,44 +239,119 @@ def assignments(source: str, *, limit: int = 20000) -> tuple[Assignment, ...]:
             sources=tuple(name for name in _identifiers(str(right)) if name != target),
             statement=" ".join(str(node).split())[:240],
             line=line,
-            kind="procedural" if node.kind.name.startswith("Nonblocking") else "continuous"))
+            kind="procedural" if node.kind.name.startswith("Nonblocking") else "continuous",
+            right=" ".join(str(right).split())[:240]))
     return tuple(found)
 
 
 # --- tracing -----------------------------------------------------------------
 
+def changed_between(signals: dict[str, VcdSignal], start: int | None,
+                    end: int | None) -> tuple[str, ...]:
+    """Signals that took a new value inside ``(start, end]``.
+
+    Used to rank the cone: a statement whose inputs all held steady across the
+    error window cannot be the reason the value appeared.
+    """
+    if end is None:
+        return ()
+    low = -(1 << 62) if start is None else start
+    names = []
+    for name, signal in signals.items():
+        if any(low < stamp <= end for stamp, _ in signal.changes):
+            names.append(name)
+    return tuple(sorted(names))
+
+
+def cone(signal: str, graph: tuple[Assignment, ...] = (),
+         max_depth: int = 3) -> tuple[tuple[Assignment, int], ...]:
+    """Statements upstream of ``signal``, closest first, each with its distance.
+
+    Breadth-first so distance is honest, and deduplicated by target line: a
+    signal assigned in three branches is three statements, but a target seen at
+    a shallower depth is not repeated deeper.
+    """
+    found: list[tuple[Assignment, int]] = []
+    seen: set[tuple[str, int]] = set()
+    frontier = [(base_name(signal), 0)]
+    visited_names = {base_name(signal)}
+    while frontier:
+        name, depth = frontier.pop(0)
+        if depth >= max_depth:
+            continue
+        for item in graph:
+            if item.target != name:
+                continue
+            key = (item.target, item.line)
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append((item, depth))
+            for source in item.sources:
+                source_name = base_name(source)
+                if source_name not in visited_names:
+                    visited_names.add(source_name)
+                    frontier.append((source_name, depth + 1))
+    return tuple(found)
+
+
 def trace(signal: str, *, graph: tuple[Assignment, ...] = (),
           signals: dict[str, VcdSignal] | None = None,
           time: int | None = None, expected: str | None = None,
-          actual: str | None = None, max_depth: int = 3) -> Finding | None:
-    """Walk from a mismatched signal to the statement that owns it.
+          actual: str | None = None, max_depth: int = 3,
+          window_start: int | None = None) -> Finding | None:
+    """Build the localisation for one mismatched observation.
 
-    Depth is bounded and only followed when an input is genuinely undetermined
-    (x/z) at that time: descending into every input would turn a localisation
-    into the same wall of values this module exists to replace.
+    The cone is ranked so that statements reading an input that changed in
+    ``(window_start, time]`` come before statements whose inputs held steady.
+    Ordering only: every entry is a real driver of the signal, and none of them
+    is declared wrong here.
     """
     target = base_name(signal)
-    owners = [item for item in graph if item.target == target]
-    if not owners:
-        return Finding(signal=target, time=time, expected=expected, actual=actual,
-                       reason="no_driving_statement")
-    owner = owners[0]
     signals = signals or {}
+    changed = changed_between(signals, window_start, time)
+    upstream = cone(target, graph, max_depth=max_depth)
+    if not upstream:
+        return Finding(signal=target, time=time, expected=expected, actual=actual,
+                       changed=changed, reason="no_driving_statement")
+    owner = upstream[0][0]
     values: dict[str, str | None] = {}
     for name in owner.sources:
         found = _lookup(signals, name)
         values[name] = found.value_at(time) if found else None
-    finding = Finding(signal=target, statement=owner.statement, line=owner.line,
-                      time=time, expected=expected, actual=actual, inputs=values,
-                      depth=0, reason="driving_statement")
-    if max_depth <= 1:
-        return finding
-    for name in owner.sources:
-        found = _lookup(signals, name)
-        if found is None or not found.is_undetermined(time):
-            continue
-        deeper = trace(name, graph=graph, signals=signals, time=time,
-                       expected=None, actual=found.value_at(time), max_depth=max_depth - 1)
-        if deeper is not None and deeper.reason == "driving_statement":
-            return Finding(**{**deeper.to_dict(), "depth": deeper.depth + 1})
-    return finding
+
+    def rank(item: tuple[Assignment, int]) -> tuple[int, int]:
+        assignment, distance = item
+        touched = sum(1 for name in assignment.sources if base_name(name) in changed)
+        return (0 if touched else 1, distance)
+
+    ranked = tuple(item for item in sorted(upstream, key=rank))
+    return Finding(signal=target, statement=owner.statement, line=owner.line,
+                   time=time, expected=expected, actual=actual, inputs=values,
+                   depth=0, reason="driving_statement",
+                   cone=tuple(assignment for assignment, _ in ranked), changed=changed)
+
+
+def hint(finding: Finding | None, *, max_statements: int = 4) -> str:
+    """Render a localisation as a short block for a repair prompt.
+
+    Replaces the raw transcript. Every line names a source line in the
+    candidate, so the model looks at exactly the statements that feed the
+    mismatched signal instead of re-reading the whole file.
+    """
+    if finding is None or not finding.cone:
+        return ""
+    head = f"WAVEFORM LOCALISATION for {finding.signal}"
+    if finding.time is not None:
+        head += f" at t={finding.time}"
+    if finding.expected is not None or finding.actual is not None:
+        head += f": expected {finding.expected} actual {finding.actual}"
+    lines = [head + ". Statements that drive it, closest first:"]
+    for index, assignment in enumerate(finding.cone[:max_statements]):
+        text = f"- line {assignment.line}: {assignment.statement}"
+        if index == 0 and finding.inputs:
+            inputs = ", ".join(f"{name}={value}"
+                               for name, value in sorted(finding.inputs.items()))
+            text += f"   [{inputs}]"
+        lines.append(text)
+    return "\n".join(lines)

@@ -91,15 +91,69 @@ def test_trace_reports_no_driver_instead_of_guessing():
     assert finding is not None and finding.reason == "no_driving_statement"
 
 
-def test_trace_descends_only_into_undetermined_inputs():
-    graph = (Assignment(target="out", sources=("mid",), statement="out = mid", line=3),
-             Assignment(target="mid", sources=("sr",), statement="mid = sr[0]", line=4))
-    vcd = "$var wire 1 ! out $end\n$var wire 1 \" mid $end\n$var wire 1 # sr $end\n" \
-          "#0\n0!\nx\"\n1#\n"
-    finding = trace("out", graph=graph, signals=parse_vcd(vcd), time=0, max_depth=3)
+CHAIN_VCD = (
+    "$var wire 1 ! out $end\n"
+    "$var wire 1 \" mid $end\n"
+    "$var wire 1 # sr $end\n"
+    "#0\n0!\n0\"\n1#\n"
+    "#5\n0#\n"
+    "#10\n1!\n"
+)
+
+CHAIN_GRAPH = (
+    Assignment(target="out", sources=("mid",), statement="out = mid", line=3),
+    Assignment(target="mid", sources=("sr",), statement="mid = sr", line=4),
+)
+
+
+def test_cone_is_breadth_first_and_deduplicated_by_line():
+    from fpga_agent.waveform_trace import cone
+    graph = (
+        Assignment(target="y", sources=("m",), line=5),
+        Assignment(target="m", sources=("a", "b"), line=6),
+        Assignment(target="m", sources=("a", "b"), line=6),  # same statement seen twice
+    )
+    found = cone("y", graph, max_depth=3)
+    assert [(item.line, distance) for item, distance in found] == [(5, 0), (6, 1)]
+
+
+def test_cone_respects_the_depth_bound():
+    from fpga_agent.waveform_trace import cone
+    assert [item.line for item, _ in cone("out", CHAIN_GRAPH, max_depth=1)] == [3]
+
+
+def test_changed_window_names_only_signals_that_moved():
+    from fpga_agent.waveform_trace import changed_between
+    signals = parse_vcd(CHAIN_VCD)
+    assert changed_between(signals, None, 0) == ("mid", "out", "sr")
+    assert changed_between(signals, 0, 10) == ("out", "sr")
+    # A window after the last change contains nothing.
+    assert changed_between(signals, 10, 20) == ()
+
+
+def test_cone_puts_statements_reading_a_changed_input_first():
+    """Distance is not the only ordering: a steady input cannot explain the value."""
+    finding = trace("out", graph=CHAIN_GRAPH, signals=parse_vcd(CHAIN_VCD),
+                    time=10, expected="1", actual="0", window_start=0)
     assert finding is not None
-    assert finding.line == 4 and "sr[0]" in finding.statement
-    assert finding.depth == 1
+    assert finding.statement == "out = mid"          # closest statement
+    assert [item.line for item in finding.cone] == [4, 3]  # but mid <- sr ranks first
+
+
+def test_hint_names_lines_and_values_instead_of_dumping_the_log():
+    from fpga_agent.waveform_trace import hint
+    finding = trace("out", graph=CHAIN_GRAPH, signals=parse_vcd(CHAIN_VCD),
+                    time=0, expected="1", actual="0")
+    text = hint(finding)
+    assert "WAVEFORM LOCALISATION for out at t=0: expected 1 actual 0" in text
+    assert "line 4" in text and "line 3" in text
+    assert "mid=0" in text
+
+
+def test_hint_is_empty_without_a_finding():
+    from fpga_agent.waveform_trace import hint
+    assert hint(None) == ""
+    assert hint(trace("ghost", graph=(), signals=parse_vcd(VCD))) == ""
 
 
 @pytest.mark.skipif(not HAS_SLANG, reason="offline slang frontend not installed")
