@@ -21,7 +21,7 @@ that stays with the evidence gate in ``controller``.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 __all__ = [
     "Assignment",
@@ -31,7 +31,10 @@ __all__ = [
     "base_name",
     "changed_between",
     "cone",
+    "Observation",
     "hint",
+    "localise",
+    "parse_observations",
     "parse_vcd",
     "trace",
 ]
@@ -330,6 +333,73 @@ def trace(signal: str, *, graph: tuple[Assignment, ...] = (),
                    time=time, expected=expected, actual=actual, inputs=values,
                    depth=0, reason="driving_statement",
                    cone=tuple(assignment for assignment, _ in ranked), changed=changed)
+
+
+def render_for_diagnostics(finding: Finding | None, *, max_statements: int = 4) -> str:
+    """Alias kept explicit at call sites: this text goes into repair diagnostics."""
+    return hint(finding, max_statements=max_statements)
+
+
+# --- from a simulation transcript -------------------------------------------
+
+_OBSERVATION = re.compile(
+    r"output=(?P<signal>[A-Za-z_]\w*(?:\[[^\]]*\])?)\s+"
+    r"expected=(?P<expected>[01xXzZ]+)\s+actual=(?P<actual>[01xXzZ]+)")
+_STEP = re.compile(r"\bstep=(?P<step>\d+)")
+
+
+@dataclass(frozen=True)
+class Observation:
+    """One mismatched value as a testbench reported it."""
+
+    signal: str
+    expected: str | None = None
+    actual: str | None = None
+    step: int | None = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def parse_observations(text: str, *, limit: int = 8) -> tuple[Observation, ...]:
+    """Pull ``output=.. expected=.. actual=..`` records out of a testbench log.
+
+    The frameworks' testbenches print one line per mismatch in this shape. A log
+    that does not contain it yields nothing, which callers must read as "no
+    localisation available" and keep the previous, transcript-only behaviour.
+    """
+    found: list[Observation] = []
+    for line in (text or "").splitlines():
+        match = _OBSERVATION.search(line)
+        if not match:
+            continue
+        step = _STEP.search(line)
+        found.append(Observation(
+            signal=match.group("signal"),
+            expected=match.group("expected"),
+            actual=match.group("actual"),
+            step=int(step.group("step")) if step else None))
+        if len(found) >= limit:
+            break
+    return tuple(found)
+
+
+def localise(text: str, source: str, *, vcd: str = "", time: int | None = None,
+             window_start: int | None = None, max_depth: int = 3) -> Finding | None:
+    """Turn a testbench transcript into a localisation against ``source``.
+
+    ``time`` is the waveform timestamp of the first reported mismatch. Callers
+    that only know a testbench step must pass ``None``: a guess would attach the
+    wrong values to the wrong cycle, which is worse than a hint without values.
+    """
+    observations = parse_observations(text)
+    if not observations:
+        return None
+    first = observations[0]
+    signals = parse_vcd(vcd) if vcd else {}
+    return trace(first.signal, graph=assignments(source), signals=signals, time=time,
+                 expected=first.expected, actual=first.actual, max_depth=max_depth,
+                 window_start=window_start)
 
 
 def hint(finding: Finding | None, *, max_statements: int = 4) -> str:

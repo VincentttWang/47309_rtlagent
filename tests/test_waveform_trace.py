@@ -181,3 +181,83 @@ def test_procedural_assignment_is_attributed_to_its_line():
     )
     found = assignments(source)
     assert [(item.target, item.line, item.kind) for item in found] == [("q", 3, "procedural")]
+
+
+# --- from a testbench transcript ---------------------------------------------
+
+TRANSCRIPT = (
+    "SELFTEST_FAIL trace=0 step=0 output=out expected=1 actual=0\n"
+    "SELFTEST_FAIL trace=0 step=1 output=out expected=0 actual=1\n"
+    "SIMULATION FAILED\n"
+)
+
+
+def test_observations_are_read_from_the_testbench_lines():
+    from fpga_agent.waveform_trace import parse_observations
+    found = parse_observations(TRANSCRIPT)
+    assert [(item.signal, item.expected, item.actual, item.step) for item in found] == [
+        ("out", "1", "0", 0), ("out", "0", "1", 1)]
+
+
+def test_a_transcript_without_observations_yields_nothing():
+    from fpga_agent.waveform_trace import parse_observations
+    assert parse_observations("ERROR: [VRFC 10-4982] syntax error") == ()
+    assert parse_observations("") == ()
+
+
+def test_localise_returns_none_when_the_log_has_no_mismatch_record():
+    from fpga_agent.waveform_trace import localise
+    assert localise("compilation failed", SHIFT_SOURCE) is None
+
+
+@pytest.mark.skipif(not HAS_SLANG, reason="offline slang frontend not installed")
+def test_localise_maps_the_first_mismatch_onto_a_source_line():
+    from fpga_agent.waveform_trace import localise
+    source = (
+        "module TopModule(input logic a, output logic y);\n"
+        "  assign y = ~a;\n"
+        "endmodule\n"
+    )
+    finding = localise("SELFTEST_FAIL step=0 output=y expected=1 actual=0", source)
+    assert finding is not None
+    assert finding.line == 2 and "y = ~a" in finding.statement
+    assert finding.expected == "1" and finding.actual == "0"
+
+
+def test_localisation_is_only_computed_for_an_observed_mismatch():
+    from fpga_agent.controller import waveform_localisation
+    clean = {"stage": "compile", "diagnostics": ["ERROR: [VRFC 10-4982] syntax error"]}
+    assert waveform_localisation(clean, SHIFT_SOURCE) == ""
+    assert waveform_localisation({}, SHIFT_SOURCE) == ""
+    assert waveform_localisation({"diagnostics": ["output=y expected=1 actual=0"]}, "") == ""
+
+
+def test_localisation_reaches_the_repair_prompt_as_its_own_section():
+    from fpga_agent.controller import RepairRequest
+    from fpga_agent.repair import _build_repair_prompt
+    from fpga_agent.verilog_eval import PublicRTLTask
+
+    task = PublicRTLTask("t", "Implement TopModule(input a, output y). Set y equal to a.")
+    request = RepairRequest(
+        task=task, round_index=0, candidate=SHIFT_SOURCE,
+        failure={"stage": "simulate", "category": "functional_mismatch",
+                 "diagnostics": ["output=y expected=1 actual=0"],
+                 "waveform_localisation": "WAVEFORM LOCALISATION for y at t=None..."},
+        static_issues=[], knowledge=[])
+    prompt = _build_repair_prompt(request)
+    assert "WAVEFORM LOCALISATION" in prompt
+    assert "search space, not a verdict" in prompt
+
+
+def test_repair_prompt_is_unchanged_without_localisation():
+    from fpga_agent.controller import RepairRequest
+    from fpga_agent.repair import _build_repair_prompt
+    from fpga_agent.verilog_eval import PublicRTLTask
+
+    task = PublicRTLTask("t", "Implement TopModule(input a, output y). Set y equal to a.")
+    request = RepairRequest(
+        task=task, round_index=0, candidate=SHIFT_SOURCE,
+        failure={"stage": "simulate", "category": "functional_mismatch",
+                 "diagnostics": ["output=y expected=1 actual=0"]},
+        static_issues=[], knowledge=[])
+    assert "WAVEFORM LOCALISATION" not in _build_repair_prompt(request)

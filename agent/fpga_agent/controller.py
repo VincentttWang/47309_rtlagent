@@ -144,6 +144,25 @@ def advisory_repair_default() -> bool:
     return os.environ.get("FPGA_ADVISORY_REPAIR", "0") == "1"
 
 
+def waveform_localisation(failure: dict, source: str) -> str:
+    """Name the statements that drive the mismatched signal, when that is cheap.
+
+    Only runs when the failure text names an observed mismatch, so compile and
+    elaboration failures pay nothing. Returns an empty string — never a
+    placeholder — when the transcript has no ``output=.. expected=.. actual=..``
+    record or when the offline frontend is unavailable; callers keep their
+    previous, transcript-only prompt in that case.
+    """
+    text = "\n".join(str(line) for line in (failure or {}).get("diagnostics") or ())
+    if "output=" not in text or not source:
+        return ""
+    from fpga_agent.waveform_trace import hint, localise
+    try:
+        return hint(localise(text, source))
+    except Exception:  # localisation must never cost a repair round
+        return ""
+
+
 def _public_behavior_signature(failure: dict) -> tuple[str, ...]:
     """Identify an executed public assertion, ignoring a changed DUT value."""
     if failure.get("category") != "functional_mismatch":
@@ -911,6 +930,13 @@ def run_controller(
                     if repeated_functional_plateau
                     else None
                 )
+                localisation = waveform_localisation(retry_failure, retry_source)
+                if localisation:
+                    # Additive section in the prompt, not a rewrite of the
+                    # diagnostics: the failure signature and deduplication keep
+                    # comparing exactly what the simulator said.
+                    retry_failure = dict(retry_failure, waveform_localisation=localisation)
+                    attempt["waveform_localisation"] = localisation
                 repaired = repair_provider.repair(
                     RepairRequest(
                         task=task,

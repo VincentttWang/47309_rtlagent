@@ -929,6 +929,14 @@ def _build_repair_prompt(
     if request.failure.get("supplementary_lint"):
         sections.append("ADVISORY VIVADO LINT FOR THIS SAME CANDIDATE:\n"
             + "\n".join(f"- {line}" for line in request.failure["supplementary_lint"]))
+    if request.failure.get("waveform_localisation"):
+        sections.append(
+            "WAVEFORM LOCALISATION (statements that drive the mismatched signal):\n"
+            + str(request.failure["waveform_localisation"])
+            + "\nThis is a search space, not a verdict: at least one of these lines is "
+              "causal, the others may be correct. Check each statement's own inputs "
+              "before changing it, and keep unrelated behavior intact."
+        )
     if request.public_counterexamples:
         sections.append(
             "EXECUTED PUBLIC REGRESSION PROBES FROM PREVIOUS CANDIDATES:\n"
