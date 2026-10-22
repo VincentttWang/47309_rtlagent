@@ -86,8 +86,14 @@ def solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
             result.reason = "passed"
             return result
 
-        if sim.kind in {"compile_error", "sim_error", "timeout"}:
+        if sim.kind == "compile_error":
             diagnosis = f"stage={sim.kind}\n" + sim.log[-2000:]
+        elif sim.kind in {"sim_error", "timeout"}:
+            # The testbench ran but printed neither a mismatch nor a pass. That
+            # is a broken test, not an observation about the design: repairing
+            # the module on it would be editing something nobody faulted.
+            result.reason = "testbench_inconclusive"
+            return result
         else:
             first = sim.mismatches[0]
             diagnosis = (f"testbench mismatch at t={first.get('time')} on "
