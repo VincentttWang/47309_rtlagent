@@ -23,6 +23,9 @@ Derive the expected behavior from the specification, not from the assertion.
 Check stimulus history, initialization assumptions, controls, clock edge,
 pre/post-edge sampling, nonblocking-assignment settling and check phase.
 Unspecified initialization, race conditions or missing history mean unknown.
+For vectors, numeric assignment of 1 means the integer value 1, not all bits
+set. Replication requires explicit per-bit/all-bits evidence. Respect sized
+literals, whole-vector values and the current public width independently.
 An observed X/Z is not itself an unknown public requirement. If the public
 specification explicitly establishes a known value at that phase, an actually
 observed X/Z may be an RTL defect. Otherwise do not invent initialization.
@@ -59,7 +62,15 @@ is unknown unless the public specification establishes it through this history.
 Return JSON {"status":"determined|unknown",
 "expected":0,"evidence_ids":["supporting public span id"],
 "unresolved":[],"explanation":"why this value holds at this point"}.
-expected is an unsigned integer or explicit sized literal fitting output width.
+For expected prefer {"encoding":"whole_value","value":integer} for the numeric
+value of the COMPLETE output, or {"encoding":"bit_fill","value":0|1} for an
+explicit same-bit assignment to EVERY output bit. The framework expands bit_fill
+at the current width; do not calculate the mask yourself. Other derived answers
+may use an unsigned integer or explicit sized literal fitting output width.
+Whole-vector numeric 1 is distinct from replicating a one-bit value to every
+bit. Only explicit per-bit/all-bits wording or replication syntax establishes
+replication; a bank of flip-flops alone does not. Use current reset/load values,
+not conventional family defaults. Do not fill unspecified history or priority.
 Unknown mapping, initialization, timing or unsupported premises mean unknown;
 list ONLY unresolved premises in unresolved, not already-established public facts.
 Select supporting evidence_ids from evidence_spans in the question. Their exact
@@ -104,12 +115,13 @@ def _validate_bound(payload, packet, prompt, diagnostics=None):
         quote=canonical_public_quote(payload.get('spec_quote'),prompt)
         if quote is None:return reject('quote_not_bound_to_public_source')
         quotes = [quote]
-    from fpga_agent.test_scenarios import bit_pattern
+    from fpga_agent.test_scenarios import bit_pattern,decode_value_representation
     raw=payload.get('expected')
     if type(raw) is int and raw<0:return reject('expected_value_out_of_range')
     canonical=_scalar_key(raw) if isinstance(raw,str) else None
     if canonical is not None and canonical.isdigit():raw=int(canonical)
-    expected=bit_pattern(raw,packet['width'])
+    expected=(decode_value_representation(raw,packet['width']) if isinstance(raw,dict)
+              else bit_pattern(raw,packet['width']))
     if expected is None:return reject('expected_value_invalid')
     from fpga_agent.public_numeric_evidence import priority_witness_expected
     constrained=priority_witness_expected(prompt,packet)
@@ -125,7 +137,8 @@ def _validate_bound(payload, packet, prompt, diagnostics=None):
         failure_quote=packet['failure_quote'],check_phase=json.dumps(packet['history'][-1],sort_keys=True),
         test_quote='framework_bound_witness:'+packet['witness_id'],
         stimulus=json.dumps(packet['history'],sort_keys=True),explanation=payload['explanation'],
-        witness_id=packet['witness_id'],binding_source='exact_framework_history_and_executed_log')
+        witness_id=packet['witness_id'],binding_source='exact_framework_history_and_executed_log',
+        value_representation=raw if isinstance(raw,dict) else {'encoding':'legacy_bit_pattern','value':raw})
 
 
 class CounterexampleReviewBudget:

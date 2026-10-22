@@ -30,6 +30,8 @@ def event_row(row,contract):
         event=dict(clock_edge=contract.clock_edge)
         if 'reset' in row['signals']:event.update(reset_style=contract.reset_style,reset_polarity=contract.reset_polarity)
         row['parameters']['event']=event
+    if 'reset_value' in row['parameters']:
+        row['parameters']['reset_value']=dict(encoding='whole_value',value=row['parameters']['reset_value'])
     return row
 
 
@@ -110,11 +112,11 @@ def test_wide_reset_values_keep_full_range_and_exact_runtime_validation(width):
             for value in node:check_bounds(value)
     check_bounds(schema)
     # Full-width constants must remain representable, not silently clipped.
-    row['parameters']['reset_value']=(1 << width)-1
+    row['parameters']['reset_value']=dict(encoding='whole_value',value=(1 << width)-1)
     jsonschema.validate(payload(prompt,c,row),schema)
     validate_relation(row,prompt,c)
     for invalid in [-1, 1 << width, True, '0']:
-        row['parameters']['reset_value']=invalid
+        row['parameters']['reset_value']=dict(encoding='whole_value',value=invalid)
         with pytest.raises(ValueError):validate_relation(row,prompt,c)
 
 

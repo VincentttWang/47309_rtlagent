@@ -29,19 +29,35 @@ def vector_schema(contract):
     data=[p for p in inputs if p.name not in contract.clock_ports+contract.reset_ports]
     n=outputs[0].width;words=[p for p in data if p.width==n]
     forms=[]
+    forms.append('For reset_value in the vector relations below, use an explicit value representation: '
+        '{encoding:"whole_value",value:integer} for a numeric value of the complete output, or '
+        '{encoding:"bit_fill",value:0|1} when the specification assigns the same bit to every output bit. '
+        'Do not calculate a replicated mask yourself or substitute the number of bits as the value. '
+        'The framework expands bit_fill using the current public output width. '
+        'Choosing an encoding still requires public semantic evidence; it is not inferred from a family name. '
+        'Include the excerpt specifying the reset DATA VALUE in this entry\'s quotes, not just the reset event/polarity. '
+        'Do not replace a stated value with a conventional zero reset; if the value is unresolved, abstain.')
     controls=[p for p in data if p not in words]
     if words and controls:
         forms += [
             'vector_modes: signals={clock:clock_name,output:output_name,load:load_control,data:word_input,selector:mode_control}; '
             'parameters={event:{clock_edge:"posedge|negedge"},priority:["load","update"],load_active:0|1,modes:[{code:integer,operation:"hold|rotate_left|rotate_right|logical_left|logical_right|arithmetic_right",distance:integer}]}. '
             'Include ALL selector codes once. hold distance=0; other distances positive. '
+            'Directions refer to packed numeric significance: left moves bits toward MORE significant positions; '
+            'right moves toward LESS significant positions, independently of ascending/descending physical index labels. '
+            'Rotation wraps outgoing bits; logical shifts insert zero; arithmetic_right copies the old most significant bit. '
             'Omit load/data/load_active together when no load exists; omit selector for one unconditional code=0 mode. '
-            'Optional load_expression is a bounded value expression over the actual public data port only, '
-            'evaluated at output width. Omit it only for unmodified data loading; do not assume textbook loading.',
+            'With load, load_expression is REQUIRED: a bounded value expression over the actual public data port only, '
+            'evaluated at output width. Write the data port itself for unchanged loading; never omit a changed expression. '
+            'Loading is a separate priority branch, NOT an operation in modes: when the load control equals load_active, '
+            'the next word is load_expression. modes describes ONLY the remaining update branch. '
+            'Conditional replacement with otherwise HOLD is representable without a selector: one code=0 hold mode, distance=0. '
+            'If loading behavior is unresolved, abstain on this relation instead of inserting textbook loading.',
             'cell_update: signals={clock:clock_name,output:output_name,load:load_control,data:word_input}; '
             'parameters={event:{clock_edge:"posedge|negedge"},priority:["load","update"],load_active:0|1,table:[8 output bits for 000..111],boundary:"zero|one|wrap"}. '
             'Table input order is greater-significance neighbor, center, lesser-significance neighbor. '
-            'Bind diagram orientation from the public text, never infer from a rule number.'
+            'Bind diagram orientation from the public text, never infer from a rule number. '
+            'With load, load_expression is REQUIRED, including the bare data port for unchanged loading.'
         ]
         if any(p not in words and p.width>=1 and n%p.width==0 for p in data):
             forms.append('enabled_slices: signals={clock:clock_name,data:word_input,enable:lane_control,output:output_name}; '
@@ -55,18 +71,18 @@ def vector_schema(contract):
     if words and len(inputs)>=3:
         forms.append('sticky_event: signals={clock:clock_name,reset:reset_name,data:word_input,output:output_name}; '
             'parameters={event:{clock_edge:"posedge|negedge",reset_style:"synchronous|asynchronous",reset_polarity:"active_high|active_low"},'
-            'priority:["reset","update"],reset_value:integer,from:0|1,to:0|1,history_reset:"sample|zero|one|preserve|unspecified"}. '
+            'priority:["reset","update"],reset_value:value_representation,from:0|1,to:0|1,history_reset:"sample|zero|one|preserve|unspecified"}. '
             'from is the PREVIOUS sampled INPUT bit level; to is the CURRENT sampled INPUT bit level, not the stored flag value. '
             'Accumulate per-bit sampled transitions until reset. Output reset does NOT imply input-history reset. '
             'Unspecified history IS representable: use unspecified, the executor omits unknown expectations.')
     if not words and len(inputs)<=2:
         forms.append('galois_feedback: signals={clock:clock_name,reset:reset_name,output:output_name}; '
             'parameters={event:{clock_edge:"posedge|negedge",reset_style:"synchronous|asynchronous",reset_polarity:"active_high|active_low"},'
-            'priority:["reset","update"],reset_value:integer,direction:"left|right",taps:[physical destination indices]}. '
+            'priority:["reset","update"],reset_value:value_representation,direction:"left|right",taps:[physical destination indices]}. '
             'Zero-fill shift then XOR the OLD shifted-out endpoint into these destinations. Not Fibonacci feedback. '
             'Translate public one-based tap labels only if their convention is established.')
     if not forms:return ''
-    return ('Extract ONE complete {kind,signals,parameters,quotes} from these vector forms when applicable. '
+    return ('VECTOR RELATIONS ONLY: Extract ONE complete {kind,signals,parameters,quotes} from these vector forms when applicable. '
         'The role names clock/reset/output and all required parameters MUST occur INSIDE the entry, '
         'not only in prose/requirements. Every interface port must be accounted for. '
         'Do not claim extracted with behavior_relations:[].\n'+'\n'.join(forms)+'\n'
@@ -81,11 +97,13 @@ def vector_schema(contract):
         'For optional reset add signals.reset and parameters.reset_value and insert "reset" into priority in the publicly specified order. '
         'For optional scalar enable add signals.enable and parameters.enable_value; inactive means HOLD for updates, not load/reset. '
         'priority lists all present reset/load branches followed by update, in stated order; never guess a conflict priority. '
-        'Every sequential entry must explicitly include parameters.event={clock_edge:"posedge|negedge",'
+        'For the vector kinds listed in THIS section only, every sequential entry must include parameters.event={clock_edge:"posedge|negedge",'
         'reset_style:"synchronous|asynchronous",reset_polarity:"active_high|active_low"}, omitting reset fields only when there is no reset. '
         'Extract these from the public event/reset clauses; never invent a default edge or polarity. '
         'Public clock edge and reset style/polarity must be established. Unknown initial state is not zero. '
-        'The reader describes behavior, not tests or RTL. Missing/ambiguous prerequisites mean uncertain or not_representable, not guesses.\n')
+        'These vector field rules do not apply to counter, state_machine or other independently defined kinds. '
+        'The reader describes behavior, not tests or RTL. Missing/ambiguous prerequisites mean uncertain or not_representable, not guesses. '
+        'END VECTOR RELATIONS.\n')
 
 
 def _indices(port):

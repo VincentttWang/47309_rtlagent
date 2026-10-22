@@ -148,12 +148,18 @@ def prefer_candidate(new: CandidateRecord, old: CandidateRecord) -> tuple[bool, 
         return new.passed, "completed_public_verification"
     same_suite = bool(new.verification_key and new.verification_key == old.verification_key)
     same_structure = bool(new.structural_key and new.structural_key == old.structural_key)
-    if (same_structure and same_suite and new.width_diagnostic_complete and old.width_diagnostic_complete
+    old_pass, old_fail = set(old.witness_passed), set(old.witness_failed)
+    new_pass, new_fail = set(new.witness_passed), set(new.witness_failed)
+    retained_observed = old_pass <= new_pass and old_fail <= new_pass | new_fail
+    no_new_failure = new_fail <= old_fail
+    if (same_structure and new.width_diagnostic_complete and old.width_diagnostic_complete
             and old.confirmed_dut_hazards and not new.confirmed_dut_hazards
             and new.structural_rank >= old.structural_rank
-            and set(old.witness_passed + old.witness_failed) <= set(new.witness_passed)):
+            and retained_observed and no_new_failure):
         return True, 'same_tools_confirmed_width_hazards_resolved_no_known_regression'
     if same_structure and new.structural_rank != old.structural_rank:
+        if new.structural_rank > old.structural_rank and not (retained_observed and no_new_failure):
+            return False, 'structural_progress_does_not_retain_known_functional_evidence'
         return new.structural_rank > old.structural_rank, "comparable_dut_structure_only"
     if same_structure and new.structural_rank >= 3 and old.structural_rank >= 3:
         old_pass, old_fail = set(old.witness_passed), set(old.witness_failed)

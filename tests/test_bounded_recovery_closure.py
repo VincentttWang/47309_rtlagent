@@ -82,6 +82,9 @@ def test_empty_claim_gets_one_local_patch_without_regenerating_routing(tmp_path)
         run_dir=tmp_path,timeout_seconds=60,recovery_budget=RecoveryBudget(900,lambda:900))
     assert len(calls)==2
     assert calls[1]['timeout_seconds']<=45
+    assert 'Complete routing fields first' not in calls[1]['messages'][0]['content']
+    assert 'repair only the requested fields' in calls[1]['messages'][0]['content']
+    assert 'PUBLIC INTERFACE FACTS' in calls[1]['messages'][1]['content']
     assert json.loads((tmp_path/'reading_behavior_relations.json').read_text())['relations']
     patch=calls[1]['response_format']['json_schema']['schema']['properties']
     assert set(patch)=={'relation_assessment','behavior_relations'}
@@ -130,3 +133,49 @@ def test_loaded_value_transform_cannot_read_dut_state_or_execute_code(expression
     prompt,contract,row=fixture('vector_modes')
     row['parameters']['load_expression']=expression
     with pytest.raises(ValueError):validate_relation(row,prompt,contract)
+
+
+@pytest.mark.parametrize('kind',['vector_modes','cell_update'])
+def test_reader_must_state_loading_expression_even_for_plain_data(kind):
+    from fpga_agent.reading_schema import _parameters
+    from fpga_agent.public_relations import reading_relations
+    prompt,contract,row=fixture(kind)
+    schema=_parameters(kind,row['signals'],contract)
+    parameters=dict(row['parameters'],event={'clock_edge':'posedge'})
+    jsonschema.validate(parameters,schema)
+    del parameters['load_expression']
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(parameters,schema)
+    incomplete=copy.deepcopy(row);del incomplete['parameters']['load_expression']
+    packet=reading_relations({'behavior_relations':[incomplete]},prompt,contract)
+    assert not packet['relations'] and 'no default data formula' in packet['rejected'][0]
+
+
+@pytest.mark.parametrize('abstain',[False,True])
+def test_truncated_relationship_member_recovers_without_overruling_abstention(tmp_path,abstain):
+    from fpga_agent.read_router import route_public_reading
+    from fpga_agent.reasoning import decide_initial_reasoning
+    from fpga_agent.generation import GenerationConfig
+    from test_reading_schema import payload
+    prompt,contract,row=fixture('sticky_event')
+    core=payload(prompt,contract)
+    core.pop('behavior_relations');core.pop('relation_assessment')
+    if abstain:
+        core['relation_assessment']=dict(status='uncertain',quotes=[prompt],reason='event meaning unresolved')
+        text=json.dumps(core)[:-1]+',"behavior_relations":[{"kind":"sticky_'
+    else:
+        text=json.dumps(core)[:-1]+',"relation_assessment":{"status":"extr'
+    calls=[]
+    def generate(**kwargs):
+        calls.append(kwargs)
+        if len(calls)==1:return GenerationResponse(text,'local',0,'timeout')
+        response=dict(relation_assessment=dict(status='extracted',quotes=[prompt],reason='complete public relation'),
+                      behavior_relations=[row])
+        return GenerationResponse(json.dumps(response),'local',0,'stop')
+    route_public_reading(prompt=prompt,contract=contract,decision=decide_initial_reasoning(prompt,mode='adaptive',threshold=2),
+        card_supported=False,client=SimpleNamespace(generate=generate),config=GenerationConfig('local'),
+        run_dir=tmp_path,timeout_seconds=60,recovery_budget=RecoveryBudget(900,lambda:900))
+    assert len(calls)==(1 if abstain else 2)
+    packet=json.loads((tmp_path/'reading_behavior_relations.json').read_text())
+    assert bool(packet['relations']) is (not abstain)
+    if not abstain:assert calls[1]['timeout_seconds']<=45

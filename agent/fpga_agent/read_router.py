@@ -44,8 +44,8 @@ when present, not just one task label. Do not invent internal signal names,
 expected test values or priorities. Requirements are short prose, not equations.
 The supported behavior_relations schemas MAY contain public-output expressions;
 these describe the specification, not an RTL implementation or testbench.
-Complete routing fields first; keep
-requirements short enough to finish within the same response budget.
+Complete routing fields first, then the executable behavior relations. Put the
+short requirements summary afterwards so it cannot crowd out the relations.
 When interface declarations conflict with functional prose, also return optional
 "interface_conflicts":[{"port":"exact declared port","declared_direction":"input",
 "proposed_direction":"output","behavior_quote":"exact conflicting public clause",
@@ -106,6 +106,26 @@ def routing_prompt(contract):
     base+='extracted means at least one COMPLETE entry including its OWN quotes list, not a free-form explanation. '
     base+='If behavior_relations is empty, relation_assessment.status MUST NOT be extracted. '
     base+='Schemas are representation capabilities, not evidence that this task has that behavior.\n'
+    return base+relation_capabilities(contract)+(
+        '\nEach entry MUST be {kind,signals,quotes:[1..4 exact public excerpts],parameters}. '
+        'Select evidence before the parameter values it supports. Quotes establish provenance only, not semantic correctness. '
+        'Finish core routing first; report limits rather than truncate.')
+
+
+def relation_patch_prompt(contract,fields):
+    """Reuse capabilities without contradictory full-routing instructions."""
+    return ('Interpret the CURRENT whole public specification and repair only the requested fields: '
+        +json.dumps(fields)+'. Return exactly those JSON members; no routing decision, requirement summary, RTL or testbench. '
+        'For behavior_relations, choose the supporting source excerpts before assigning concrete parameters. '
+        'Do not inherit reset values, load expressions, direction or priority from a familiar family. '
+        'Return relation_assessment with status extracted only with a complete supported relationship; '
+        'otherwise use uncertain/not_representable and explain the missing premise. '
+        'Use public role bindings, ranges and event evidence; unsupported relationships remain unknown. '
+        'Schema validity and copied evidence do not prove semantics.\n'+relation_capabilities(contract))
+
+
+def relation_capabilities(contract):
+    """Single capability catalogue for initial reading and local recovery."""
     ports=list(contract.ports);inputs=[p for p in ports if p.direction=='input'];outputs=[p for p in ports if p.direction=='output']
     data=[p for p in inputs if p.name not in contract.clock_ports+contract.reset_ports]
     event=(len(contract.clock_ports)==len(contract.reset_ports)==1
@@ -134,11 +154,12 @@ def routing_prompt(contract):
             or (event and sum(p.width for p in data)<=4)):
         schemas.append('state_machine (2..16 states, no datapath counter): signals={state:external_current_state_input} OR {clock:clock_name,reset:reset_name}; parameters={states:{label:{code:public_integer_for_external_state_only,outputs:{output:integer}}},transitions:[{from:label,to:label,when:{input:integer},outputs:{output:integer}}],next_outputs:{output:null_for_vector_or_declared_state_bit},reset_state:label_for_stored_state_only}. Omit inapplicable fields. Conditions are partial input assignments, not priority. Do not invent reset, codes, missing transitions or output values. Partial observable outputs are allowed. Input domains come from the interface.')
     if event and len(outputs)==1 and (not data or (len(data)==1 and data[0].width==1)):
-        schemas.append('counter (unit-step bounded wrap, not a pulse/window): signals={clock:clock_name,reset:reset_name,output:counter_output,enable:optional_enable_input}; parameters={lower:integer,upper:integer,step:1_or_minus1,reset_value:integer,enable_value:0_or_1_if_enabled,reset_priority:"reset"_if_enabled}. Omit both enable parameters when no enable. All bounds/reset/hold behavior require public evidence.')
+        schemas.append('counter (unit-step bounded wrap, not a pulse/window): signals={clock:clock_name,reset:reset_name,output:counter_output,enable:optional_enable_input}; parameters={lower:integer,upper:integer,step:1_or_minus1,reset_value:integer,enable_value:0_or_1_if_enabled,reset_priority:"reset"_if_enabled}. Omit both enable parameters when no enable. '
+            'Counter event timing comes from the established public contract: do NOT add an event member or vector priority/modes fields. '
+            'reset_value is the counter integer, not the vector bit_fill representation. All bounds/reset/hold behavior require public evidence.')
     if event and len(outputs)==1 and outputs[0].width==1 and len(data) in (1,2) and all(p.width==1 for p in data):
         schemas.append('sequence_match: signals={clock,reset,sample,output}; parameters={pattern:"binary word",overlap:true_or_false,timing:"mealy|moore"}. window_count: signals={clock,reset,sample,start,output}; parameters={length:integer,count:integer,value:0_or_1,repeat:true,start_once:true}, ONLY non-overlapping count windows after a one-time start, not reset-triggered pulse counting.')
-    base+='\n'.join(schemas) if schemas else 'No listed schema can currently represent this interface; report not_representable with public evidence.'
-    return base+'\nEach entry MUST be {kind,signals,parameters,quotes:[1..4 exact public excerpts]}. Quotes establish provenance only, not semantic correctness. Finish core routing first; report limits rather than truncate.'
+    return '\n'.join(schemas) if schemas else 'No listed schema can currently represent this interface; report not_representable with public evidence.'
 
 
 def relation_entry_report(reading, prompt, packet, inventory):
@@ -228,7 +249,7 @@ def normalize_reading_outputs(value):
 
 
 def parse_reading_payload(text):
-    """Keep a complete core when ONLY the last optional relation is truncated.
+    """Keep complete fields when a later optional member is truncated.
 
     No missing routing value, quote or proposal is reconstructed. A broken
     required member still takes the established bounded recovery path.
@@ -248,10 +269,20 @@ def parse_reading_payload(text):
         offset=space(end)
         if offset>=len(text) or text[offset]!=':':raise ValueError('missing member value')
         offset=space(offset+1)
-        if key=='behavior_relations' and {'route','behavior','outputs','uncertainties','reason'}<=set(core):
-            return core,['incomplete optional relation tail omitted; complete core retained']
-        value,end=decoder.raw_decode(text,offset);core[key]=value;offset=space(end)
-        if offset>=len(text) or text[offset]!=',':raise ValueError('incomplete core reading')
+        optional=key in {'behavior_relations','relation_assessment','requirements','interface_conflicts'}
+        complete={'route','behavior','outputs','uncertainties','reason'}<=set(core)
+        try:value,end=decoder.raw_decode(text,offset)
+        except ValueError:
+            if optional and complete:
+                return core,['incomplete optional relation tail omitted; complete core retained',
+                             'truncated_optional_member:'+key]
+            raise
+        core[key]=value;offset=space(end)
+        if offset>=len(text) or text[offset]!=',':
+            if optional and complete:
+                return core,['incomplete optional relation tail omitted; complete core retained',
+                             'truncated_optional_member:'+key]
+            raise ValueError('incomplete core reading')
         offset+=1
 
 
@@ -430,10 +461,15 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
             patch_fields=[]
             if errors and set(errors)=={'output evidence is not an exact public quote'}:
                 patch_fields.append('outputs')
-            recover_relations=(isinstance(reading,dict) and isinstance(reading.get('relation_assessment'),dict)
-                               and reading['relation_assessment'].get('status')=='extracted'
-                               and (bool(packet['rejected']) or
-                                    recovery_budget is not None and not packet['relations']))
+            assessment=(reading.get('relation_assessment') or {}) if isinstance(reading,dict) else {}
+            status=assessment.get('status') if isinstance(assessment,dict) else None
+            incomplete_relation=(response.finish_reason in {'timeout','length'} and any(
+                note in {'truncated_optional_member:relation_assessment','truncated_optional_member:behavior_relations'}
+                for note in optional_notes))
+            recover_relations=(isinstance(reading,dict) and (
+                status=='extracted' and (bool(packet['rejected']) or recovery_budget is not None and not packet['relations'])
+                or recovery_budget is not None and incomplete_relation and not packet['relations']
+                and status not in {'uncertain','no_supported_relation','not_representable'}))
             # An absent relationship is not an encoding error. Do not turn a
             # field repair into another whole-behavior generation request.
             if (isinstance(reading, dict) and not packet['relations']
@@ -456,9 +492,11 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
                     def repair_fields(seconds):
                         return _reading_generate(client,
                     model=config.model,
-                    messages=[{"role": "system", "content": system_prompt},
+                    messages=[{"role": "system", "content": relation_patch_prompt(contract,patch_fields)},
                               {"role": "user", "content": "PUBLIC SPECIFICATION:\n" + prompt
                                + "\nPUBLIC OUTPUT NAMES:\n" + json.dumps([p.name for p in contract.ports if p.direction == "output"])
+                               + "\nPUBLIC INTERFACE FACTS:\n" + json.dumps([dict(name=p.name,direction=p.direction,width=p.width,
+                                    packed_range=p.packed_range) for p in contract.ports])
                                + "\nPROGRAM CHECK INVENTORY:\n" + json.dumps(inventory)
                                + "\nPREVIOUS FIELDS:\n" + json.dumps({k:reading.get(k) for k in patch_fields})
                                + "\nREADING FORMAT/EVIDENCE ERRORS (field-local):\n" + json.dumps(errors+relation_errors)

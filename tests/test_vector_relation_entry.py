@@ -43,6 +43,8 @@ def fixture(kind='vector_modes', width=8, suffix='', ascending=False):
     elif kind=='cell_update':
         s.update(load='write'+suffix,data='payload'+suffix)
         p=dict(priority=['load','update'],load_active=0,table=[0,1,1,1,1,0,0,0],boundary='wrap')
+    if 'load' in s:
+        p['load_expression']=s['data']
     widths={'clock':1,'reset':1,'load':1,'selector':2,'enable':2,'data':width,'output':(4 if kind=='priority_encode' else width)}
     decl=[]
     for role,name in s.items():
@@ -248,6 +250,8 @@ def reader_case(kind,variant=False):
         for i,(role,name) in enumerate(list(row['signals'].items())):
             renamed='port_'+str(i)
             prompt=prompt.replace(name,renamed);row['signals'][role]=renamed
+            if 'load_expression' in row['parameters']:
+                row['parameters']['load_expression']=row['parameters']['load_expression'].replace(name,renamed)
     return prompt,row
 
 

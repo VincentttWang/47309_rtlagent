@@ -30,10 +30,24 @@ def _integer(value, low, high):
     return type(value) is int and low <= value <= high
 
 
+def _numeric_parameters(parameters,signals,contract):
+    literal=parameters.get('reset_value')
+    if not isinstance(literal,dict):return parameters,None
+    name=signals.get('output')
+    port=next((p for p in contract.ports if p.name==name and p.direction=='output' and p.width_known),None)
+    if port is None:raise ValueError('numeric value representation lacks a public output width')
+    from fpga_agent.test_scenarios import decode_value_representation
+    resolved=decode_value_representation(literal,port.width)
+    if resolved is None:raise ValueError('invalid numeric value encoding or operand')
+    return dict(parameters,reset_value=resolved),dict(field='reset_value',output=name,width=port.width,
+        encoding=literal['encoding'],operand=literal['value'],resolved_value=resolved,semantic_correctness='not_proven')
+
+
 def validate_relation(row, prompt, contract):
     if not isinstance(row, dict):raise ValueError('relation is not an object')
     kind,signals,parameters,quotes=(row.get(k) for k in ('kind','signals','parameters','quotes'))
     if not isinstance(signals,dict) or not isinstance(parameters,dict):raise ValueError('missing typed roles/parameters')
+    parameters,_=_numeric_parameters(parameters,signals,contract)
     if not isinstance(quotes,(tuple,list)) or not 1<=len(quotes)<=4:raise ValueError('one to four public excerpts required')
     quotes=tuple(canonical_public_quote(q,prompt) for q in quotes)
     if any(q is None or len(q)>1600 for q in quotes):raise ValueError('evidence is not a bounded public excerpt')
@@ -111,17 +125,25 @@ def validate_relation(row, prompt, contract):
 
 def reading_relations(reading, prompt, contract):
     rows=reading.get('behavior_relations',[]) if isinstance(reading,dict) else []
-    accepted,rejected=[],[]
+    accepted,rejected,encodings=[],[],[]
     if not isinstance(rows,list):rows=[];rejected.append('optional relations must be a list')
     for i,row in enumerate(rows[:3]):
         try:
+            if isinstance(row,dict) and isinstance((row.get('parameters') or {}).get('reset_value'),dict):
+                parameters,encoding=_numeric_parameters(row['parameters'],row.get('signals') or {},contract)
+                row=dict(row,parameters=parameters)
+                encodings.append(dict(relation=i,**encoding))
+            if (isinstance(row,dict) and row.get('kind') in {'vector_modes','cell_update'}
+                    and 'load' in (row.get('signals') or {})
+                    and 'load_expression' not in (row.get('parameters') or {})):
+                raise ValueError('reading load relation requires an explicit load_expression; no default data formula')
             relation=validate_relation(row,prompt,contract)
             if relation not in accepted:accepted.append(relation)
         except (ValueError,TypeError,KeyError) as error:
             rejected.append(f'relation {i}: {error}')
     if len(rows)>3:rejected.append('additional optional relations omitted by bounded extraction')
     return {'prompt_sha256':hashlib.sha256(prompt.encode()).hexdigest(),
-            'relations':[r.to_dict() for r in accepted],'rejected':rejected,
+            'relations':[r.to_dict() for r in accepted],'rejected':rejected,'value_encodings':encodings,
             'semantic_correctness':'not_proven','affects_route':False,'repair_authorized':False}
 
 

@@ -158,6 +158,16 @@ def bind_scenario_evidence(value, catalog):
     return value
 
 
+def decode_value_representation(value,width):
+    """Decode an explicit value unit, without interpreting natural language."""
+    if (not isinstance(value,dict) or set(value)!={'encoding','value'}
+            or type(width) is not int or not 1<=width<=4096 or type(value['value']) is not int):return None
+    operand=value['value']
+    if value['encoding']=='whole_value' and 0<=operand<1<<width:return operand
+    if value['encoding']=='bit_fill' and operand in (0,1):return ((1<<width)-1)*operand
+    return None
+
+
 def bit_pattern(value,width):
     """Encode a public port value without truncation, eval, or behavior inference."""
     if type(value) is int:

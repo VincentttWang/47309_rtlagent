@@ -40,14 +40,14 @@ def execution_errors(rows, task):
 
 def repair_execution_relations(*, rows, errors, task, client, model, directory, budget, seed=None):
     from fpga_agent.design_contract import extract_design_contract
-    from fpga_agent.read_router import routing_prompt
+    from fpga_agent.read_router import relation_patch_prompt
     from fpga_agent.reading_schema import reading_response_format,public_evidence_catalog,expand_evidence_references
     from fpga_agent.public_relations import reading_relations
     directory.mkdir(parents=True,exist_ok=True)
     bad={e['index'] for e in errors}
     retained=[row for i,row in enumerate(rows) if i not in bad]
     contract=extract_design_contract(task.prompt,design_top=task.design_top)
-    system=routing_prompt(contract)
+    system=relation_patch_prompt(contract,['relation_assessment','behavior_relations'])
     schema=reading_response_format(contract,system,public_prompt=task.prompt)['json_schema']['schema']
     fields=['relation_assessment','behavior_relations']
     patch=dict(type='object',properties={k:schema['properties'][k] for k in fields},required=fields,additionalProperties=False)

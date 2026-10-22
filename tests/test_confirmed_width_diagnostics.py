@@ -53,3 +53,31 @@ def test_resolved_diagnostics_win_only_with_comparable_tools_and_retained_points
     assert not prefer_candidate(replace(new,width_diagnostic_complete=False),old)[0]
     assert not prefer_candidate(replace(new,structural_key='other_tools'),old)[0]
     assert not prefer_candidate(new,replace(old,witness_passed=('sim:known',)))[0]
+
+
+def test_common_structure_resolves_hazard_across_changed_functional_suites():
+    from dataclasses import replace
+    from fpga_agent.candidate import CandidateRecord, prefer_candidate
+    old=CandidateRecord(0,'initial','old','a',3,3,None,None,None,False,'unverified',None,1,
+        verification_key='old_suite',structural_key='same_tools',structural_rank=3,
+        width_diagnostic_complete=True,confirmed_dut_hazards=1,
+        witness_passed=('sim:hold',),witness_failed=('sim:boundary',))
+    new=replace(old,round_index=1,sha256='b',verification_key='new_suite',confirmed_dut_hazards=0)
+    assert prefer_candidate(new,old)==(True,'same_tools_confirmed_width_hazards_resolved_no_known_regression')
+    assert not prefer_candidate(replace(new,witness_passed=()),old)[0]
+    assert not prefer_candidate(replace(new,witness_failed=()),old)[0]
+    assert not prefer_candidate(replace(new,witness_failed=('sim:boundary','sim:new_failure')),old)[0]
+    assert not prefer_candidate(replace(new,width_diagnostic_complete=False),old)[0]
+    assert not prefer_candidate(replace(new,structural_key='other_tools'),old)[0]
+    assert not prefer_candidate(replace(new,confirmed_dut_hazards=1),old)[0]
+    assert not prefer_candidate(replace(new,structural_rank=2),old)[0]
+
+
+def test_structural_stage_progress_cannot_drop_retained_points():
+    from dataclasses import replace
+    from fpga_agent.candidate import CandidateRecord, prefer_candidate
+    old=CandidateRecord(0,'initial','old','a',1,1,None,None,None,False,'failed',None,1,
+        verification_key='a',structural_key='tools',structural_rank=1,witness_passed=('sim:known',))
+    new=replace(old,round_index=1,verification_key='b',structural_rank=3,witness_passed=())
+    assert prefer_candidate(new,old)==(False,'structural_progress_does_not_retain_known_functional_evidence')
+    assert prefer_candidate(replace(new,witness_passed=old.witness_passed),old)[0]
