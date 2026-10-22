@@ -12,5 +12,5 @@ export MODEL_NAME="${MODEL_NAME:-gpt-oss-20b}"
 export PYTHONPATH="$ROOT/agent${PYTHONPATH:+:$PYTHONPATH}"
 export FPGA_TASK_PROCESS_GROUP=1
 
-exec python3 -m fpga_agent.official_entry "$1" "$2"
+exec python3 -m verilogcoder.entry "$1" "$2"
 
