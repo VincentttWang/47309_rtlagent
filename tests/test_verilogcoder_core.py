@@ -113,3 +113,19 @@ def test_graph_follows_assignments_and_guards():
 
 def test_base_name_strips_scope_and_slice():
     assert base_name("tb.dut.y[3:0]") == "y"
+
+
+def test_a_testbench_is_never_delivered_as_the_module():
+    """A repair reply often holds both; the testbench must never be the answer."""
+    reply = ("```systemverilog\nmodule tb;\n  TopModule dut();\nendmodule\n```\n"
+             "```systemverilog\nmodule TopModule(input a); endmodule\n```\n")
+    assert "TopModule" in extract_module(reply)
+    only_tb = "```systemverilog\nmodule tb;\n  TopModule dut();\nendmodule\n```\n"
+    assert extract_module(only_tb) is None
+    assert extract_module(only_tb, allow_any=True) is None
+
+
+def test_strict_mode_needs_the_exact_top_name():
+    reply = "```systemverilog\nmodule Renamed(input a); endmodule\n```\n"
+    assert extract_module(reply) is None
+    assert extract_module(reply, allow_any=True) is not None

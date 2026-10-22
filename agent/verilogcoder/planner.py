@@ -62,8 +62,7 @@ def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "Top
         prompt = prompts.COMPLETE.format(spec=spec, previous=code or "(nothing yet)",
                                          task=item["content"], source=item.get("source") or "")
         answer = client.ask(prompt, max_tokens=2048, timeout=timeout_each)
-        candidate = extract_module(answer.text, top) or (
-            extract_fences(answer.text)[0] if extract_fences(answer.text) else "")
+        candidate = extract_module(answer.text, top, allow_any=True) or ""
         step = {"id": item["id"], "seconds": round(answer.seconds, 2),
                 "chars": len(candidate), "ok": bool(candidate.strip()),
                 "error": answer.error}

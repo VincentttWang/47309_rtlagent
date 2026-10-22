@@ -15,14 +15,22 @@ def extract_fences(text: str) -> list[str]:
     return [match.group(1).strip() + "\n" for match in FENCE.finditer(text or "")]
 
 
-def extract_module(text: str, name: str = "TopModule") -> str | None:
-    """The code block that declares ``name``, else the first block that looks like RTL."""
+def extract_module(text: str, name: str = "TopModule", *, allow_any: bool = False) -> str | None:
+    """The code block that declares ``name``.
+
+    ``allow_any`` accepts a block declaring some other module (the completion
+    stage tolerates a renamed top), but never a testbench: a repair reply often
+    contains both, and delivering the testbench as ``solution.v`` scores zero.
+    """
     blocks = extract_fences(text)
     for block in blocks:
         if re.search(rf"\bmodule\s+{re.escape(name)}\b", block):
             return block
+    if not allow_any:
+        return None
     for block in blocks:
-        if re.search(r"\bmodule\s+\w+", block):
+        match = re.search(r"\bmodule\s+(\w+)", block)
+        if match and match.group(1).lower() not in {"tb", "testbench", "test"}:
             return block
     return None
 

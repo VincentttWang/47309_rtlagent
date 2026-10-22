@@ -93,4 +93,5 @@ DEBUG = """The module below fails its testbench. Fix it using the waveform evide
 - Find the first output that diverges, and change only the logic that feeds it.
 - Signals listed as testbench inputs cannot be changed.
 - Output the complete corrected module in one ```systemverilog fence, nothing else.
+- Do not write or repeat a testbench: the module is the answer.
 """
