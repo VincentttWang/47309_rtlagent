@@ -48,6 +48,7 @@ from fpga_agent.semantic_ir import (
 from fpga_agent.deterministic_context import (
     build_contract_context as build_deterministic_contract_context,
 )
+from fpga_agent.spec_ir import build_spec_ir, render_overrides
 
 
 AGENT_GENERATION_SYSTEM_PROMPT = """Generate synthesizable SystemVerilog RTL.
@@ -593,6 +594,17 @@ def run_agent(
         semantic_contract, include_legacy_sections=generation_config.planning_format == "legacy_text"
     )
     public_context = task.prompt + "\n\n" + design_context
+    # Literal deviation points go first: a familiar-looking task with one
+    # flipped sentence must not be reconstructed from the familiar template.
+    spec_ir = build_spec_ir(task.prompt)
+    overrides_block = render_overrides(spec_ir)
+    if overrides_block:
+        public_context += "\n\n" + overrides_block
+    try:
+        (run_dir / "spec_ir.json").write_text(
+            json.dumps(spec_ir.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        pass
     if deterministic_spec_context:
         public_context += "\n\n" + deterministic_spec_context
     from fpga_agent.public_state_logic import public_state_context, stored_graph_context, stored_graph_facts

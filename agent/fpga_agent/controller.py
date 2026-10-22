@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import copy
 import json
+import os
 import re
 import time
 from dataclasses import asdict, dataclass
@@ -125,6 +126,24 @@ def _is_direct_repair_failure(failure: dict) -> bool:
     return str(failure.get("category", "unknown")) in DIRECT_REPAIR_CATEGORIES
 
 
+def advisory_repair_permitted(*, authoritative: bool, allow_advisory: bool) -> bool:
+    """May a non-authoritative (model-corroborated) failure authorize RTL repair?
+
+    A model-authored test can be wrong in a way no reviewer notices. On the
+    2026-10-22 mutant set two designs that were byte-equivalent to the
+    reference were replaced because such a test expected the wrong value at the
+    wrong signal, and the repair followed the wrong expectation. The default is
+    therefore to keep the advisory verdict as evidence but not as a licence to
+    edit the design; a run may opt back in via FPGA_ADVISORY_REPAIR=1.
+    """
+    return bool(authoritative or allow_advisory)
+
+
+def advisory_repair_default() -> bool:
+    """Environment default for the advisory-repair gate (off unless asked)."""
+    return os.environ.get("FPGA_ADVISORY_REPAIR", "0") == "1"
+
+
 def _public_behavior_signature(failure: dict) -> tuple[str, ...]:
     """Identify an executed public assertion, ignoring a changed DUT value."""
     if failure.get("category") != "functional_mismatch":
@@ -168,7 +187,11 @@ def run_controller(
     test_feedback_provider=None,
     minimum_test_recovery_budget_seconds=0.0,
     public_interface_conflicts=None,
+    allow_advisory_repair: bool | None = None,
 ) -> dict:
+    if allow_advisory_repair is None:
+        # Default: a model-corroborated witness may not authorize an RTL edit.
+        allow_advisory_repair = advisory_repair_default()
     if config.max_rounds < 1:
         raise ValueError("max_rounds must be at least 1")
     if config.total_timeout_seconds <= 0:
@@ -242,6 +265,19 @@ def run_controller(
         evaluation["counterexample_review"] = review
         if review.get("status") == "rtl_defect" and review.get("diagnostics"):
             failure = dict(evidence["failure"])
+            if not advisory_repair_permitted(authoritative=authoritative,
+                                             allow_advisory=allow_advisory_repair):
+                # Keep the finding, withdraw the licence. The candidate stays
+                # the incumbent; the controller stops instead of editing RTL
+                # on a witness that only a model has confirmed.
+                failure.update(
+                    diagnostics=list(failure.get("diagnostics", [])) + review["diagnostics"],
+                    rtl_repair_allowed=False,
+                    evidence_scope="model_corroborated_public_witness_only",
+                    repair_blocked_reason="advisory_evidence_only")
+                evaluation.update(passed=False, stop_reason="advisory_evidence_only",
+                                  failure=failure, advisory_repair_blocked=True)
+                return evaluation
             failure.update(diagnostics=list(failure.get("diagnostics", [])) + review["diagnostics"],
                            rtl_repair_allowed=True, repair_target="rtl",
                            evidence_scope="model_corroborated_public_witness_only")
