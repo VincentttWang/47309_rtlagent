@@ -92,7 +92,7 @@ def test_existing_primary_is_preserved_and_only_confirmed_supplement_drives_repa
             reviews=[{'failure_quote':quote},{'failure_quote':quote}])
     def repair(request):
         repairs.append(request);return good
-    result=run_controller(task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
+    result=run_controller(allow_advisory_repair=True,task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
         config=ControllerConfig(max_rounds=2,total_timeout_seconds=150),evaluator=evaluator,
         knowledge_base=VivadoKnowledgeBase([]),repair_provider=SimpleNamespace(repair=repair),
         self_testbench_file=primary,self_test_repair_eligible=True,require_behavioral_verification=True,
@@ -118,7 +118,7 @@ def test_correct_rtl_is_not_rewritten_by_wrong_additional_oracle(tmp_path):
     rtl=tmp_path/'dut.sv';rtl.write_text(good)
     evaluator,calls=fake_evaluator(primary,word,invalid_oracle=True)
     def never_repair(request):pytest.fail('A disputed extra oracle is not an RTL defect')
-    result=run_controller(task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
+    result=run_controller(allow_advisory_repair=True,task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
         config=ControllerConfig(total_timeout_seconds=150),evaluator=evaluator,
         knowledge_base=VivadoKnowledgeBase([]),repair_provider=SimpleNamespace(repair=never_repair),
         self_testbench_file=primary,self_test_repair_eligible=True,
@@ -157,7 +157,7 @@ def test_unbound_proposed_code_is_not_executed(tmp_path):
     task,primary,_,_,bad,_,word=fixture(tmp_path)
     unbound=tmp_path/'arbitrary.sv';unbound.write_text('module fpga_agent_selftest; endmodule')
     rtl=tmp_path/'dut.sv';rtl.write_text(bad);evaluator,calls=fake_evaluator(primary,word)
-    run_controller(task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
+    run_controller(allow_advisory_repair=True,task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
         config=ControllerConfig(total_timeout_seconds=150),evaluator=evaluator,knowledge_base=VivadoKnowledgeBase([]),
         self_testbench_file=primary,self_test_repair_eligible=True,
         candidate_review_provider=lambda *args:dict(status='executable_witness_pending',diagnostics=[],proposed_testbench_file=str(unbound)))
@@ -173,7 +173,7 @@ def test_known_history_failure_is_replayed_without_repeated_model_adjudication(t
         confirmations.append(evidence);quote=evidence['failure']['diagnostics'][0]
         return dict(status='rtl_defect',diagnostics=['Public witness confirmed'],
             reviews=[{'failure_quote':quote},{'failure_quote':quote}])
-    result=run_controller(task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
+    result=run_controller(allow_advisory_repair=True,task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
         config=ControllerConfig(max_rounds=3,total_timeout_seconds=240),evaluator=evaluator,
         knowledge_base=VivadoKnowledgeBase([]),repair_provider=SimpleNamespace(repair=lambda request:next(repairs)),
         self_testbench_file=primary,self_test_repair_eligible=True,
@@ -198,7 +198,7 @@ def test_unexecuted_repair_history_cannot_erase_retained_failure(tmp_path,monkey
         quote=evidence['failure']['diagnostics'][0]
         return dict(status='rtl_defect',diagnostics=['Public witness confirmed'],
             reviews=[{'failure_quote':quote},{'failure_quote':quote}])
-    result=run_controller(task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
+    result=run_controller(allow_advisory_repair=True,task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
         config=ControllerConfig(max_rounds=2,total_timeout_seconds=150),evaluator=evaluator,
         knowledge_base=VivadoKnowledgeBase([]),repair_provider=SimpleNamespace(repair=lambda request:good),
         self_testbench_file=primary,self_test_repair_eligible=True,
@@ -236,7 +236,7 @@ def test_late_history_is_also_replayed_on_incumbent_once(tmp_path):
         quote=evidence['failure']['diagnostics'][0]
         return dict(status='rtl_defect',diagnostics=['History confirmed'],
             reviews=[{'failure_quote':quote},{'failure_quote':quote}])
-    result=run_controller(task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
+    result=run_controller(allow_advisory_repair=True,task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
         config=ControllerConfig(max_rounds=3,total_timeout_seconds=240),evaluator=evaluator,
         knowledge_base=VivadoKnowledgeBase([]),repair_provider=SimpleNamespace(repair=lambda request:next(repairs)),
         self_testbench_file=primary,self_test_repair_eligible=True,
@@ -268,7 +268,7 @@ def test_later_confirmed_point_compares_both_candidates_without_first_failure_ma
         confirmations.append(evidence);quote=evidence['failure']['diagnostics'][0]
         return dict(status='rtl_defect',diagnostics=['Independent public history point'],
             reviews=[{'failure_quote':quote},{'failure_quote':quote}])
-    result=run_controller(task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
+    result=run_controller(allow_advisory_repair=True,task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
         config=ControllerConfig(max_rounds=3,total_timeout_seconds=240),evaluator=evaluator,
         knowledge_base=VivadoKnowledgeBase([]),repair_provider=SimpleNamespace(repair=lambda request:next(repairs)),
         self_testbench_file=primary,self_test_repair_eligible=True,
@@ -298,7 +298,7 @@ def test_primary_test_recovery_keeps_cached_supplementary_evidence(tmp_path):
         return dict(status='rtl_defect',diagnostics=['Fixed public history'],
             reviews=[{'failure_quote':quote},{'failure_quote':quote}])
     def recover(*args):recoveries.append(args);return primary,True
-    result=run_controller(task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
+    result=run_controller(allow_advisory_repair=True,task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=TOOLS,
         config=ControllerConfig(max_rounds=2,total_timeout_seconds=240),evaluator=evaluator,
         knowledge_base=VivadoKnowledgeBase([]),repair_provider=SimpleNamespace(repair=lambda request:good),
         self_testbench_file=primary,self_test_repair_eligible=False,require_behavioral_verification=True,
@@ -366,7 +366,7 @@ def test_real_amd_long_counter_boundary_history(tmp_path):
             expected='0',test_expected='0',actual='1000',assumptions=[],explanation='The public wrap boundary is exceeded.')
         return review_counterexample(client=SimpleNamespace(generate=lambda **kw:GenerationResponse(json.dumps(answer),'local',0,'stop')),
             model='local',task=task,evidence=evidence,test_source=test_source,run_dir=run_dir,timeout_seconds=budget)
-    result=run_controller(task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=resolve_vivado_tools(),
+    result=run_controller(allow_advisory_repair=True,task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',tools=resolve_vivado_tools(),
         config=ControllerConfig(max_rounds=2,total_timeout_seconds=240,synthesize_on_delivery=False),
         knowledge_base=VivadoKnowledgeBase([]),repair_provider=SimpleNamespace(repair=lambda request:good),
         self_testbench_file=primary,self_test_repair_eligible=True,
@@ -403,7 +403,7 @@ def test_real_amd_existing_reset_test_plus_complete_transfer_history(tmp_path,wi
         return review_counterexample(client=client,model='local',task=task,evidence=evidence,
             test_source=test_source,run_dir=run_dir,timeout_seconds=budget)
     def repair(request):repairs.append(request);return good
-    result=run_controller(task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
+    result=run_controller(allow_advisory_repair=True,task=task,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
         tools=resolve_vivado_tools(),config=ControllerConfig(max_rounds=2,total_timeout_seconds=240,
             synthesize_on_delivery=False),knowledge_base=VivadoKnowledgeBase([]),
         repair_provider=SimpleNamespace(repair=repair),self_testbench_file=primary,

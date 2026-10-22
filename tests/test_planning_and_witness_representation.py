@@ -129,7 +129,7 @@ def test_executed_failure_with_list_history_reaches_repair_not_test_recovery(tmp
         def repair(self, request):
             repairs.append(request)
             return GOOD
-    result = run_controller(task=TASK, initial_candidate_file=rtl, run_dir=tmp_path/'controller',
+    result = run_controller(allow_advisory_repair=True,task=TASK, initial_candidate_file=rtl, run_dir=tmp_path/'controller',
         tools=TOOLS, config=ControllerConfig(max_rounds=2, total_timeout_seconds=120),
         knowledge_base=VivadoKnowledgeBase([]), self_testbench_file=tb,
         self_test_repair_eligible=False, require_behavioral_verification=True,

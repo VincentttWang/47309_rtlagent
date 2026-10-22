@@ -76,7 +76,7 @@ def test_corroborated_failure_routes_repair_but_unknown_does_not(tmp_path,stages
         return {'status':status,'diagnostics':['A concrete public sampled-value conflict']}
     def recover(*args):
         recoveries.append(args); return None
-    result=run_controller(task=TASK,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
+    result=run_controller(allow_advisory_repair=True,task=TASK,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
         tools=TOOLS,config=ControllerConfig(max_rounds=2,total_timeout_seconds=100),
         knowledge_base=VivadoKnowledgeBase([]),self_testbench_file=tb,
         self_test_repair_eligible=False,require_behavioral_verification=True,
@@ -106,7 +106,7 @@ def test_test_compiler_feedback_is_refreshed_after_each_recovery(tmp_path):
             tool_diagnosis={'diagnostics':[f'TEST compiler error {evaluations[0]}']},
             verification={'highest_stage':'elaborate','stages':{},'passed':True})
     def recovery(*args): calls.append(args); return tb,False
-    result=run_controller(task=TASK,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
+    result=run_controller(allow_advisory_repair=True,task=TASK,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
         tools=TOOLS,config=ControllerConfig(total_timeout_seconds=100),evaluator=evaluator,
         knowledge_base=VivadoKnowledgeBase([]),self_testbench_file=tb,
         require_behavioral_verification=True,test_recovery_provider=recovery,
@@ -125,7 +125,7 @@ def test_permanent_capability_gap_does_not_repeat_identical_recovery(tmp_path,st
         (directory/'result.json').write_text(json.dumps(dict(accepted=False,retryable=retryable,
             source=source,reason='no applicable public check')))
         return None
-    result=run_controller(task=TASK,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
+    result=run_controller(allow_advisory_repair=True,task=TASK,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
         tools=TOOLS,config=ControllerConfig(total_timeout_seconds=100),
         knowledge_base=VivadoKnowledgeBase([]),require_behavioral_verification=True,
         test_recovery_provider=recover)
@@ -138,7 +138,7 @@ def test_passing_model_test_does_not_add_witness_review(tmp_path,stages):
     rtl,tb=files(tmp_path,GOOD)
     def unexpected(*args):
         pytest.fail('Passing test must not enter failed-witness review')
-    result=run_controller(task=TASK,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
+    result=run_controller(allow_advisory_repair=True,task=TASK,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
         tools=TOOLS,config=ControllerConfig(total_timeout_seconds=100),
         knowledge_base=VivadoKnowledgeBase([]),self_testbench_file=tb,
         require_behavioral_verification=True,counterexample_review_provider=unexpected)
@@ -151,7 +151,7 @@ def test_unavailable_test_cannot_regenerate_rtl_even_with_spare_budget(tmp_path,
     class Repair:
         def repair(self,request):
             pytest.fail('Unavailable test must never request a replacement design')
-    result=run_controller(task=TASK,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
+    result=run_controller(allow_advisory_repair=True,task=TASK,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
         tools=TOOLS,config=ControllerConfig(max_rounds=4,total_timeout_seconds=900),
         knowledge_base=VivadoKnowledgeBase([]),self_testbench_file=tb,
         self_test_repair_eligible=False,require_behavioral_verification=True,
@@ -182,7 +182,7 @@ def test_correct_initial_design_survives_unavailable_test(tmp_path,stages):
     class Repair:
         def repair(self,request):
             pytest.fail('No functional evidence justifies design regeneration')
-    result=run_controller(task=TASK,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
+    result=run_controller(allow_advisory_repair=True,task=TASK,initial_candidate_file=rtl,run_dir=tmp_path/'controller',
         tools=TOOLS,config=ControllerConfig(max_rounds=4,total_timeout_seconds=900),
         knowledge_base=VivadoKnowledgeBase([]),require_behavioral_verification=True,
         repair_provider=Repair(),test_recovery_provider=lambda *a:None)

@@ -642,6 +642,14 @@ def run_controller(
             (round_dir / "repair_context.json").write_text(
                 json.dumps(attempt, ensure_ascii=False, indent=2), encoding="utf-8")
             break
+        if (failure or {}).get("repair_blocked_reason") == "advisory_evidence_only":
+            # The witness is retained as evidence, but it is not a licence to
+            # edit a design that no authoritative check has faulted.
+            termination_reason = "advisory_evidence_only"
+            attempt["next_action"] = "stop_advisory_evidence_only"
+            (round_dir / "repair_context.json").write_text(
+                json.dumps(attempt, ensure_ascii=False, indent=2), encoding="utf-8")
+            break
         if record.passed:
             # A new suite may pass while failing to resolve retained evidence.
             # Do not announce success for a candidate the ledger did not select.

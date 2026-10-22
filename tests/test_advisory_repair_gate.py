@@ -41,3 +41,33 @@ def test_environment_default_is_off(monkeypatch):
 def test_environment_override_is_explicit(monkeypatch, value, expected):
     monkeypatch.setenv("FPGA_ADVISORY_REPAIR", value)
     assert advisory_repair_default() is expected
+
+
+def test_default_policy_keeps_the_design_and_stops(tmp_path, stages):
+    """A corroborated model witness stops the run instead of editing the RTL."""
+    from fpga_agent.controller import ControllerConfig, run_controller
+    from fpga_agent.knowledge import VivadoKnowledgeBase
+    from test_synthesis_scheduling import GOOD, TASK, TOOLS, WRONG, files
+
+    rtl, tb = files(tmp_path, WRONG)
+    requests: list = []
+
+    class Repair:
+        def repair(self, request):
+            requests.append(request)
+            return GOOD
+
+    result = run_controller(
+        task=TASK, initial_candidate_file=rtl, run_dir=tmp_path / "controller",
+        tools=TOOLS, config=ControllerConfig(max_rounds=2, total_timeout_seconds=100),
+        knowledge_base=VivadoKnowledgeBase([]), self_testbench_file=tb,
+        self_test_repair_eligible=False, require_behavioral_verification=True,
+        repair_provider=Repair(),
+        counterexample_review_provider=lambda *args: {
+            "status": "rtl_defect",
+            "diagnostics": ["A concrete public sampled-value conflict"]},
+        test_recovery_provider=lambda *args: None,
+    )
+    assert requests == []
+    assert result["termination_reason"] == "advisory_evidence_only"
+    assert not result["passed"]
