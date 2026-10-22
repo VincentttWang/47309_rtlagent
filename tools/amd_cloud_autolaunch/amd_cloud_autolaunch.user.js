@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AMD Radeon Cloud 算力自动抢占助手 (Auto Preemption Launcher)
 // @namespace    https://developer.amd.com.cn/
-// @version      1.2
+// @version      1.3
 // @description  失败自动关窗、刷新清除前端调度锁、重载后3秒自动发起下一次Launch，直至抢占成功 (支持油猴常驻与控制台单次运行)
 // @author       VincentttWang
 // @match        https://developer.amd.com.cn/radeon/profile*
@@ -27,6 +27,7 @@
   let state = 'IDLE';
   let mainTimer = null;
   let schedulingSec = 0;
+  let readyPolls = 0;
   let isMinimized = false;
 
   // 成功时播放庆祝提示音 (基于原生 Web Audio API，无需外部音频资源)
@@ -192,17 +193,20 @@
   }
 
   function checkModal() {
-    const modalWraps = Array.from(document.querySelectorAll('.ant-modal-wrap')).filter(w => {
+    const modalWraps = Array.from(document.querySelectorAll('.ant-modal-wrap, [role="dialog"], dialog[open]')).filter(w => {
       const style = window.getComputedStyle(w);
       return style.display !== 'none' && style.visibility !== 'hidden' && w.offsetHeight > 0;
     });
 
     if (modalWraps.length === 0) return { open: false };
-    const modalWrap = modalWraps[modalWraps.length - 1];
+    // Failure wins even when a second modal is overlaid on the launch dialog.
+    const failure = /\bfailed\b|a China or Glo|could not check|no matching node|\berror\b|资源不足|没有资源|502|504|insufficient/i;
+    const modalWrap = modalWraps.slice().reverse().find(w => failure.test(w.innerText)) || modalWraps[modalWraps.length - 1];
     const text = modalWrap.innerText;
     
-    const isFailed = /failed|a China or Glo|could not check|no matching node|error|资源不足|没有资源|502|504|insufficient/i.test(text);
-    const isSuccess = /running|open notebook|go to workspace|启动成功|ready/i.test(text) && !isFailed;
+    const isFailed = failure.test(text);
+    // Dialog prose (including "already" or "ready to launch") is NOT proof
+    // that an actual instance was allocated. Only the instance card confirms it.
     const isInProgress = /scheduling|waiting for resources|allocating resources|starting your workspace|排队|启动中/i.test(text) && !isFailed;
 
     const closeBtn = Array.from(modalWrap.querySelectorAll('button')).find(b => {
@@ -211,27 +215,70 @@
       return txt === 'Close' || txt === '关闭' || label.toLowerCase() === 'close' || b.classList.contains('ant-modal-close');
     });
 
-    return { open: true, text, isFailed, isSuccess, isInProgress, closeBtn };
+    return { open: true, text, isFailed, isInProgress, closeBtn };
+  }
+
+  function instanceReadyFromText(text) {
+    const lines = text.split('\n').map(line => line.trim()).filter(Boolean);
+    const idx = lines.findIndex(line => /^Active Instance\s*:?$/i.test(line));
+    if (idx < 0) return false;
+    const scope = [];
+    for (const line of lines.slice(idx + 1, idx + 25)) {
+      if (/^(SSH Public Keys|My Templates|Model Usage|API Call Details)$/i.test(line)) break;
+      scope.push(line);
+    }
+    if (scope.some(line => /no active instance|go to notebook and launch|^(failed|starting|creating|pending|stopped|terminated)$/i.test(line))) return false;
+    return scope.some(line => /^(?:(?:instance\s+)?status\s*:\s*)?(running|ready)$/i.test(line));
   }
 
   function checkInstanceRunning() {
     const mainEl = document.querySelector('main');
     if (!mainEl) return false;
-    const text = mainEl.innerText;
-    if (text.includes('No active instance') || text.includes('Go to Notebook and launch your environment.')) {
-      return false;
+    let text = mainEl.innerText;
+    // Neither this helper's own log nor a launch dialog is instance state.
+    if (panel.innerText) text = text.replace(panel.innerText, '');
+    for (const dialog of mainEl.querySelectorAll('.ant-modal-wrap, [role="dialog"], dialog[open]')) {
+      if (dialog.innerText) text = text.replace(dialog.innerText, '');
     }
-    const lines = text.split('\n');
-    const idx = lines.findIndex(l => l.includes('Active Instance'));
-    return idx !== -1 && lines.slice(idx, idx + 8).some(l => /running|ready|view|open|destroy/i.test(l));
+    return instanceReadyFromText(text);
+  }
+
+  function retryFailedModal(modal) {
+    readyPolls = 0;
+    log(`调度失败: ${modal.text.replace(/[\n\r]+/g, ' ').slice(0, 100)}`);
+    if (modal.closeBtn) {
+      modal.closeBtn.click();
+      log('已自动点击 Close 关闭失败弹窗');
+    } else {
+      log('未找到关闭按钮，将刷新页面恢复');
+    }
+    reloadWithRecovery();
+  }
+
+  function finishSuccess() {
+    sessionStorage.removeItem(STORAGE_KEY_ACTIVE);
+    clearInterval(mainTimer);
+    state = 'SUCCESS';
+    toggleBtn.innerText = '开始抢占';
+    toggleBtn.style.background = '#ef4444';
+    updateStatus('实例已确认就绪，自动重试已停止', '#10b981');
+    log('实际 Active Instance 状态连续确认就绪，停止重试');
+    playSuccessSound();
   }
 
   function triggerLaunch() {
+    const modal = checkModal();
+    if (modal.isFailed) { retryFailedModal(modal); return; }
+    if (modal.open) {
+      state = 'SCHEDULING';
+      schedulingSec = 0;
+      updateStatus('等待启动弹窗与实际实例状态...', '#3b82f6');
+      return;
+    }
     if (checkInstanceRunning()) {
-      state = 'SUCCESS';
-      sessionStorage.removeItem(STORAGE_KEY_ACTIVE);
-      updateStatus('🎉 实例已在运行中！', '#10b981');
-      log('🎉 检测到已有实例正在运行中，无需启动！');
+      state = 'SCHEDULING';
+      readyPolls = 1;
+      updateStatus('检测到就绪状态，正在复核...', '#10b981');
       return;
     }
 
@@ -262,48 +309,25 @@
     updateStatus('检测到失败，准备刷新页面...', '#ef4444');
     log('已保存状态至 sessionStorage，2秒后刷新页面以清除前端缓存...');
     setTimeout(() => {
-      location.reload();
+      if (state === 'RELOADING' && sessionStorage.getItem(STORAGE_KEY_ACTIVE) === 'true') location.reload();
     }, 2000);
   }
 
   function loopTick() {
-    if (state === 'IDLE' || state === 'RELOADING') return;
-
-    if (checkInstanceRunning()) {
-      state = 'SUCCESS';
-      sessionStorage.removeItem(STORAGE_KEY_ACTIVE);
-      updateStatus('🎉 实例已在运行中！', '#10b981');
-      log('🎉 检测到实例已在运行中！抢占成功！');
-      playSuccessSound();
-      stop();
-      return;
-    }
+    if (state === 'IDLE' || state === 'RELOADING' || state === 'SUCCESS') return;
 
     const modal = checkModal();
+    if (modal.isFailed) { retryFailedModal(modal); return; }
+    if (!modal.isInProgress && checkInstanceRunning()) {
+      readyPolls++;
+      if (readyPolls >= 2) finishSuccess();
+      return;
+    }
+    readyPolls = 0;
 
     if (state === 'LAUNCHING') {
       schedulingSec++;
       if (modal.open) {
-        if (modal.isSuccess) {
-          state = 'SUCCESS';
-          sessionStorage.removeItem(STORAGE_KEY_ACTIVE);
-          updateStatus('🎉 启动成功！', '#10b981');
-          log('🎉 启动成功！');
-          playSuccessSound();
-          stop();
-          return;
-        }
-
-        if (modal.isFailed) {
-          log(`遇到报错/调度失败: ${modal.text.replace(/[\n\r]+/g, ' ').slice(0, 50)}...`);
-          if (modal.closeBtn) {
-            modal.closeBtn.click();
-            log('已自动点击 Close 关闭弹窗');
-          }
-          reloadWithRecovery();
-          return;
-        }
-
         if (modal.isInProgress) {
           state = 'SCHEDULING';
           schedulingSec = 0;
@@ -330,29 +354,11 @@
         return;
       }
 
-      if (modal.isSuccess) {
-        state = 'SUCCESS';
-        sessionStorage.removeItem(STORAGE_KEY_ACTIVE);
-        updateStatus('🎉 启动成功！', '#10b981');
-        log('🎉 启动成功！已成功分配算力！');
-        playSuccessSound();
-        stop();
-        return;
-      }
-
-      if (modal.isFailed) {
-        log(`调度失败: ${modal.text.replace(/[\n\r]+/g, ' ').slice(0, 50)}...`);
-        if (modal.closeBtn) {
-          modal.closeBtn.click();
-          log('已自动点击 Close 关闭提示弹窗');
-        }
-        reloadWithRecovery();
-        return;
-      }
     }
   }
 
   function start() {
+    readyPolls = 0;
     state = 'LAUNCHING';
     toggleBtn.innerText = '暂停抢占';
     toggleBtn.style.background = '#f59e0b';
@@ -373,7 +379,7 @@
   }
 
   toggleBtn.onclick = () => {
-    if (state === 'IDLE') start();
+    if (state === 'IDLE' || state === 'SUCCESS') start();
     else stop();
   };
 
