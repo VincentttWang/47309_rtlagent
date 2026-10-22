@@ -78,12 +78,20 @@ def build_contract_context(
     task_id: str,
     prompt: str,
     run_dir: Path | None = None,
-) -> tuple[str, dict[str, Any]]:
+    *,
+    include_tree: bool = False,
+):
     """Return ``(prompt_suffix, metadata)`` for one task.
 
     ``prompt_suffix`` is empty unless the contract was accepted.  Metadata is
     always written to ``<run_dir>/deterministic_understanding.json``; an
     accepted contract is also dumped to ``<run_dir>/deterministic_understanding``.
+
+    ``include_tree=True`` appends the reader's result as a third element, so a
+    caller can build the structured IR from the same read instead of running
+    the reader twice. A rejected read still comes back as ``None`` when the
+    reader raised; when it merely failed acceptance the result is returned
+    with ``verified False`` and callers must not consume its tables.
     """
 
     metadata: dict[str, Any] = {"status": "not_applicable"}
@@ -115,6 +123,8 @@ def build_contract_context(
                 spec.dump(run_dir / "deterministic_understanding")
         if run_dir is not None:
             _persist_metadata(run_dir, metadata)
+        if include_tree:
+            return suffix, metadata, spec
         return suffix, metadata
     except Exception as error:  # never break generation because the reader failed
         metadata = {
@@ -124,4 +134,6 @@ def build_contract_context(
         }
         if run_dir is not None:
             _persist_metadata(run_dir, metadata)
+        if include_tree:
+            return "", metadata, None
         return "", metadata

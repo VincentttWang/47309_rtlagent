@@ -106,3 +106,109 @@ def test_override_kinds_are_unique():
     ir = build_spec_ir(SHIFT + " " + XNOR)
     kinds = [item.kind for item in ir.overrides]
     assert len(kinds) == len(set(kinds))
+
+
+# --- structured sections -----------------------------------------------------
+#
+# The IR carries the reader's tables and state machine so later stages can
+# check a design or a plan against them. Everything below is about that
+# hand-off: what is kept, at which grade, and what a rejected read contributes.
+
+
+def _contract(*ports):
+    from types import SimpleNamespace
+    return SimpleNamespace(ports=tuple(
+        SimpleNamespace(name=name, direction=direction, width=width, width_known=width is not None)
+        for name, direction, width in ports))
+
+
+def _reader(tables=(), fsm=None):
+    from types import SimpleNamespace
+    artifacts = {"_fsm_full": fsm} if fsm else {}
+    return SimpleNamespace(tables=list(tables), artifacts=artifacts)
+
+
+def _table(kind="truth", columns=("a", "b", "out"), rows=(("0", "0", "1"), ("1", "1", "0"))):
+    from types import SimpleNamespace
+    return SimpleNamespace(kind=kind, columns=list(columns),
+                           rows=[list(row) for row in rows], stateful=False)
+
+
+def test_ports_come_from_the_audited_contract():
+    ir = build_spec_ir(PLAIN, contract=_contract(("a", "input", 1), ("y", "output", None)))
+    assert [item.name for item in ir.ports] == ["a", "y"]
+    assert ir.ports[0].width == 1
+    # An unknown width stays None instead of being invented.
+    assert ir.ports[1].width is None
+    assert ir.ports[0].grade == "machine-verified"
+
+
+def test_unverified_read_contributes_no_tables_or_fsm():
+    """A rejected read must not reach generation through the IR either."""
+    fsm = {"kind": "state_diagram", "states": ["A", "B"],
+           "transitions": [{"from": "A", "input": "x", "to": "B", "output": None, "scope": None}]}
+    ir = build_spec_ir(PLAIN, tool_context=_reader(tables=[_table()], fsm=fsm), verified=False)
+    assert ir.tables == () and ir.fsm is None
+
+
+def test_verified_tables_keep_rows_in_prompt_order():
+    rows = (("0", "0", "1"), ("0", "1", "1"), ("1", "1", "0"))
+    ir = build_spec_ir(PLAIN, tool_context=_reader(tables=[_table(rows=rows)]), verified=True)
+    assert len(ir.tables) == 1
+    table = ir.tables[0]
+    assert table.rows == rows
+    assert table.grade == "machine-verified"
+    assert table.row_ids() == ("table:truth:row0", "table:truth:row1", "table:truth:row2")
+
+
+def test_unparsed_table_is_not_recorded():
+    from types import SimpleNamespace
+    empty = SimpleNamespace(kind="unknown", columns=[], rows=[], stateful=False)
+    ir = build_spec_ir(PLAIN, tool_context=_reader(tables=[empty, _table()]), verified=True)
+    assert [table.kind for table in ir.tables] == ["truth"]
+
+
+def test_fsm_transitions_are_structured_with_conditions():
+    fsm = {"kind": "state_transition", "states": ["A", "B"], "output_style": "moore",
+           "transitions": [
+               {"from": "A", "input": "in=0", "to": "B", "output": "out=1", "scope": "state"},
+               {"from": "B", "input": "", "to": "A", "output": None, "scope": None},
+               {"from": "", "input": "x", "to": "A", "output": None, "scope": None}]}
+    ir = build_spec_ir(PLAIN, tool_context=_reader(fsm=fsm), verified=True)
+    assert ir.fsm is not None
+    assert ir.fsm.output_style == "moore"
+    # The malformed third transition is dropped, not carried as a blank state.
+    assert [(item.from_state, item.to_state) for item in ir.fsm.transitions] == [("A", "B"), ("B", "A")]
+    assert ir.fsm.transitions[0].condition == "in=0"
+
+
+def test_render_includes_tables_and_caps_the_row_count():
+    from fpga_agent.spec_ir import render
+    rows = tuple((str(i), "0", "1") for i in range(20))
+    ir = build_spec_ir(PLAIN, tool_context=_reader(tables=[_table(rows=rows)]), verified=True)
+    rendered = render(ir, max_table_rows=4)
+    assert "PUBLIC TABLES" in rendered
+    assert " 0 | 0 | 1" in rendered
+    assert "16 more rows in spec_ir.json" in rendered
+
+
+def test_render_can_skip_tables_but_keeps_overrides():
+    from fpga_agent.spec_ir import render
+    ir = build_spec_ir(XNOR, tool_context=_reader(tables=[_table()]), verified=True)
+    rendered = render(ir, include_tables=False)
+    assert "PUBLIC OVERRIDES" in rendered and "PUBLIC TABLES" not in rendered
+
+
+def test_node_ids_are_unique_and_ordered():
+    fsm = {"kind": "state_diagram", "states": ["A", "B"], "output_style": "moore",
+           "transitions": [{"from": "A", "input": "x", "to": "B", "output": None, "scope": None}]}
+    ir = build_spec_ir(XNOR, contract=_contract(("a", "input", 1)),
+                       tool_context=_reader(tables=[_table()], fsm=fsm), verified=True)
+    ids = ir.node_ids()
+    assert len(ids) == len(set(ids))
+    assert ids[0] == "port:a"
+    assert "table:truth:row0" in ids
+    assert "fsm:A->B" in ids
+    assert "override:logic_gate" in ids
+    # Stable across calls: coverage labels depend on it.
+    assert ir.node_ids() == ids

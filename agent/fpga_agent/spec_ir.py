@@ -27,13 +27,29 @@ import re
 from dataclasses import asdict, dataclass, field
 
 __all__ = [
+    "GRADE_MODEL",
+    "GRADE_PARSED",
+    "GRADE_VERIFIED",
+    "ExprFact",
+    "FsmFact",
     "Override",
+    "PortFact",
     "SpecIR",
+    "TableFact",
+    "TransitionFact",
     "build_spec_ir",
     "extract_overrides",
+    "render",
     "render_overrides",
     "lint_against_overrides",
 ]
+
+# Three grades, strongest first. The grade decides what a record may drive:
+# only ``machine-verified`` may reject a design or a plan; the other two are
+# hints that must be shown but cannot vote. See docs/refactor_plan_20261022.md 3.5.
+GRADE_VERIFIED = "machine-verified"
+GRADE_PARSED = "machine-parsed"
+GRADE_MODEL = "model-extracted"
 
 # Gate descriptions. The RTL pattern is the operator the gate implies; used only
 # for an advisory lint, never to accept or reject a design.
@@ -95,17 +111,140 @@ class Override:
 
 
 @dataclass(frozen=True)
+class PortFact:
+    """One interface signal, taken from the audited design contract."""
+
+    name: str
+    direction: str
+    width: int | None = None
+    grade: str = GRADE_VERIFIED
+    source: str = "contract"
+
+    def node_id(self) -> str:
+        return f"port:{self.name}"
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class TableFact:
+    """One literal table from the prompt, rows kept in prompt order.
+
+    Row ids are what coverage labels attach to later: a table row that no
+    test touches is an uncovered node, and an uncovered node may not be
+    reported as ``passed``.
+    """
+
+    kind: str
+    columns: tuple[str, ...] = ()
+    rows: tuple[tuple[str, ...], ...] = ()
+    grade: str = GRADE_VERIFIED
+    source: str = "table"
+    stateful: bool = False
+
+    def row_ids(self) -> tuple[str, ...]:
+        return tuple(f"table:{self.kind}:row{index}" for index in range(len(self.rows)))
+
+    def node_id(self) -> str:
+        return f"table:{self.kind}"
+
+    def to_dict(self) -> dict:
+        return {"kind": self.kind, "columns": list(self.columns),
+                "rows": [list(row) for row in self.rows], "grade": self.grade,
+                "source": self.source, "stateful": self.stateful,
+                "row_ids": list(self.row_ids())}
+
+
+@dataclass(frozen=True)
+class TransitionFact:
+    """One state transition: ``from`` on ``condition`` goes to ``to``."""
+
+    from_state: str
+    condition: str
+    to_state: str
+    output: str | None = None
+    grade: str = GRADE_VERIFIED
+
+    def node_id(self) -> str:
+        return f"fsm:{self.from_state}->{self.to_state}"
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class FsmFact:
+    """State set plus transitions, as written in the prompt."""
+
+    kind: str = "state_diagram"
+    states: tuple[str, ...] = ()
+    transitions: tuple[TransitionFact, ...] = ()
+    output_style: str = "unknown"
+    grade: str = GRADE_VERIFIED
+    source: str = "fsm"
+
+    def node_ids(self) -> tuple[str, ...]:
+        return tuple(item.node_id() for item in self.transitions)
+
+    def to_dict(self) -> dict:
+        return {"kind": self.kind, "states": list(self.states),
+                "transitions": [item.to_dict() for item in self.transitions],
+                "output_style": self.output_style, "grade": self.grade,
+                "source": self.source}
+
+
+@dataclass(frozen=True)
+class ExprFact:
+    """A derived operator constraint (operator, comparison, direction)."""
+
+    kind: str
+    expression: str
+    quote: str
+    grade: str = GRADE_PARSED
+    source: str = "regex"
+
+    def node_id(self) -> str:
+        return f"expr:{self.kind}"
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
 class SpecIR:
     overrides: tuple[Override, ...] = ()
     # Literal behavioural statements ("X is set to Y", "the control branch is
     # selected when Z is low"). Quoted verbatim so they can be re-checked.
     facts: tuple[Override, ...] = ()
+    # Structured sections. Empty when the source did not pass its own gate:
+    # an unverified read contributes nothing here, exactly as it contributes
+    # nothing to the prompt.
+    ports: tuple[PortFact, ...] = ()
+    tables: tuple[TableFact, ...] = ()
+    fsm: FsmFact | None = None
+    exprs: tuple[ExprFact, ...] = ()
     quotes: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {"overrides": [item.to_dict() for item in self.overrides],
                 "facts": [item.to_dict() for item in self.facts],
+                "ports": [item.to_dict() for item in self.ports],
+                "tables": [item.to_dict() for item in self.tables],
+                "fsm": self.fsm.to_dict() if self.fsm else None,
+                "exprs": [item.to_dict() for item in self.exprs],
                 "quotes": dict(self.quotes)}
+
+    def node_ids(self) -> tuple[str, ...]:
+        """Every addressable fact, in a stable order (coverage attaches here)."""
+        ids: list[str] = [item.node_id() for item in self.ports]
+        for table in self.tables:
+            ids.extend(table.row_ids())
+        if self.fsm:
+            ids.extend(self.fsm.node_ids())
+        ids.extend(item.node_id() for item in self.exprs)
+        ids.extend(f"override:{item.kind}" for item in self.overrides)
+        return tuple(ids)
 
     def get(self, kind: str) -> Override | None:
         for item in self.overrides:
@@ -261,30 +400,162 @@ def extract_facts(prompt: str) -> tuple[Override, ...]:
     return tuple(facts)
 
 
-def build_spec_ir(prompt: str) -> SpecIR:
+def _table_facts(tool_context, grade: str) -> tuple[TableFact, ...]:
+    """Literal rows from the audited rule reader, one record per table."""
+    facts: list[TableFact] = []
+    for table in getattr(tool_context, "tables", None) or ():
+        kind = str(getattr(table, "kind", "") or "")
+        rows = getattr(table, "rows", None) or ()
+        if kind in ("", "unknown") or not rows:
+            continue
+        facts.append(TableFact(
+            kind=kind,
+            columns=tuple(str(cell) for cell in getattr(table, "columns", ()) or ()),
+            rows=tuple(tuple(str(cell) for cell in row) for row in rows),
+            grade=grade,
+            stateful=bool(getattr(table, "stateful", False))))
+    return tuple(facts)
+
+
+def _fsm_fact(tool_context, grade: str) -> FsmFact | None:
+    """State set and transitions, from the structure the reader derived."""
+    structure = (getattr(tool_context, "artifacts", None) or {}).get("_fsm_full") or {}
+    if not isinstance(structure, dict):
+        return None
+    transitions: list[TransitionFact] = []
+    for item in structure.get("transitions") or ():
+        if not isinstance(item, dict) or not item.get("from") or not item.get("to"):
+            continue
+        transitions.append(TransitionFact(
+            from_state=str(item["from"]),
+            condition=str(item.get("input") or ""),
+            to_state=str(item["to"]),
+            output=item.get("output"),
+            grade=grade))
+    if not transitions:
+        return None
+    return FsmFact(
+        kind=str(structure.get("kind") or "state_diagram"),
+        states=tuple(str(state) for state in structure.get("states") or ()),
+        transitions=tuple(transitions),
+        output_style=str(structure.get("output_style") or "unknown"),
+        grade=grade)
+
+
+def _port_facts(contract) -> tuple[PortFact, ...]:
+    facts: list[PortFact] = []
+    for port in getattr(contract, "ports", None) or ():
+        width = getattr(port, "width", None)
+        known = bool(getattr(port, "width_known", True))
+        facts.append(PortFact(
+            name=str(getattr(port, "name", "")),
+            direction=str(getattr(port, "direction", "")),
+            width=int(width) if known and isinstance(width, int) and width > 0 else None))
+    return tuple(facts)
+
+
+def _expr_facts(overrides: tuple[Override, ...]) -> tuple[ExprFact, ...]:
+    """Operator constraints: the part of an override an expression can carry."""
+    return tuple(ExprFact(kind=item.kind, expression=item.value, quote=item.quote)
+                 for item in overrides if item.required_rtl)
+
+
+def build_spec_ir(prompt: str, *, contract=None, tool_context=None,
+                  verified: bool = False) -> SpecIR:
+    """Build the IR.
+
+    ``tool_context`` is the rule reader's context. Its tables and FSM are only
+    kept when ``verified`` is true, i.e. when that read passed its own audit:
+    an unverified read contributes nothing here, exactly as it contributes
+    nothing to the prompt. Rejected reads must not reach generation through
+    this door either.
+    """
     overrides = extract_overrides(prompt)
     facts = extract_facts(prompt)
+    grade = GRADE_VERIFIED if verified else GRADE_PARSED
+    tables = _table_facts(tool_context, grade) if verified else ()
+    fsm = _fsm_fact(tool_context, grade) if verified else None
     quotes = {item.kind: item.quote for item in overrides}
-    return SpecIR(overrides=overrides, facts=facts, quotes=quotes)
+    return SpecIR(overrides=overrides, facts=facts, ports=_port_facts(contract),
+                  tables=tables, fsm=fsm, exprs=_expr_facts(overrides), quotes=quotes)
+
+
+_HEADER = (
+    "PUBLIC OVERRIDES (literal quotes from this prompt).",
+    "These state the behaviour of THIS task. Similar-looking familiar tasks",
+    "differ here; implement the quotes, not the remembered design.",
+)
+
+
+def _override_lines(ir: SpecIR) -> list[str]:
+    return [f'- {item.kind} = {item.value}: "{item.quote}"'
+            + (f"  [{item.note}]" if item.note else "")
+            for item in ir.overrides]
+
+
+def _statement_lines(ir: SpecIR) -> list[str]:
+    if not ir.facts:
+        return []
+    return (["", "PUBLIC STATEMENTS (literal, one per line; each must hold):"]
+            + [f'- "{item.quote}"' for item in ir.facts])
+
+
+def _table_lines(ir: SpecIR, max_rows: int) -> list[str]:
+    if not ir.tables:
+        return []
+    lines = ["", "PUBLIC TABLES (verbatim rows from this prompt; each row must hold):"]
+    for table in ir.tables:
+        header = f"[{table.kind} | {table.grade} | {len(table.rows)} rows]"
+        if table.columns:
+            header += " columns: " + ", ".join(table.columns)
+        lines.append(header)
+        shown = table.rows[:max_rows]
+        for row in shown:
+            lines.append("  " + " | ".join(row))
+        if len(table.rows) > len(shown):
+            lines.append(f"  ... {len(table.rows) - len(shown)} more rows in spec_ir.json")
+    return lines
+
+
+def _fsm_lines(ir: SpecIR) -> list[str]:
+    fsm = ir.fsm
+    if fsm is None:
+        return []
+    lines = ["", f"PUBLIC STATE MACHINE (verbatim | {fsm.grade}): "
+                 f"states {', '.join(fsm.states)}; output style {fsm.output_style}"]
+    for item in fsm.transitions:
+        line = f"  {item.from_state} -> {item.to_state}"
+        if item.condition:
+            line += f" when {item.condition}"
+        if item.output:
+            line += f"  (output {item.output})"
+        lines.append(line)
+    return lines
 
 
 def render_overrides(ir: SpecIR) -> str:
     """Prompt section listing every literal deviation point and statement."""
     if not ir.overrides and not ir.facts:
         return ""
-    lines = [
-        "PUBLIC OVERRIDES (literal quotes from this prompt).",
-        "These state the behaviour of THIS task. Similar-looking familiar tasks",
-        "differ here; implement the quotes, not the remembered design.",
-    ]
-    for item in ir.overrides:
-        suffix = f"  [{item.note}]" if item.note else ""
-        lines.append(f'- {item.kind} = {item.value}: "{item.quote}"{suffix}')
-    if ir.facts:
-        lines.append("")
-        lines.append("PUBLIC STATEMENTS (literal, one per line; each must hold):")
-        for item in ir.facts:
-            lines.append(f'- "{item.quote}"')
+    return "\n".join(list(_HEADER) + _override_lines(ir) + _statement_lines(ir))
+
+
+def render(ir: SpecIR, *, include_tables: bool = True,
+           max_table_rows: int = 16) -> str:
+    """Full IR block: overrides, literal tables, state machine, statements.
+
+    Tables and the state machine go after the overrides because they carry the
+    source rows the derived prose contract was reduced from; a minimisation
+    error shows up here instead of staying hidden behind an equation.
+    """
+    lines = list(_HEADER)
+    lines += _override_lines(ir)
+    if include_tables:
+        lines += _table_lines(ir, max_table_rows)
+    lines += _fsm_lines(ir)
+    lines += _statement_lines(ir)
+    if len(lines) == len(_HEADER):
+        return ""
     return "\n".join(lines)
 
 

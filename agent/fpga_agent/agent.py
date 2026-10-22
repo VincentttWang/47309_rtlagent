@@ -48,7 +48,7 @@ from fpga_agent.semantic_ir import (
 from fpga_agent.deterministic_context import (
     build_contract_context as build_deterministic_contract_context,
 )
-from fpga_agent.spec_ir import build_spec_ir, render_overrides
+from fpga_agent.spec_ir import build_spec_ir, render
 
 
 AGENT_GENERATION_SYSTEM_PROMPT = """Generate synthesizable SystemVerilog RTL.
@@ -570,9 +570,10 @@ def run_agent(
         encoding="utf-8",
     )
     design_context = format_design_context(design_contract)
-    deterministic_spec_context, deterministic_spec_metadata = build_deterministic_contract_context(
-        task.task_id, task.prompt, run_dir
-    )
+    deterministic_spec_context, deterministic_spec_metadata, understanding_tree = \
+        build_deterministic_contract_context(
+            task.task_id, task.prompt, run_dir, include_tree=True
+        )
     explicit_fsm_table = extract_explicit_moore_table(task.prompt, design_contract)
     explicit_fsm_context = ""
     if explicit_fsm_table is not None:
@@ -596,8 +597,15 @@ def run_agent(
     public_context = task.prompt + "\n\n" + design_context
     # Literal deviation points go first: a familiar-looking task with one
     # flipped sentence must not be reconstructed from the familiar template.
-    spec_ir = build_spec_ir(task.prompt)
-    overrides_block = render_overrides(spec_ir)
+    # Tables and the state machine come from the same audited read that
+    # produced the prose contract above; a rejected read contributes nothing.
+    spec_ir = build_spec_ir(
+        task.prompt,
+        contract=design_contract,
+        tool_context=getattr(understanding_tree, "context", None),
+        verified=bool(deterministic_spec_metadata.get("accepted")),
+    )
+    overrides_block = render(spec_ir)
     if overrides_block:
         public_context += "\n\n" + overrides_block
     try:
