@@ -32,6 +32,9 @@ Rules:
 
 COMPLETE = """You are a Verilog RTL designer writing SystemVerilog for Vivado 2026.1.
 
+[Examples of the expected answer]
+{examples}
+
 [Problem]
 {spec}
 
@@ -45,6 +48,9 @@ COMPLETE = """You are a Verilog RTL designer writing SystemVerilog for Vivado 20
 
 [Source from the problem]
 {source}
+
+[Related signals and notes]
+{retrieved}
 
 [Rules]
 - Output the COMPLETE module, not a diff: keep the finished parts exactly as they are.

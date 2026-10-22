@@ -48,7 +48,8 @@ def make_plan(client: Client, spec: str, *, max_subtasks: int = 6,
 
 
 def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "TopModule",
-                 timeout_each: float | None = None) -> tuple[str, list[dict]]:
+                 timeout_each: float | None = None, examples: str = "",
+                 retrieved: dict[str, str] | None = None) -> tuple[str, list[dict]]:
     """Complete the module subtask by subtask, feeding the previous code forward.
 
     A subtask that returns no code block is skipped rather than aborting: partial
@@ -56,11 +57,14 @@ def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "Top
     """
     steps: list[dict] = []
     code = ""
+    retrieved = retrieved or {}
     if not plan:
         plan = [{"id": "1", "content": f"Implement {top} fully.", "source": spec}]
     for item in plan:
-        prompt = prompts.COMPLETE.format(spec=spec, previous=code or "(nothing yet)",
-                                         task=item["content"], source=item.get("source") or "")
+        prompt = prompts.COMPLETE.format(
+            spec=spec, previous=code or "(nothing yet)",
+            task=item["content"], source=item.get("source") or "",
+            examples=examples or "(none)", retrieved=retrieved.get(item["id"]) or "(none)")
         answer = client.ask(prompt, max_tokens=2048, timeout=timeout_each)
         candidate = extract_module(answer.text, top, allow_any=True) or ""
         step = {"id": item["id"], "seconds": round(answer.seconds, 2),

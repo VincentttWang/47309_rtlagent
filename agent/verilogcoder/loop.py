@@ -10,7 +10,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from verilogcoder import planner, prompts, simulate, waveform
+from verilogcoder import entities as entity_stage
+from verilogcoder import planner, prompts, retrieval, simulate, waveform
+from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
 from verilogcoder.task import Budget, TaskState, extract_module
 
@@ -50,9 +52,22 @@ def solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     task.record("plan", seconds, bool(plan), f"{len(plan)} subtasks")
 
     started = time.monotonic()
+    entities, seconds = entity_stage.extract(client, task.prompt,
+                                             timeout=budget.slice(0.2, 90.0))
+    task.record("entities", seconds, bool(entities.get("signals")),
+                f"{len(entities.get('signals') or [])} signals")
+
+    started = time.monotonic()
+    graph = retrieval.build(plan, entities)
+    retrieved = {item["id"]: retrieval.query(graph, item["id"]) for item in plan}
+    task.record("retrieval", time.monotonic() - started,
+                any(retrieved.values()),
+                f"{sum(1 for text in retrieved.values() if text)}/{len(plan)} subtasks with context")
+
+    started = time.monotonic()
     module, steps = planner.write_module(
-        client, task.prompt, plan, top=top,
-        timeout_each=budget.slice(0.5, 120.0))
+        client, task.prompt, plan, top=top, retrieved=retrieved,
+        examples=ICL_EXAMPLES, timeout_each=budget.slice(0.5, 120.0))
     task.record("complete", time.monotonic() - started, bool(module),
                 f"{len(steps)} subtasks completed")
     if not module:
