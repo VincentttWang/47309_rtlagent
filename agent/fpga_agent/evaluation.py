@@ -16,7 +16,12 @@ from fpga_agent.verilog_eval import EvaluationBundle, PublicRTLTask
 from fpga_agent.vivado import verify_rtl, verify_rtl_structure, verify_rtl_synthesis, detect_clock_name
 from fpga_agent.vivado_lint import run_public_lint
 from fpga_agent.trace import record
-from fpga_agent.verification_evidence import executed_points, scoped_behavior, scenario_observations
+from fpga_agent.verification_evidence import (
+    coverage_claim,
+    executed_points,
+    scoped_behavior,
+    scenario_observations,
+)
 
 
 VERILOG_EVAL_FAIL_PATTERNS = (
@@ -41,6 +46,7 @@ def evaluate_public_candidate(
     semantic_ir: dict | None = None,
     self_testbench_file: Path | None = None,
     self_test_repair_eligible: bool = False,
+    self_test_coverage: dict | None = None,
     accepted_plan: dict | None = None,
     lint_enabled: bool = True,
     defer_synthesis: bool = False,
@@ -114,11 +120,17 @@ def evaluate_public_candidate(
                 total_timeout=total_timeout,
                 **synthesis_options,
             )
+            claim = coverage_claim(self_test_coverage)
             evaluation["self_test"] = {
                 "source": "generated_from_public_prompt_only",
                 "testbench_file": str(self_testbench_file),
                 "repair_eligible": self_test_repair_eligible,
-                "status": "passed" if verification.passed else "failed",
+                # A pass over part of the interface is not a pass of the
+                # design: without a comparison for every output the test
+                # cannot claim success, whatever the simulation printed.
+                "status": ("partial" if verification.passed and claim["claim"] == "partial"
+                           else "passed" if verification.passed else "failed"),
+                "coverage": claim,
             }
             evaluation['scenario_observations'] = scenario_observations(
                 verification.to_dict(), testbench=self_testbench_file, task=task)

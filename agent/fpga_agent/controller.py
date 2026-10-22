@@ -179,6 +179,7 @@ def run_controller(
     semantic_ir: dict | None = None,
     self_testbench_file: Path | None = None,
     self_test_repair_eligible: bool = False,
+    self_test_coverage: dict | None = None,
     accepted_plan: dict | None = None,
     require_behavioral_verification: bool = False,
     test_recovery_provider=None,
@@ -358,6 +359,7 @@ def run_controller(
             total_timeout=remaining,
             self_testbench_file=self_testbench_file,
             self_test_repair_eligible=self_test_repair_eligible,
+            self_test_coverage=self_test_coverage,
         )
         if semantic_ir is not None:
             evaluation_arguments["semantic_ir"] = semantic_ir

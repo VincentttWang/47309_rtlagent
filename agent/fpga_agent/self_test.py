@@ -5,7 +5,7 @@ import re
 import time
 import urllib.parse
 from collections import deque
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from fpga_agent.design_contract import DesignContract, extract_design_contract
@@ -13,6 +13,7 @@ from fpga_agent.fsm_table import MooreTableRow, extract_explicit_moore_table
 from fpga_agent.generation import extract_rtl
 from fpga_agent.llm import GenerationResponse, GenerationTimeoutError, OpenAICompatibleClient, reasoning_request_policy
 from fpga_agent.rtl_checks import PortContract, extract_port_contract
+from fpga_agent.verification_evidence import coverage_claim
 from fpga_agent.public_boundaries import public_boundary_review, format_public_boundary_review
 from fpga_agent.verilog_eval import PublicRTLTask
 from fpga_agent.public_storage_tests import reset_duration_testbench, edge_output_stability_testbench
@@ -160,9 +161,34 @@ class SelfTestGenerationResult:
     repair_eligible: bool = False
     attempts: tuple[dict, ...] = field(default_factory=tuple)
     retryable: bool = True
+    # Output coverage this test actually exercised. Empty means "no claim",
+    # which keeps the old behaviour; a partial claim downgrades the status.
+    coverage: dict = field(default_factory=dict)
+
+    @property
+    def status(self) -> str:
+        """passed / partial / unknown — never ``passed`` over an uncovered output."""
+        if not self.accepted:
+            return "unknown"
+        return "partial" if self.coverage.get("claim") == "partial" else "passed"
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        return {**asdict(self), "status": self.status}
+
+
+def with_coverage(result: SelfTestGenerationResult,
+                  coverage: dict | None) -> SelfTestGenerationResult:
+    """Attach the coverage claim, and withdraw the repair licence if it is partial.
+
+    A test that never compared an output cannot authorize an edit to the logic
+    that drives it. This is the second half of the repair gate: the first half
+    decides whether the evidence is authoritative, this one whether it is wide
+    enough to act on.
+    """
+    claim = coverage_claim(coverage)
+    if claim["claim"] == "partial" and result.repair_eligible:
+        result = replace(result, repair_eligible=False)
+    return replace(result, coverage=claim)
 
 
 def _sv_type(port: PortContract) -> str:
@@ -1258,10 +1284,11 @@ def generate_public_self_test(
                 item['scope'] = comparison_scope(relation_source, contract)
     for item in inventory:
         item["capabilities"] = CHECK_CAPABILITIES.get(item.get("check"), [])
+    output_coverage = coverage_summary(contract, inventory, selected_checks)
     (run_dir / "coverage_inventory.json").write_text(json.dumps({
         "schema_version": 1, "checks": inventory, "requested_scenarios": coverage_scenarios or [],
         "selected_checks": selected_checks,
-        "output_coverage": coverage_summary(contract, inventory, selected_checks),
+        "output_coverage": output_coverage,
         "requirement_coverage": "not_proven",
         "model_generation_enabled": allow_model_generation,
         "uncovered_action": "experimental model checks" if allow_model_generation else "record functional coverage as unverified",
@@ -1272,10 +1299,10 @@ def generate_public_self_test(
         path=run_dir/'self_test.sv';path.write_text(render_scenarios(relation_history,contract),encoding='utf-8')
         literal=temporal.source=='literal_public_relation'
         model_reading=temporal.source=='model_reading_unconfirmed'
-        result=SelfTestGenerationResult(True,temporal.kind+'_public_history',str(path.resolve()),
+        result=with_coverage(SelfTestGenerationResult(True,temporal.kind+'_public_history',str(path.resolve()),
             source='deterministic_public_contract' if literal else 'reading_relation_history' if model_reading else 'literal_relation_history',
             confidence='authoritative_public_history' if literal else 'advisory_model_reading' if model_reading else 'advisory_incomplete_public_relation',
-            repair_eligible=literal,retryable=False)
+            repair_eligible=literal,retryable=False), output_coverage)
         (run_dir/'result.json').write_text(json.dumps(result.to_dict(),indent=2),encoding='utf-8')
         return result
     deterministic = (combine_deterministic_tests(checks), checks[0][1] if len(checks) == 1 else "composed_public_contracts") if checks else None
@@ -1315,14 +1342,14 @@ def generate_public_self_test(
                 (run_dir/'public_matrix.json').write_text(json.dumps(matrix_evidence,indent=2),encoding='utf-8')
         path = run_dir / "self_test.sv"
         path.write_text(source, encoding="utf-8")
-        result = SelfTestGenerationResult(
+        result = with_coverage(SelfTestGenerationResult(
             accepted=True,
             reason=reason,
             testbench_file=str(path.resolve()),
             source="deterministic_public_contract",
             confidence="authoritative" if mapping_confirmed else "advisory_public_axis_binding",
             repair_eligible=mapping_confirmed,
-        )
+        ), output_coverage)
         (run_dir / "result.json").write_text(
             json.dumps(result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
         )

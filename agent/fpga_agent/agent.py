@@ -1911,6 +1911,7 @@ def run_agent(
             semantic_ir=validated_semantic_ir,
             self_testbench_file=self_testbench_file,
             self_test_repair_eligible=self_test_repair_eligible,
+            self_test_coverage=(self_test_metadata or {}).get("coverage"),
             accepted_plan=compact_plan,
             require_behavioral_verification=generation_config.self_test_enabled,
             test_recovery_provider=recover_public_test if generation_config.self_test_enabled else None,

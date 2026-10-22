@@ -11,9 +11,41 @@ def scoped_behavior(test_status: str | None, authoritative: bool) -> tuple[str, 
     if test_status == "passed":
         return (("public_self_test_passed", "trusted_public_checks") if authoritative else
                 ("advisory_checks_passed", "advisory_public_checks"))
+    if test_status == "partial":
+        # The test ran and passed, but never compared every declared output.
+        # A pass over part of the interface is not a pass of the design.
+        return "public_self_test_partial", "partial_public_checks"
     if test_status in ("failed", "advisory_failed"):
         return "public_self_test_failed", "failed_public_checks"
     return "unverified", "structural_only"
+
+
+COVERAGE_COMPLETE = "complete"
+COVERAGE_PARTIAL = "partial"
+COVERAGE_UNKNOWN = "unknown"
+
+
+def coverage_claim(coverage: dict | None) -> dict:
+    """Normalise output coverage into the claim a caller may rely on.
+
+    Three outcomes, and the middle one is the point of this function:
+
+    * ``complete`` - every output had an identified comparison.
+    * ``partial``  - at least one output was compared, at least one was not, so
+      a pass of this test is not a pass of the design.
+    * ``unknown``  - no identified comparison at all. That is "no information",
+      not "nothing covered": when a check's scope was never recorded we cannot
+      tell a narrow test from an untracked one, and downgrading here would
+      punish the second case for the first one's fault.
+    """
+    if not isinstance(coverage, dict) or not coverage:
+        return {"covered": [], "uncovered": [], "claim": COVERAGE_UNKNOWN}
+    covered = [str(name) for name in coverage.get("outputs_with_identified_comparisons") or ()]
+    uncovered = [str(name) for name in coverage.get("outputs_without_identified_comparison") or ()]
+    if not covered:
+        return {"covered": [], "uncovered": uncovered, "claim": COVERAGE_UNKNOWN}
+    return {"covered": covered, "uncovered": uncovered,
+            "claim": COVERAGE_PARTIAL if uncovered else COVERAGE_COMPLETE}
 
 
 def executed_points(verification: dict, *, testbench: Path, candidate_sha256: str,
