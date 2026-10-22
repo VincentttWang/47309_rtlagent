@@ -604,6 +604,16 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
         "private_assets_supplied": False, "coverage_scenarios": coverage_scenarios or []}, ensure_ascii=False, indent=2), encoding="utf-8")
     attempts = []
     result = {"status": "unknown", "diagnostics": [], "reason": "review budget exhausted"}
+    response_format={'type':'json_object'}
+    scenario_catalog={}
+    if allow_scenario_execution:
+        from fpga_agent.test_scenarios import scenario_support,review_scenario_format
+        contract=extract_design_contract(task.prompt,design_top=task.design_top)
+        if scenario_support(contract)[0]:
+            response_format,scenario_catalog=review_scenario_format(contract,task.prompt)
+            public_input+='\nSCENARIO PUBLIC EVIDENCE CATALOG:\n'+json.dumps(scenario_catalog)
+            public_input+='\nFor scenario spec_quote select a catalogue ID; use empty text only on setup steps without assertions. '
+            public_input+='Drive every non-clock input explicitly on every step. The schema owns phase/cycles and legal port names.'
     system = ((EXECUTABLE_REVIEW_SYSTEM + REVIEW_SCENARIO_PROTOCOL) if allow_scenario_execution
               else REVIEW_SYSTEM + INDEX_RELATION_PROTOCOL + RELATION_SANITY)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": public_input}]
@@ -614,7 +624,7 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
         (attempt_dir / "request.json").write_text(json.dumps({"messages": messages}, ensure_ascii=False, indent=2), encoding="utf-8")
         try:
             response = client.generate(model=model, messages=messages, temperature=0.0, top_p=0.01,
-                max_tokens=4096, reasoning_effort="none", response_format={"type": "json_object"},
+                max_tokens=4096, reasoning_effort="none", response_format=response_format,
                 # Keep the other half for independent confirmation OR one
                 # supported relation derivation, never another full critique.
                 timeout_seconds=min(remaining, timeout_seconds / 2),
@@ -625,6 +635,9 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
             if response.finish_reason not in ('timeout','length'):
                 payload_review = json.loads(response.text)
                 proposed = payload_review.get('scenarios') if isinstance(payload_review,dict) else None
+                if proposed is not None and scenario_catalog:
+                    from fpga_agent.test_scenarios import bind_scenario_evidence
+                    proposed=bind_scenario_evidence(proposed,scenario_catalog)
                 if proposed is None and allow_scenario_execution and result['status'] == 'grounded_model_conflict':
                     # A concrete point without OLD-state assumptions needs no
                     # model-authored history: execute its exact public inputs.
@@ -655,6 +668,8 @@ def review_candidate(*, client, model: str, task, source: str, plan: dict | None
                         errors = ['review witness exceeds one trace / 12 steps']
                     result['scenario_validation_errors'] = errors
                     if not errors:
+                        if result.get('reason')=='contradictory verdict':
+                            result['reason']='executable_witness_requires_execution_not_a_design_verdict'
                         (run_dir/'scenarios.json').write_text(json.dumps(proposed,indent=2),encoding='utf-8')
                         tb = run_dir/'self_test.sv'
                         tb.write_text(render_scenarios(proposed,contract),encoding='utf-8')

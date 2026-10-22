@@ -122,6 +122,8 @@ class CandidateRecord:
     comparison_reason: str = ""
     witness_passed: tuple[str, ...] = ()
     witness_failed: tuple[str, ...] = ()
+    width_diagnostic_complete: bool = False
+    confirmed_dut_hazards: int = 0
 
 
 def structural_progress(evaluation: dict) -> int:
@@ -146,6 +148,11 @@ def prefer_candidate(new: CandidateRecord, old: CandidateRecord) -> tuple[bool, 
         return new.passed, "completed_public_verification"
     same_suite = bool(new.verification_key and new.verification_key == old.verification_key)
     same_structure = bool(new.structural_key and new.structural_key == old.structural_key)
+    if (same_structure and same_suite and new.width_diagnostic_complete and old.width_diagnostic_complete
+            and old.confirmed_dut_hazards and not new.confirmed_dut_hazards
+            and new.structural_rank >= old.structural_rank
+            and set(old.witness_passed + old.witness_failed) <= set(new.witness_passed)):
+        return True, 'same_tools_confirmed_width_hazards_resolved_no_known_regression'
     if same_structure and new.structural_rank != old.structural_rank:
         return new.structural_rank > old.structural_rank, "comparable_dut_structure_only"
     if same_structure and new.structural_rank >= 3 and old.structural_rank >= 3:
@@ -233,6 +240,8 @@ class CandidateLedger:
             passed=bool(evaluation.get("passed")),
             stop_reason=str(evaluation.get("stop_reason", "unknown")),
             failure_category=failure.get("category"),
+            width_diagnostic_complete=bool(evaluation.get('width_diagnostic_check_complete')),
+            confirmed_dut_hazards=len(evaluation.get('confirmed_dut_diagnostics',[])),
             wall_time_seconds=float(evaluation.get("wall_time_seconds", 0.0)),
             verification_key=evaluation.get("verification_key"),
             structural_key=evaluation.get("structural_key"),

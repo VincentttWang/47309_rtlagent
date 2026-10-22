@@ -43,6 +43,14 @@ def validate_relation(row, prompt, contract):
     from fpga_agent.vector_relations import KINDS, validate_vector
     if kind in KINDS:
         validate_vector(kind,signals,parameters,contract)
+        from fpga_agent.public_numeric_evidence import relation_numeric_conflicts
+        conflicts=relation_numeric_conflicts(row,prompt)
+        if conflicts:raise ValueError('; '.join(conflicts))
+    elif kind=='combinational':
+        if signals or set(parameters)!={'expressions'}:
+            raise ValueError('combinational expressions bind public ports directly')
+        from fpga_agent.expression_relations import compile_expressions
+        compile_expressions(parameters['expressions'], contract)
     elif kind=='index_binding':
         if set(signals)!={'vector'} or set(parameters)!={'logical_indices','physical_indices'}:raise ValueError('unsupported binding relation')
         port=ports[signals['vector']];logical,physical=(parameters[k] for k in ('logical_indices','physical_indices'))
@@ -237,8 +245,16 @@ def resolve_relations(rows, prompt, contract):
     identities={json.dumps([r.kind,r.signals,r.parameters],sort_keys=True) for r in vector_rows}
     vector=vector_rows[0] if len(identities)==1 else None
     if len(identities)>1:conflicts.append('competing vector interpretations remain unverified')
+    combinational = [r for r in relations if r.kind=='combinational']
+    definitions={}
+    for relation in combinational:
+        for output,expression in relation.parameters['expressions'].items():
+            definitions.setdefault(output,set()).add(re.sub(r'\s+','',expression))
+    for output,values in definitions.items():
+        if len(values)>1:conflicts.append('competing combinational interpretations remain unverified: '+output)
     return bindings,temporal,dict(packet,conflicts=conflicts,
         selected_vector=vector.to_dict() if vector else None,
+        selected_combinational=[r.to_dict() for r in combinational],
         selected_state_machine=state_relation.to_dict() if state_relation else None,
         selected_temporal=temporal.to_dict() if temporal else None,
         binding_authority='unconfirmed',adds_model_calls=False)

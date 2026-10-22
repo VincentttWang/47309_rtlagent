@@ -124,6 +124,40 @@ def normalize_scenarios(value, contract):
     return value,changes
 
 
+def review_scenario_format(contract, prompt):
+    """Framework owns public-port names, event encoding and transport bounds.
+
+    The reviewer still chooses stimuli, expected values and supporting clauses.
+    Constrained decoding is not semantic acceptance; normal validators remain.
+    """
+    from fpga_agent.reading_schema import obj,array,integer,enum,public_evidence_catalog
+    inputs={p.name:integer(0,(1<<p.width)-1) for p in contract.ports
+            if p.direction=='input' and p.name not in contract.clock_ports}
+    outputs={p.name:integer(0,(1<<p.width)-1) for p in contract.ports if p.direction=='output'}
+    quotes=public_evidence_catalog(prompt)
+    def step(phase):
+        return obj(dict(inputs=obj(inputs),phase=enum(phase),
+            cycles=integer(1,MAX_STEP_CYCLES) if phase=='edge' else enum(0),
+            expect=obj(outputs,required=[]),spec_quote=enum('',*quotes)))
+    phases=[step('settled')]+([step('edge')] if contract.clock_ports else [])
+    history=obj(dict(schema_version=enum(1),supported=enum(True),limitations=array({'type':'string'},0,8),
+        traces=array(obj(dict(name={'type':'string'},steps=array({'anyOf':phases},1,12))),1,1)))
+    schema=obj(dict(accepted={'type':'boolean'},issues=array({},0,0),scenarios=history,
+        limitations=array({'type':'string'},0,8)),required=['accepted','issues'])
+    return dict(type='json_schema',json_schema=dict(name='executable_public_review',strict=True,schema=schema)),quotes
+
+
+def bind_scenario_evidence(value, catalog):
+    """Replace only source-span IDs; never fill drives, history or expecteds."""
+    value=copy.deepcopy(value)
+    if isinstance(value,dict):
+        for trace in value.get('traces',[]):
+            for step in trace.get('steps',[]):
+                quote=step.get('spec_quote')
+                if isinstance(quote,str) and quote in catalog:step['spec_quote']=catalog[quote]
+    return value
+
+
 def bit_pattern(value,width):
     """Encode a public port value without truncation, eval, or behavior inference."""
     if type(value) is int:
@@ -339,6 +373,14 @@ def bound_scenarios(testbench, task):
         testbench = Path(testbench)
         contract = scenario_contract(testbench, task)
         original = testbench.read_text(encoding='utf-8')
+        from fpga_agent.relation_checks import load_bundle
+        bundle=load_bundle(testbench,task)
+        if bundle is not None:
+            if len(bundle['components'])!=1:
+                return None  # Independent histories must never be concatenated.
+            component=bundle['components'][0]
+            value=component.get('sidecars',{}).get('scenarios.json')
+            return value if value is not None and not validate_scenarios(value,contract,task.prompt) and render_scenarios(value,contract)==component['source'] else None
         for name in ('independent_scenarios.json', 'scenarios.json'):
             sidecar = testbench.parent/name
             if not sidecar.is_file():

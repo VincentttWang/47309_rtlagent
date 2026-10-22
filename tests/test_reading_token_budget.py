@@ -26,13 +26,15 @@ def test_first_and_format_recovery_share_configured_output_limit_and_time(tmp_pa
     route_public_reading(prompt=prompt,contract=extract_design_contract(prompt),
         decision=decide_initial_reasoning(prompt,mode='adaptive',threshold=2),card_supported=False,
         client=SimpleNamespace(generate=invoke),config=config,run_dir=tmp_path,timeout_seconds=60)
-    assert len(calls)==(2 if recover else 1)
+    # A wholly undecodable response has no safe field-local patch. Do not
+    # regenerate the entire reading; retain the public-spec fallback instead.
+    assert len(calls)==1
     assert all(c['max_tokens']==cap for c in calls)
     assert calls[0]['timeout_seconds']==60
     assert all(0<c['timeout_seconds']<=60 for c in calls)
     assert all(c['reasoning_effort']=='none' for c in calls)  # Existing transport/manifest policy remains.
     metadata=json.loads((tmp_path/'reading.json').read_text())
-    assert metadata['status']=='selected' and metadata['reading_max_tokens']==cap
+    assert metadata['status']==('invalid' if recover else 'selected') and metadata['reading_max_tokens']==cap
 
 
 def test_default_capacity_does_not_change_other_stage_budgets(monkeypatch):

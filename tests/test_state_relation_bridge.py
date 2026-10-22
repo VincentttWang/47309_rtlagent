@@ -226,7 +226,9 @@ def test_literal_model_disagreement_keeps_literal_suite_and_records_conflict(tmp
     assert result.repair_eligible  # Literal suite, not a promoted model oracle.
     comparison=json.loads((tmp_path/'public_behavior_resolution.json').read_text())['state_relation_comparison']
     assert comparison['status']=='conflict' and not comparison['model_authority_promoted']
-    assert (tmp_path/'deferred_state_scenarios.json').exists()
+    packet=json.loads((tmp_path/'relation_suite.json').read_text())
+    assert any(c['name']=='state_machine_public_history' and not any(a['repair_eligible'] for a in c['assertions'])
+               for c in packet['components'])
 
 
 @pytest.mark.parametrize('count',[2,3,7])

@@ -30,7 +30,7 @@ Use direct for straightforward behavior that needs no standalone plan; this can
 include a simple register. Use general_plan for interacting conditions, timing,
 index/width relationships, mixed behavior, or unresolved ambiguity. Use state_card
 only for a controller naturally described by states and transitions, without
-auxiliary counters or a datapath. Do not write RTL, solution equations, simulated
+auxiliary counters or a datapath. Do not write RTL implementations, simulated
 answers, or testbenches. Public transitions belong only in behavior_relations,
 not a proposed implementation. Do not invent clocks, resets or initialization.
 Python port facts identify the interface; Python classification is only a hint
@@ -41,7 +41,10 @@ Also return optional "requirements": up to eight short entries
 "outputs":["affected public output"], "timing":"combinational|clocked|asynchronous|uncertain",
 "quote":"short exact public excerpt"}. Include distinct interacting behaviors
 when present, not just one task label. Do not invent internal signal names,
-equations, expected values or priorities. Complete routing fields first; keep
+expected test values or priorities. Requirements are short prose, not equations.
+The supported behavior_relations schemas MAY contain public-output expressions;
+these describe the specification, not an RTL implementation or testbench.
+Complete routing fields first; keep
 requirements short enough to finish within the same response budget.
 When interface declarations conflict with functional prose, also return optional
 "interface_conflicts":[{"port":"exact declared port","declared_direction":"input",
@@ -100,7 +103,8 @@ def routing_prompt(contract):
     """
     base=ROUTER_PROMPT.split('Each entry has kind,')[0]
     base+='Return behavior_relations:[] unless an entry conforms to a schema below. '
-    base+='extracted means at least one COMPLETE entry including its OWN quotes list, not an explanation or an equation. '
+    base+='extracted means at least one COMPLETE entry including its OWN quotes list, not a free-form explanation. '
+    base+='If behavior_relations is empty, relation_assessment.status MUST NOT be extracted. '
     base+='Schemas are representation capabilities, not evidence that this task has that behavior.\n'
     ports=list(contract.ports);inputs=[p for p in ports if p.direction=='input'];outputs=[p for p in ports if p.direction=='output']
     data=[p for p in inputs if p.name not in contract.clock_ports+contract.reset_ports]
@@ -109,6 +113,13 @@ def routing_prompt(contract):
            and contract.reset_style in {'synchronous','asynchronous'}
            and contract.reset_polarity in {'active_high','active_low'})
     schemas=[]
+    if (not contract.clock_ports and not contract.reset_ports and len(inputs)<=6 and 1<=len(outputs)<=8
+            and all(p.width_known and 1<=p.width<=4096 and not p.signed for p in ports)):
+        schemas.append('combinational: signals={}; parameters={expressions:{public_output:"bounded SV value expression"}}. '
+            'Describe CURRENT public output relations, not textbook defaults. Operators may include +,-,&,|,^,~,comparisons, '
+            'bit selects, concatenation, shifts and ?:; no statements/calls/private names. '
+            'Other defined output names mean expected-value dependencies, never observed DUT values; no cycles. '
+            'Omit unspecified outputs. Expressions are unconfirmed semantic proposals, not certificates or RTL modules.')
     # Offer capabilities from interface facts, never an English family phrase
     # or conventional signal name. Extraction stays in this same reading call.
     if len(outputs)==1 and all(p.width_known and 1<=p.width<=512 for p in ports):
@@ -325,19 +336,41 @@ def apply_reading(decision, reading, *, card_supported):
     return updated, route, reasons
 
 
+def _reading_generate(client, **kwargs):
+    """Close the response stream on deadline; retain only a parseable core."""
+    try:
+        return client.generate(stream=True, **kwargs)
+    except Exception as error:
+        partial=getattr(error,'partial_response',None)
+        if partial is not None and partial.text:
+            try:
+                decoded,_=parse_reading_payload(partial.text)
+                if isinstance(decoded,dict) and {'route','behavior','outputs','uncertainties','reason'}<=set(decoded):
+                    # Preserve the real timeout/interrupted finish reason.
+                    # Normal validators still decide whether fields are usable.
+                    return partial
+            except (ValueError,TypeError):
+                pass
+        raise
+
+
 def route_public_reading(*, prompt, contract, decision, card_supported, client,
-                         config, run_dir: Path, timeout_seconds):
+                         config, run_dir: Path, timeout_seconds, recovery_budget=None):
     # A failed retry must not inherit coverage from an earlier reading.
     (run_dir / "reading_coverage.json").unlink(missing_ok=True)
     (run_dir / "reading_behavior_relations.json").unlink(missing_ok=True)
     (run_dir / "reading_relation_entry.json").unlink(missing_ok=True)
     inventory = program_check_inventory(prompt, contract)
+    from fpga_agent.public_numeric_evidence import literal_numeric_facts
+    numeric_facts=literal_numeric_facts(prompt)
     system_prompt=routing_prompt(contract)
-    from fpga_agent.reading_schema import reading_response_format
+    from fpga_agent.reading_schema import reading_response_format,public_evidence_catalog,expand_evidence_references
+    evidence_catalog=public_evidence_catalog(prompt)
+    (run_dir/'reading_evidence_catalog.json').write_text(json.dumps(evidence_catalog,ensure_ascii=False,indent=2),encoding='utf-8')
     output_format=os.environ.get('READING_OUTPUT_FORMAT','json_schema')
     if output_format not in {'json_schema','json_object'}:
         raise ValueError('READING_OUTPUT_FORMAT must be json_schema or json_object')
-    response_format=(reading_response_format(contract,system_prompt) if output_format=='json_schema'
+    response_format=(reading_response_format(contract,system_prompt,public_prompt=prompt) if output_format=='json_schema'
                      else {'type':'json_object'})
     (run_dir/'reading_schema.json').write_text(json.dumps(response_format,ensure_ascii=False,indent=2),encoding='utf-8')
     metadata = {"script_decision": decision.to_dict(), "status": "unavailable",
@@ -351,7 +384,7 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
         metadata["error"] = "no routing budget remains"
     else:
         try:
-            response = client.generate(
+            response = _reading_generate(client,
                 model=config.model,
                 messages=[{"role": "system", "content": system_prompt},
                           {"role": "user", "content": "PUBLIC SPECIFICATION:\n" + prompt
@@ -360,7 +393,11 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
                                "packed_range": p.packed_range, "signed": p.signed}
                                for p in contract.ports])
                            + "\nPROVISIONAL SCRIPT HINTS:\n" + json.dumps(decision.to_dict())
-                           + "\nPROGRAM CHECK INVENTORY:\n" + json.dumps(inventory)}],
+                           + "\nPROGRAM CHECK INVENTORY:\n" + json.dumps(inventory)
+                           + "\nLITERAL NUMERIC CONSTRAINTS (not a complete behavior interpretation):\n" + json.dumps(numeric_facts)
+                           + "\nPUBLIC EVIDENCE CATALOG:\n" + json.dumps(evidence_catalog)
+                           + "\nFor quote/quotes select @public: IDs from this catalogue instead of copying source text. "
+                             "The framework binds each ID to its exact source span. Use short explanations; do not repeat the specification."}],
                 temperature=0.0, top_p=1.0, max_tokens=config.reading_max_tokens, seed=config.seed,
                 reasoning_effort="none", response_format=response_format,
                 timeout_seconds=timeout_seconds,
@@ -372,6 +409,7 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
             optional_notes=[]
             try:
                 decoded,optional_notes=parse_reading_payload(response.text)
+                decoded=expand_evidence_references(decoded,evidence_catalog)
                 reading, normalizations = normalize_reading_outputs(decoded)
                 metadata["normalizations"] = normalizations+optional_notes
                 errors = validate_reading(reading, prompt, contract)
@@ -384,36 +422,89 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
             metadata.update(reading=reading, validation_errors=errors)
             metadata["attempts"] = [{"validation_errors": errors, "finish_reason": response.finish_reason}]
             remaining = timeout_seconds - (time.monotonic() - started)
-            # Repair the reading's own representation, not a circuit or a plan.
+            packet=reading_relations(reading,prompt,contract) if isinstance(reading,dict) else {'relations':[], 'rejected':[]}
+            relation_errors = (relation_entry_report(reading,prompt,packet,inventory)['extraction_errors']
+                               if isinstance(reading,dict) else [])
+            # Replace the old full-response retry with a field-local patch.
+            # Optional relation recovery must not discard a valid routing core.
+            patch_fields=[]
+            if errors and set(errors)=={'output evidence is not an exact public quote'}:
+                patch_fields.append('outputs')
+            recover_relations=(isinstance(reading,dict) and isinstance(reading.get('relation_assessment'),dict)
+                               and reading['relation_assessment'].get('status')=='extracted'
+                               and (bool(packet['rejected']) or
+                                    recovery_budget is not None and not packet['relations']))
+            # An absent relationship is not an encoding error. Do not turn a
+            # field repair into another whole-behavior generation request.
+            if (isinstance(reading, dict) and not packet['relations']
+                    and not reading.get('behavior_relations') and not recover_relations):
+                metadata['relation_recovery_skipped'] = 'no relation payload; valid routing retained without semantic regeneration'
+            if recover_relations:
+                patch_fields += ['relation_assessment','behavior_relations']
+            metadata['relation_recovery_errors']=relation_errors
             # Missing/conflicting public interface facts cannot be repaired by
             # silently changing port directions; retain that uncertainty.
-            if (errors and remaining > 5
-                    and not any(e.startswith('reading contradicts literal external-state scope') for e in errors)
-                    and "public output interface could not be verified" not in errors):
-                corrected = client.generate(
+            if (patch_fields and (remaining > 10 or recovery_budget is not None and
+                    recovery_budget.available('reading_fields',45)>10) and isinstance(reading,dict)
+                    and 'public output interface could not be verified' not in errors
+                    and not any(e.startswith('reading contradicts literal external-state scope') for e in errors)):
+                full_schema=reading_response_format(contract,system_prompt,public_prompt=prompt)['json_schema']['schema']
+                patch_schema=dict(type='object',properties={k:full_schema['properties'][k] for k in patch_fields},
+                                  required=patch_fields,additionalProperties=False)
+                patch_format=dict(type='json_schema',json_schema=dict(name='reading_patch',strict=True,schema=patch_schema))
+                try:
+                    def repair_fields(seconds):
+                        return _reading_generate(client,
                     model=config.model,
                     messages=[{"role": "system", "content": system_prompt},
                               {"role": "user", "content": "PUBLIC SPECIFICATION:\n" + prompt
                                + "\nPUBLIC OUTPUT NAMES:\n" + json.dumps([p.name for p in contract.ports if p.direction == "output"])
                                + "\nPROGRAM CHECK INVENTORY:\n" + json.dumps(inventory)
-                               + "\nPREVIOUS READING:\n" + response.text
-                               + "\nREADING FORMAT/EVIDENCE ERRORS:\n" + json.dumps(errors)
-                               + "\nFix only the reading schema and quotations. Preserve interpretations supported by the public text. "
-                                 "Use actual public excerpts; do not invent interface facts or silently resolve ambiguity. "
-                                 "If interpretation is unsupported, record uncertainty rather than force a route."}],
-                    temperature=0.0, top_p=1.0, max_tokens=config.reading_max_tokens, seed=config.seed,
-                    reasoning_effort="none", response_format=response_format,
-                    timeout_seconds=remaining,
+                               + "\nPREVIOUS FIELDS:\n" + json.dumps({k:reading.get(k) for k in patch_fields})
+                               + "\nREADING FORMAT/EVIDENCE ERRORS (field-local):\n" + json.dumps(errors+relation_errors)
+                               + "\nLITERAL NUMERIC CONSTRAINTS:\n" + json.dumps(numeric_facts)
+                               + "\nPUBLIC EVIDENCE CATALOG:\n" + json.dumps(evidence_catalog)
+                               + "\nReturn ONLY these fields: " + json.dumps(patch_fields)
+                               + ". Do not repeat route/reason/requirements. Select @public: evidence IDs without rewriting quotations. "
+                                 "For extracted, return a complete supported relation; otherwise explicitly report the unresolved prerequisite. "
+                                 "Reset and per-lane enable may coexist; load+enable+mode operations are representable. Never guess semantics."}],
+                    temperature=0.0, top_p=1.0, max_tokens=min(config.reading_max_tokens,2048), seed=config.seed,
+                    reasoning_effort="none", response_format=patch_format if output_format=='json_schema' else {'type':'json_object'},
+                    timeout_seconds=seconds,
                 )
-                (run_dir / "reading_repair_response.txt").write_text(corrected.text, encoding="utf-8")
-                decoded,optional_notes=parse_reading_payload(corrected.text)
-                reading, normalizations = normalize_reading_outputs(decoded)
-                metadata["normalizations"] = normalizations+optional_notes
-                errors = validate_reading(reading, prompt, contract)
-                if corrected.finish_reason == "length" and not optional_notes: errors.append("truncated reading")
-                if optional_notes:metadata['optional_tail_unavailable']=True
-                metadata["attempts"].append({"validation_errors": errors, "finish_reason": corrected.finish_reason})
-                metadata.update(reading=reading, validation_errors=errors)
+                    corrected=(recovery_budget.call('reading_fields',45,repair_fields) if recovery_budget is not None
+                               else repair_fields(min(remaining,30.0)))
+                    (run_dir / "reading_repair_response.txt").write_text(corrected.text, encoding="utf-8")
+                    patch=json.loads(corrected.text)
+                    patch=expand_evidence_references(patch,evidence_catalog)
+                    if not isinstance(patch,dict) or not set(patch_fields)<=set(patch) or corrected.finish_reason=='length':
+                        raise ValueError('Incomplete or unexpected reading patch fields')
+                    # Legacy transports may return a full object despite the
+                    # patch request. Never apply their unrelated fields.
+                    patch={key:patch[key] for key in patch_fields}
+                    merged=dict(reading,**patch)
+                    repaired_packet=reading_relations(merged,prompt,contract)
+                    if (merged.get('relation_assessment',{}).get('status')=='extracted'
+                            and not repaired_packet['relations']):
+                        raise ValueError('extracted requires at least one accepted complete relation')
+                    merged,normalizations=normalize_reading_outputs(merged)
+                    new_errors=validate_reading(merged,prompt,contract)
+                    if not new_errors or new_errors==errors:
+                        reading,errors=merged,new_errors
+                    metadata['normalizations']+=normalizations
+                    metadata['attempts'].append(dict(fields=patch_fields,validation_errors=new_errors,finish_reason=corrected.finish_reason))
+                except Exception as error:
+                    metadata['patch_failure']=dict(error_type=type(error).__name__,error=str(error),preserved_core=not bool(errors))
+                metadata.update(reading=reading,validation_errors=errors)
+            if errors and isinstance(reading,dict):
+                # A failed output-summary quotation must not erase separately
+                # grounded, type-checked behavior relations. They remain
+                # advisory and do not authorize a route or RTL repair.
+                salvage=reading_relations(reading,prompt,contract)
+                if salvage['relations']:
+                    (run_dir/'reading_behavior_relations.json').write_text(json.dumps(salvage,ensure_ascii=False,indent=2),encoding='utf-8')
+                    metadata['partial_relation_salvage']=dict(accepted=len(salvage['relations']),
+                        core_reading_accepted=False,semantic_correctness='not_proven')
             if not errors:
                 for row in reading["outputs"]:
                     for behavior in output_behaviors(row) + ([row] if "behaviors" in row and "quote" in row else []):
@@ -447,7 +538,8 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
                         output_quotes=[dict(name=row['name'],quotes=[b['quote'] for b in output_behaviors(row)])
                                        for row in reading['outputs']],uncertainties=reading['uncertainties'])
                     metadata['forwarding_policy']='literal_scope_facts_and_public_quotes_only'
-                context = ("MODEL PUBLIC READING (provisional; independently check against the full specification):\n"
+                context = ("LITERAL NUMERIC CONSTRAINTS (source values only; not complete behavior):\n"+json.dumps(numeric_facts)+"\n"
+                           + "MODEL PUBLIC READING (provisional; independently check against the full specification):\n"
                            + json.dumps(forwarded, ensure_ascii=False)
                            + "\nScript classifications are routing hints, not authoritative behavior requirements.")
                 (run_dir / "reading.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -463,4 +555,6 @@ def route_public_reading(*, prompt, contract, decision, card_supported, client,
     # the old route explicitly, without claiming the model agreed with it.
     (run_dir / "reading.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     record("public_reading", rc=1, **metadata)
-    return decision, "script", ""
+    facts_context=("LITERAL NUMERIC CONSTRAINTS (source values only; not a model reading or complete behavior):\n"
+                   +json.dumps(numeric_facts)) if numeric_facts['binary_tables'] or numeric_facts['priority_examples'] else ""
+    return decision, "script", facts_context

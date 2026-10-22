@@ -48,6 +48,11 @@ Return no RTL, replacement test, answer lookup or general checklist.""" + MODULE
 BOUND_SYSTEM = """Derive ONE public output value independently from the PUBLIC
 SPECIFICATION and FRAMEWORK-BOUND INPUT HISTORY. No RTL or previous expected
 answer is supplied. The framework, not you, owns input order and sampling.
+The question's query identifies the EXACT output and final sampling point to
+evaluate. Its inputs are concrete values, not examples to choose among. Derive
+the required value; the observed DUT value is intentionally hidden and is NOT
+a missing premise. A combinational query needs only the final input assignment;
+sequential queries require the ordered history and public initialization rules.
 phase=settled drives inputs then samples without a clock edge. phase=edge
 samples after the LAST of cycles active edges with NBA settled. Initial state
 is unknown unless the public specification establishes it through this history.
@@ -106,6 +111,10 @@ def _validate_bound(payload, packet, prompt, diagnostics=None):
     if canonical is not None and canonical.isdigit():raw=int(canonical)
     expected=bit_pattern(raw,packet['width'])
     if expected is None:return reject('expected_value_invalid')
+    from fpga_agent.public_numeric_evidence import priority_witness_expected
+    constrained=priority_witness_expected(prompt,packet)
+    if constrained is not None and expected!=constrained:
+        return reject('expected_value_contradicts_discriminating_public_example')
     actual=packet['actual'];test_expected=packet['test_expected']
     if expected==test_expected and actual!=expected:verdict='rtl_defect'
     elif expected!=test_expected:verdict='test_defect'
@@ -267,6 +276,30 @@ def review_counterexample(*, client, model, task, evidence, test_source, run_dir
     packet = executed_scenario_witness(evidence,test_source,task)
     if packet:
         (run_dir/'bound_witness.json').write_text(json.dumps(packet,indent=2),encoding='utf-8')
+        from fpga_agent.public_numeric_evidence import priority_witness_expected
+        numeric_expected=priority_witness_expected(task.prompt,packet)
+        if numeric_expected is not None:
+            # An executed, framework-bound combinational witness plus a
+            # discriminating public numeric example is stronger than another
+            # model vote. This authorizes only the witnessed repair, not a pass.
+            if numeric_expected==packet['test_expected'] and numeric_expected!=packet['actual']:
+                verdict='rtl_defect'
+            elif numeric_expected!=packet['test_expected']:
+                verdict='test_defect'
+            else:verdict='unknown'
+            result.update(status=verdict,reason='literal_numeric_witness',scope='executed_literal_numeric_witness_only_not_whole_spec_proof',
+                executed_witness=dict(test_sha256=packet['test_sha256'],
+                    candidate_sha256=packet['candidate_sha256'],
+                    point=f"{packet['trace']}:{packet['step']}:{packet['output']}",
+                    expected=numeric_expected,test_expected=packet['test_expected'],actual=packet['actual']),
+                diagnostics=[json.dumps(dict(witness_id=packet['witness_id'],output=packet['output'],
+                    expected=numeric_expected,test_expected=packet['test_expected'],actual=packet['actual'],
+                    evidence_source='discriminating_public_input_output_example',whole_spec_proven=False))])
+            (run_dir/'result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
+            record('public_counterexample_review',status=verdict,
+                candidate_sha256=evidence.get('candidate_sha256'),test_sha256=evidence.get('test_sha256'),
+                artifact=str(run_dir/'result.json'))
+            return result
     for index in range(2):
         remaining = timeout_seconds - (time.monotonic() - started)
         if remaining <= 2:
@@ -278,7 +311,14 @@ def review_counterexample(*, client, model, task, evidence, test_source, run_dir
                + json.dumps(evidence['public_mapping_context']) if evidence.get('public_mapping_context') else '')}]
         if packet:
             question={k:packet[k] for k in ('witness_id','output','width','history','clock_ports','clock_edge','phase_semantics')}
+            question['query']=dict(output=packet['output'],width=packet['width'],
+                history_index=len(packet['history'])-1,**packet['history'][-1],
+                instruction='Derive the required output at THIS final sample from the public specification. '
+                            'Earlier entries are ordered history, not alternative queries. '
+                            'No observed DUT value is needed to determine the specification value.')
             question['evidence_spans'] = public_evidence_spans(task.prompt)
+            from fpga_agent.public_numeric_evidence import literal_numeric_facts
+            question['literal_numeric_constraints']=literal_numeric_facts(task.prompt)
             messages=[{'role':'system','content':BOUND_SYSTEM},{'role':'user','content':
                 'PUBLIC SPECIFICATION:\n'+task.prompt+'\nFRAMEWORK-BOUND INPUT HISTORY:\n'+json.dumps(question)
                 + ('\nUNCONFIRMED AXIS INTERPRETATION:\n'+json.dumps(evidence['public_mapping_context'])
@@ -301,7 +341,8 @@ def review_counterexample(*, client, model, task, evidence, test_source, run_dir
                     _validate(payload,task.prompt,test_source,failure.get('diagnostics',[])))
                 # Strict compatibility for previously saved reviewer fixtures;
                 # copied text still has to bind to THIS executed point.
-                if packet and checked is None and isinstance(payload,dict) and 'witness_id' not in payload:
+                if (packet and checked is None and isinstance(payload,dict) and 'witness_id' not in payload
+                        and 'expected_value_contradicts_discriminating_public_example' not in result.get('validation_rejections',[])):
                     legacy=_validate(payload,task.prompt,test_source,failure.get('diagnostics',[]))
                     if legacy and legacy['failure_quote']==packet['failure_quote']:checked=legacy
         except (TimeoutError, ValueError, OSError, RuntimeError) as error:

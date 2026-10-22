@@ -417,7 +417,7 @@ def analyze_interface(source: str, top: str = "TopModule") -> dict:
 
 
 def constant_expression(expression: str, widths: dict, values: dict, *, context_width: int | None = None,
-                        constants: dict | None = None) -> tuple[int, int]:
+                        constants: dict | None = None, packed_ranges: dict | None = None) -> tuple[int, int]:
     """Evaluate supplied unsigned packed operands with SV constant semantics.
 
     This is an arithmetic witness, NOT a temporal simulator or public oracle.
@@ -443,13 +443,17 @@ def constant_expression(expression: str, widths: dict, values: dict, *, context_
             signed = 'signed ' if fact['signed'] else ''
             declarations.append(f"localparam logic {signed}[{fact['width']-1}:0] {name}={fact['width']}'h{fact['value']:x};")
         for name, width in widths.items():
-            if not re.fullmatch(r"[A-Za-z_]\w*", name) or type(width) is not int or not 1 <= width <= 256:
+            if not re.fullmatch(r"[A-Za-z_]\w*", name) or type(width) is not int or not 1 <= width <= 4096:
                 raise ValueError("unsupported operand")
             if name in values and name not in constants:
                 number = values[name]
                 if type(number) is not int or not 0 <= number < 1 << width:
                     raise ValueError("operand outside declared width")
-                declarations.append(f"localparam logic [{width-1}:0] {name}={width}'d{number};")
+                packed=(packed_ranges or {}).get(name) or f'[{width-1}:0]'
+                bounds=re.fullmatch(r'\[\s*(-?\d+)\s*:\s*(-?\d+)\s*\]',packed)
+                if not bounds or abs(int(bounds[1])-int(bounds[2]))+1!=width:
+                    raise ValueError('operand packed range does not match public width')
+                declarations.append(f"localparam logic {packed} {name}={width}'d{number};")
         # A fresh identifier cannot collide with supplied names.
         name = "__fpga_probe"
         while name in widths or name in constants:

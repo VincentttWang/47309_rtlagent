@@ -197,7 +197,7 @@ def test_incomplete_or_conflicting_output_semantics_cannot_authorize_repair(tmp_
     assert relation and relation.source!='literal_public_relation'
     result=generate(prompt,tmp_path)
     assert result.accepted and not result.repair_eligible
-    assert result.confidence=='advisory_incomplete_public_relation'
+    assert result.confidence=='per_assertion_authority'
 
 
 def test_all_supported_sequence_patterns_keep_full_two_match_history_within_driver_bounds():
@@ -221,10 +221,19 @@ def test_all_supported_sequence_patterns_keep_full_two_match_history_within_driv
                 assert matches>=2,(pattern,overlap)
 
 
-def _extra_trusted_check():
-    return ('module fpga_agent_selftest; initial begin #1; '
+def _extra_trusted_check(output='hit'):
+    return ('module fpga_agent_selftest; logic '+output+'; initial begin '+output+'=0; #1; '
+        'if ('+output+' !== 1\'b0) begin $display("SELFTEST_FAIL fixture"); end '
         '$display("PUBLIC_POINT fixture 0 1"); $display("PUBLIC_POINTS_DONE fixture 1"); '
         '$display("SELFTEST_PASS"); $finish; end endmodule', 'fixture_contract')
+
+
+@pytest.fixture(autouse=True)
+def audited_fixture_authority(monkeypatch):
+    # These tests inject a synthetic trusted builder. Production unknown
+    # builders deliberately fail closed; trust is part of this fixture only.
+    import fpga_agent.oracle_authority as policy
+    monkeypatch.setattr(policy, 'LITERAL_CHECKS', policy.LITERAL_CHECKS | {'fixture_contract'})
 
 
 def test_existing_check_does_not_hide_trusted_temporal_history(tmp_path,monkeypatch):
@@ -233,8 +242,8 @@ def test_existing_check_does_not_hide_trusted_temporal_history(tmp_path,monkeypa
     result=generate(sequence_prompt('00110011'),tmp_path)
     assert result.repair_eligible
     source=Path(result.testbench_file).read_text()
-    assert 'PUBLIC_POINT check_0_fixture' in source and 'PUBLIC_POINT check_1_temporal' in source
-    assert 'PUBLIC_POINTS_DONE check_1_temporal' in source
+    assert 'RELATION_LOG 0 PUBLIC_POINT fixture' in source and 'RELATION_LOG 1 SCENARIO_POINT' in source
+    assert 'RELATION_LOG 1 RELATION_DONE 1' in source
     inventory=json.loads((tmp_path/'coverage_inventory.json').read_text())
     assert set(inventory['selected_checks'])=={'fixture_contract','sequence_match_public_history'}
 
@@ -245,10 +254,12 @@ def test_advisory_history_does_not_downgrade_or_contaminate_trusted_check(tmp_pa
     prompt=sequence_prompt().replace('Output hit is 1 on a match and 0 otherwise.','Output hit identifies a match.')
     result=generate(prompt,tmp_path)
     assert result.repair_eligible
-    assert Path(result.testbench_file).read_text()==_extra_trusted_check()[0]
-    assert (tmp_path/'deferred_temporal_scenarios.json').exists()
+    packet=json.loads((tmp_path/'relation_suite.json').read_text())
+    assert len(packet['components'])==2
+    assert any(a['repair_eligible'] for a in packet['components'][0]['assertions'])
+    assert not any(a['repair_eligible'] for a in packet['components'][1]['assertions'])
     inventory=json.loads((tmp_path/'coverage_inventory.json').read_text())
-    assert inventory['checks'][-1]['status']=='deferred'
+    assert inventory['checks'][-1]['status']=='applicable'
 
 
 def test_unconfirmed_matrix_does_not_downgrade_other_trusted_components(tmp_path,monkeypatch):
@@ -257,12 +268,15 @@ def test_unconfirmed_matrix_does_not_downgrade_other_trusted_components(tmp_path
     contract=extract_design_contract(PUBLIC_TABLE)
     matrix=module._karnaugh_map_testbench(contract,PUBLIC_TABLE)
     monkeypatch.setattr(module,'_deterministic_public_tests',lambda *a,**k:(
-        [(matrix,'complete_public_karnaugh_map'),_extra_trusted_check()],
+        [(matrix,'complete_public_karnaugh_map'),_extra_trusted_check('f')],
         [{'check':'complete_public_karnaugh_map','status':'applicable'}]))
     result=generate(PUBLIC_TABLE,tmp_path)
-    assert result.repair_eligible and Path(result.testbench_file).read_text()==_extra_trusted_check()[0]
+    assert result.repair_eligible
+    packet=json.loads((tmp_path/'relation_suite.json').read_text())
+    assert not any(a['repair_eligible'] for a in packet['components'][0]['assertions'])
+    assert any(a['repair_eligible'] for a in packet['components'][1]['assertions'])
     evidence=json.loads((tmp_path/'public_matrix.json').read_text())
-    assert not evidence['public_indices_verified'] and evidence['execution_status'].startswith('deferred')
+    assert not evidence['public_indices_verified'] and evidence['execution_status'].startswith('composed')
 
 
 @pytest.mark.parametrize('kind',['sequence','window'])

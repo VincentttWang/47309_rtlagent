@@ -1083,6 +1083,11 @@ def _deterministic_public_tests(task: PublicRTLTask, *, bindings=None) -> tuple[
         matrix['semantic_authority'] = ('literal_public_contract' if evidence.get('public_indices_verified')
                                         else 'unconfirmed_axis_mapping')
         matrix['mapping_basis'] = evidence.get('mapping_basis')
+        matrix['binding_confirmed'] = bool(evidence.get('public_indices_verified'))
+    from fpga_agent.oracle_authority import check_authority
+    for item in inventory:
+        if item['check'] in sources:
+            item.update(check_authority(item))
     return checks, inventory
 
 
@@ -1128,6 +1133,128 @@ def _validate_self_test(source: str, design_top: str) -> str | None:
     return None
 
 
+def _build_relation_suite(task, contract, run_dir, checks, inventory, histories, bindings, coverage_scenarios):
+    """One common adapter for every built-in check and extracted relationship."""
+    from fpga_agent.oracle_authority import check_authority
+    from fpga_agent.relation_checks import write_bundle
+    from fpga_agent.test_scenarios import render_scenarios, validate_scenarios
+    from fpga_agent.behavior_coverage import comparison_scope, coverage_summary, CHECK_CAPABILITIES
+    components = []
+    current_expressions=[relation for _,relation,_,_ in histories if relation.kind=='combinational']
+    definitions={}
+    for relation in current_expressions:
+        for output,expression in relation.parameters['expressions'].items():
+            definitions.setdefault(output,set()).add(re.sub(r'\s+','',expression))
+    ambiguous_outputs={output for output,values in definitions.items() if len(values)>1}
+    by_name = {item['check']: item for item in inventory}
+    for source, name in checks:
+        item = by_name.setdefault(name, dict(check=name))
+        authority = check_authority(item)
+        sidecars, output_authority = {}, {}
+        if name == 'signed_addition_boundaries':
+            from fpga_agent.public_arithmetic import signed_addition_scenarios, addition_result_evidence
+            history = signed_addition_scenarios(contract, task.prompt)
+            if history is not None and not validate_scenarios(history, contract, task.prompt):
+                source = render_scenarios(history, contract)
+                sidecars['scenarios.json'] = history
+                evidence = addition_result_evidence(contract, task.prompt)
+                output_authority = {p.name: p.name in evidence for p in contract.ports if p.direction=='output'}
+                item['output_obligations'] = evidence
+                # Reuse the SAME boundary inputs and the proven sum. Replace
+                # only unconfirmed default expectations with current reading
+                # expressions; they remain advisory until point adjudication.
+                for relation in current_expressions:
+                    from fpga_agent.expression_relations import compile_expressions, expected_values
+                    expressions=relation.parameters['expressions']
+                    compiled=compile_expressions(expressions,contract)
+                    rebound=[]
+                    for trace in history['traces']:
+                        for step in trace['steps']:
+                            values=expected_values(expressions,step['inputs'],compiled)
+                            for output in set(values)&set(step['expect']):
+                                if not output_authority.get(output,False) and output not in ambiguous_outputs:
+                                    step['expect'][output]=values[output]
+                                    if output not in rebound: rebound.append(output)
+                    for output in rebound:
+                        item['output_obligations'][output]=dict(source='model_reading_unconfirmed',
+                            expression=expressions[output],quotes=list(relation.quotes),repair_eligible=False)
+                source=render_scenarios(history,contract)
+                sidecars['scenarios.json']=history
+        if name == 'complete_public_karnaugh_map':
+            from fpga_agent.public_temporal import matrix_scenarios
+            matrix = {}
+            parsed = explicit_binary_matrix(contract, task.prompt, evidence=matrix, bindings=bindings)
+            authority['repair_eligible'] = bool(matrix.get('public_indices_verified'))
+            matrix['execution_status']='composed_with_independent_assertion_authority'
+            sidecars['public_matrix.json'] = matrix
+            (run_dir/'public_matrix.json').write_text(json.dumps(matrix, indent=2), encoding='utf-8')
+            if parsed is not None:
+                history = matrix_scenarios(parsed, task.prompt)
+                if not validate_scenarios(history, contract, task.prompt):
+                    source = render_scenarios(history, contract)
+                    sidecars['scenarios.json'] = history
+        if name == 'explicit_external_state_logic':
+            state_logic=extract_state_logic(contract,task.prompt)
+            if state_logic is not None:
+                (run_dir/'public_state_logic.json').write_text(json.dumps(state_logic.to_dict(),indent=2),encoding='utf-8')
+        if name == 'literal_combinational_waveform':
+            observations=explicit_combinational_observations(contract,task.prompt)
+            if observations:
+                inputs,_,points=observations
+                data=dict(source='literal_public_waveform',whole_spec_coverage='not_proven',
+                    points=[dict(inputs=dict(zip((p.name for p in inputs),stimulus)),
+                        known_output_bits=[dict(port=n,bit=b,value=v) for (n,b),v in sorted(expected.items())])
+                        for stimulus,expected in sorted(points.items())])
+                (run_dir/'public_observations.json').write_text(json.dumps(data,indent=2),encoding='utf-8')
+        component = dict(name=name, source=source, repair_eligible=authority['repair_eligible'], sidecars=sidecars,
+                         evidence=dict(authority, scope=item.get('scope'), output_obligations=item.get('output_obligations', {})))
+        if output_authority:
+            component['output_authority'] = output_authority
+        components.append(component)
+    for history, relation, execution_contract, sidecars in histories:
+        name = relation.kind+'_public_history'
+        components.append(dict(name=name, source=render_scenarios(history, execution_contract),
+            repair_eligible=relation.source=='literal_public_relation',
+            sidecars=dict(sidecars, **{'scenarios.json':history}),
+            evidence=dict(source=relation.source, quotes=list(relation.quotes), relation=relation.to_dict(),
+                          authority_scope='individual_observations', whole_spec_coverage='not_proven')))
+        if relation.kind=='combinational':
+            from fpga_agent.expression_relations import literal_expression_authority
+            components[-1]['output_authority']=literal_expression_authority(relation, contract, task.prompt)
+    if not components:
+        return None
+    try:
+        path, packet = write_bundle(run_dir, task, contract, components)
+    except (ValueError, ImportError, RuntimeError) as error:
+        result=SelfTestGenerationResult(False, 'relation driver unavailable: '+str(error), None,
+            source='public_relation_suite', retryable=False)
+        (run_dir/'result.json').write_text(json.dumps(result.to_dict(), indent=2), encoding='utf-8')
+        return result
+    selected = [component['name'] for component in packet['components']]
+    for component in components:
+        item = by_name.setdefault(component['name'], dict(check=component['name']))
+        item.update(status='applicable' if component['name'] in selected else 'unsupported', scope=comparison_scope(component['source'], contract),
+                    capabilities=CHECK_CAPABILITIES.get(component['name'], []), authority_scope='individual_assertions')
+        bound=next((c for c in packet['components'] if c['name']==component['name']),None)
+        item['assertion_binding'] = 'source_bound' if bound and bound['assertions'] else 'unsupported_or_unobserved'
+    inventory = list(by_name.values())
+    (run_dir/'coverage_inventory.json').write_text(json.dumps(dict(schema_version=2, checks=inventory,
+        selected_checks=selected, requested_scenarios=coverage_scenarios or [],
+        output_coverage=coverage_summary(contract, inventory, selected), requirement_coverage='not_proven',
+        model_generation_enabled=False, candidate_supplied=False, private_assets_supplied=False,
+        execution_policy='one_simulation_independent_assertion_authority'), indent=2), encoding='utf-8')
+    trusted = any(a['repair_eligible'] for component in packet['components'] for a in component['assertions'])
+    source_kind='public_relation_suite'
+    if len(packet['components'])==1:
+        origin=packet['components'][0]['evidence'].get('source')
+        source_kind=('reading_relation_history' if origin=='model_reading_unconfirmed' else
+                     'literal_relation_history' if origin and origin!='literal_public_relation' else 'deterministic_public_contract')
+    result = SelfTestGenerationResult(True, selected[0] if len(selected)==1 else 'composed_public_contracts', str(path.resolve()),
+        source=source_kind, confidence='per_assertion_authority', repair_eligible=trusted, retryable=False)
+    (run_dir/'result.json').write_text(json.dumps(result.to_dict(), indent=2), encoding='utf-8')
+    return result
+
+
 def generate_public_self_test(
     *,
     task: PublicRTLTask,
@@ -1152,14 +1279,21 @@ def generate_public_self_test(
     (run_dir / "public_boundary_review.json").write_text(
         json.dumps(boundary_review, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    from fpga_agent.behavior_coverage import combine_deterministic_tests, CHECK_CAPABILITIES, coverage_summary, comparison_scope
     from fpga_agent.public_relations import resolve_relations
-    from fpga_agent.public_temporal import temporal_scenarios, matrix_scenarios, composable_temporal_source
-    from fpga_agent.test_scenarios import validate_scenarios, render_scenarios
+    from fpga_agent.public_temporal import temporal_scenarios
+    from fpga_agent.test_scenarios import validate_scenarios
     contract=extract_design_contract(task.prompt,design_top=task.design_top)
     bindings,temporal,resolution=resolve_relations(reading_relation_rows,task.prompt,contract)
     (run_dir/'public_behavior_resolution.json').write_text(json.dumps(resolution,ensure_ascii=False,indent=2),encoding='utf-8')
     checks, inventory = _deterministic_public_tests(task,bindings=bindings)
+    histories = []
+    for row in resolution.get('selected_combinational', []):
+        from fpga_agent.public_relations import validate_relation
+        from fpga_agent.expression_relations import expression_scenarios
+        relation=validate_relation(row, task.prompt, contract)
+        history=expression_scenarios(relation, contract)
+        if not validate_scenarios(history, contract, task.prompt):
+            histories.append((history, relation, contract, {}))
     # Retired original-sentence builders are not fallback oracles. Their
     # replacements use the existing advisory relation execution/review policy.
     vector_row=resolution.get('selected_vector')
@@ -1175,6 +1309,8 @@ def generate_public_self_test(
             status='unsupported' if errors else 'advisory',reason=errors,
             semantic_authority='model_reading_unconfirmed'))
         if errors:vector_history=None
+        else: histories.append((vector_history, vector_relation, vector_execution_contract,
+            {'vector_relation.json':dict(prompt_sha256=resolution['prompt_sha256'],relation=vector_row)}))
     state_row=resolution.get('selected_state_machine')
     state_history=None
     if state_row:
@@ -1193,6 +1329,9 @@ def generate_public_self_test(
         (run_dir/'public_state_relation.json').write_text(json.dumps(dict(state_row,
             structural_validation='passed_not_semantic_proof',missing_cases=machine.missing),indent=2),encoding='utf-8')
         if errors:state_history=None
+        else:
+            from fpga_agent.public_relations import validate_relation
+            histories.append((state_history, validate_relation(state_row, task.prompt, contract), contract, {}))
     relation_history=None
     if temporal:
         relation_history=temporal_scenarios(temporal,contract)
@@ -1201,131 +1340,9 @@ def generate_public_self_test(
                           'status':'unsupported' if errors else 'applicable',
                           'reason':errors,'semantic_authority':temporal.source})
         if errors:relation_history=None
-    # A suite has one repair-authority bit. Never mix an unconfirmed oracle
-    # into a trusted suite, nor downgrade all trusted components to advisory.
-    if relation_history and checks:
-        if temporal.source=='literal_public_relation':
-            checks.append((composable_temporal_source(relation_history,contract),temporal.kind+'_public_history'))
-        else:
-            (run_dir/'deferred_temporal_scenarios.json').write_text(json.dumps(relation_history,indent=2),encoding='utf-8')
-            inventory[-1].update(status='deferred',reason='advisory history cannot share trusted suite authority')
-        relation_history=None
-    if len(checks)>1 and any(name=='complete_public_karnaugh_map' for _,name in checks):
-        matrix={}
-        explicit_binary_matrix(contract,task.prompt,evidence=matrix,bindings=bindings)
-        if not matrix.get('public_indices_verified',False):
-            checks=[check for check in checks if check[1]!='complete_public_karnaugh_map']
-            matrix['execution_status']='deferred_unconfirmed_component; trusted checks retained'
-            (run_dir/'public_matrix.json').write_text(json.dumps(matrix,indent=2),encoding='utf-8')
-            for item in inventory:
-                if item['check']=='complete_public_karnaugh_map':
-                    item.update(status='deferred',reason='unconfirmed mapping cannot share trusted suite authority')
-    if state_history:
-        if checks or relation_history:
-            (run_dir/'deferred_state_scenarios.json').write_text(json.dumps(state_history,indent=2),encoding='utf-8')
-            for item in inventory:
-                if item['check']=='state_machine_public_history':
-                    item.update(status='deferred',reason='advisory relation cannot replace or contaminate an existing suite')
-        else:
-            from fpga_agent.public_relations import validate_relation
-            temporal=validate_relation(state_row,task.prompt,contract)
-            relation_history=state_history
-    if vector_history:
-        if checks or relation_history:
-            (run_dir/'deferred_vector_scenarios.json').write_text(json.dumps(vector_history,indent=2),encoding='utf-8')
-            for item in inventory:
-                if item['check']==vector_relation.kind+'_public_history':
-                    item.update(status='deferred',reason='advisory vector relation cannot contaminate an existing suite')
-        else:
-            temporal=vector_relation
-            relation_history=vector_history
-            contract=vector_execution_contract
-            (run_dir/'vector_relation.json').write_text(json.dumps(dict(
-                prompt_sha256=resolution['prompt_sha256'],relation=vector_row,
-                event_authority='model_reading_unconfirmed'),indent=2),encoding='utf-8')
-    selected_checks=[reason for _,reason in checks]
-    if relation_history:selected_checks.append(temporal.kind+'_public_history')
-    check_sources = {name: source for source, name in checks}
-    for item in inventory:
-        if item['check'] in check_sources:
-            item['scope'] = comparison_scope(check_sources[item['check']], contract)
-    # Relation drivers use the same observation format; partial expectations
-    # must not be mistaken for checks of every declared output.
-    if relation_history:
-        relation_source = render_scenarios(relation_history, contract)
-        for item in inventory:
-            if item['check'] == temporal.kind+'_public_history':
-                item['scope'] = comparison_scope(relation_source, contract)
-    for item in inventory:
-        item["capabilities"] = CHECK_CAPABILITIES.get(item.get("check"), [])
-    (run_dir / "coverage_inventory.json").write_text(json.dumps({
-        "schema_version": 1, "checks": inventory, "requested_scenarios": coverage_scenarios or [],
-        "selected_checks": selected_checks,
-        "output_coverage": coverage_summary(contract, inventory, selected_checks),
-        "requirement_coverage": "not_proven",
-        "model_generation_enabled": allow_model_generation,
-        "uncovered_action": "experimental model checks" if allow_model_generation else "record functional coverage as unverified",
-        "candidate_supplied": False, "private_assets_supplied": False,
-    }, ensure_ascii=False, indent=2), encoding="utf-8")
-    if relation_history:
-        (run_dir/'scenarios.json').write_text(json.dumps(relation_history,indent=2),encoding='utf-8')
-        path=run_dir/'self_test.sv';path.write_text(render_scenarios(relation_history,contract),encoding='utf-8')
-        literal=temporal.source=='literal_public_relation'
-        model_reading=temporal.source=='model_reading_unconfirmed'
-        result=SelfTestGenerationResult(True,temporal.kind+'_public_history',str(path.resolve()),
-            source='deterministic_public_contract' if literal else 'reading_relation_history' if model_reading else 'literal_relation_history',
-            confidence='authoritative_public_history' if literal else 'advisory_model_reading' if model_reading else 'advisory_incomplete_public_relation',
-            repair_eligible=literal,retryable=False)
-        (run_dir/'result.json').write_text(json.dumps(result.to_dict(),indent=2),encoding='utf-8')
-        return result
-    deterministic = (combine_deterministic_tests(checks), checks[0][1] if len(checks) == 1 else "composed_public_contracts") if checks else None
-    if deterministic is not None:
-        source, reason = deterministic
-        selected_checks={name for _,name in checks}
-        if 'explicit_external_state_logic' in selected_checks:
-            state_logic=extract_state_logic(extract_design_contract(task.prompt,design_top=task.design_top),task.prompt)
-            (run_dir/'public_state_logic.json').write_text(json.dumps(state_logic.to_dict(),indent=2),encoding='utf-8')
-        if 'literal_combinational_waveform' in selected_checks:
-            observations=explicit_combinational_observations(extract_design_contract(task.prompt,design_top=task.design_top),task.prompt)
-            inputs,outputs,points=observations
-            data={'source':'literal_public_waveform','whole_spec_coverage':'not_proven',
-                  'points':[{'inputs':dict(zip((p.name for p in inputs),stimulus)),
-                             'known_output_bits': [{'port':name,'bit':bit,'value':value}
-                                 for (name,bit),value in sorted(expected.items())]}
-                            for stimulus,expected in sorted(points.items())]}
-            (run_dir/'public_observations.json').write_text(json.dumps(data,indent=2),encoding='utf-8')
-        matrix_evidence={}
-        if any(name=='complete_public_karnaugh_map' for _,name in checks):
-            explicit_binary_matrix(extract_design_contract(task.prompt,design_top=task.design_top),
-                task.prompt,evidence=matrix_evidence,bindings=bindings)
-            (run_dir/'public_matrix.json').write_text(json.dumps(matrix_evidence,indent=2),encoding='utf-8')
-        mapping_confirmed=not matrix_evidence or matrix_evidence.get('public_indices_verified',False)
-        if matrix_evidence and not mapping_confirmed and len(checks)==1:
-            # The same unconfirmed interpretation now has framework-bound
-            # observations. Existing independent failed-point adjudication and
-            # immutable replay can act on it, without blessing the whole map.
-            parsed=explicit_binary_matrix(contract,task.prompt,bindings=bindings)
-            history=matrix_scenarios(parsed,task.prompt)
-            errors=validate_scenarios(history,contract,task.prompt)
-            if not errors:
-                source=render_scenarios(history,contract)
-                (run_dir/'scenarios.json').write_text(json.dumps(history,indent=2),encoding='utf-8')
-                matrix_evidence['executed_inputs']=[step['inputs'] for trace in history['traces'] for step in trace['steps']]
-                matrix_evidence['history_scope']='bounded_unconfirmed_binding; only corroborated failed points can authorize repair'
-                (run_dir/'public_matrix.json').write_text(json.dumps(matrix_evidence,indent=2),encoding='utf-8')
-        path = run_dir / "self_test.sv"
-        path.write_text(source, encoding="utf-8")
-        result = SelfTestGenerationResult(
-            accepted=True,
-            reason=reason,
-            testbench_file=str(path.resolve()),
-            source="deterministic_public_contract",
-            confidence="authoritative" if mapping_confirmed else "advisory_public_axis_binding",
-            repair_eligible=mapping_confirmed,
-        )
-        (run_dir / "result.json").write_text(
-            json.dumps(result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        else: histories.append((relation_history, temporal, contract, {}))
+    result = _build_relation_suite(task, contract, run_dir, checks, inventory, histories, bindings, coverage_scenarios)
+    if result is not None:
         return result
 
     if not allow_model_generation:

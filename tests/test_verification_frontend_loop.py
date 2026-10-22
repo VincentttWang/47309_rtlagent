@@ -160,6 +160,23 @@ def test_framework_points_gain_authority_only_for_corroborated_executed_failure(
     assert scenario_observations(verification(tmp_path,''),testbench=tb,task=task)['status']=='unavailable'
 
 
+def test_literal_numeric_receipt_retains_only_bound_failure_and_replays_after_repair():
+    bank=set()
+    observed=dict(status='observed',test_sha256='suite',points={'0:1:index':False,'0:2:index':False})
+    receipt=dict(test_sha256='suite',candidate_sha256='old',point='0:1:index',
+                 expected=2,test_expected=2,actual=0)
+    evaluation=dict(candidate_sha256='old',scenario_observations=observed,
+        counterexample_review=dict(status='rtl_defect',reason='literal_numeric_witness',executed_witness=receipt))
+    assert len(retain_scenario_witnesses(evaluation,bank)['failed'])==1
+    assert bank=={('suite','0:1:index')}
+    repaired=dict(status='observed',test_sha256='suite',points={'0:1:index':True,'0:2:index':False})
+    assert len(retain_scenario_witnesses({'scenario_observations':repaired},bank)['passed'])==1
+    receipt['candidate_sha256']='stale'
+    assert not retain_scenario_witnesses(evaluation,set())['failed']
+    receipt['candidate_sha256']='old';receipt['test_sha256']='other'
+    assert not retain_scenario_witnesses(evaluation,set())['failed']
+
+
 def test_advisory_pass_runs_candidate_review_once_not_test_regeneration(tmp_path,stages):
     from fpga_agent.controller import ControllerConfig,run_controller
     from fpga_agent.knowledge import VivadoKnowledgeBase

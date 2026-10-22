@@ -127,7 +127,8 @@ class ArithmeticAndPartialGraph(unittest.TestCase):
             checks, inventory = _deterministic_public_tests(PublicRTLTask('unseen', prompt))
             self.assertIn(name, [reason for source, reason in checks])
             item = next(x for x in inventory if x['check'] == name)
-            self.assertEqual(item['semantic_authority'], 'literal_public_contract')
+            self.assertEqual(item['semantic_authority'], 'unconfirmed_public_interpretation')
+            self.assertFalse(item['repair_eligible'])
             self.assertEqual(item['scope']['whole_spec_coverage'], 'not_proven')
             if name == 'literal_partial_graph_histories':
                 self.assertTrue(item['conflicts'])

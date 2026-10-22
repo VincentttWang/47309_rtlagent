@@ -99,6 +99,18 @@ def test_compiler_edit_skips_old_replanning_loop_and_exports_evidence(tmp_path):
     assert (output/'diagnostics/model_repairs/after_round_00/candidate_after.sv').read_text() == GOOD
 
 
+def test_duplicate_edit_recovery_uses_existing_retry_not_another_planning_pass(tmp_path):
+    calls=[]
+    def generate(**kwargs):
+        calls.append(kwargs)
+        return GenerationResponse(GOOD, 'local', .1, 'stop')
+    provider=LLMRepairProvider(client=SimpleNamespace(generate=generate, timeout_seconds=90),
+        config=RepairModelConfig('local'), artifact_dir=tmp_path)
+    repaired=provider.repair(request(retry_index=2, retry_reason='duplicate_candidate', remaining_seconds=50))
+    assert repaired==GOOD and len(calls)==1
+    assert calls[0]['response_format'] is None
+
+
 def test_invalid_edit_is_logged_and_range_protocol_replaces_full_file_retry(tmp_path):
     calls = []
     replies = iter([edit(), dict(schema_version=1, base_sha256=hashlib.sha256(BAD.encode()).hexdigest(),
@@ -194,14 +206,15 @@ def test_preflight_failure_retains_historical_compiler_obligation(tmp_path,stage
             return GOOD.replace('endmodule','assign result=first;\nendmodule') if len(calls)==1 else GOOD
     rtl=tmp_path/'initial.sv';rtl.write_text(BAD)
     result=run_controller(task=PublicRTLTask('unseen',PROMPT),initial_candidate_file=rtl,
-        run_dir=tmp_path/'controller',tools=TOOLS,config=ControllerConfig(max_rounds=2,total_timeout_seconds=120),
+        run_dir=tmp_path/'controller',tools=TOOLS,config=ControllerConfig(max_rounds=3,total_timeout_seconds=120),
         knowledge_base=VivadoKnowledgeBase([]),repair_provider=Provider())
     assert result['passed'] and len(calls)==2
     assert calls[1].failure['category']=='static_check_failed'
-    assert calls[1].pending_verification==calls[0].pending_verification
-    assert calls[1].pending_verification['diagnostics']==['original compiler diagnostic']
-    assert calls[1].pending_verification['origin_sha256']==hashlib.sha256(BAD.encode()).hexdigest()
-    assert calls[1].pending_verification['status'].startswith('historical_')
+    # The edited source was evaluated, not silently re-edited in the retry
+    # loop using a compiler diagnostic from a different source hash.
+    evaluated=json.loads((tmp_path/'controller/rounds/round_01/evaluation.json').read_text())
+    assert evaluated['stop_reason']=='static_check_failed'
+    assert calls[1].candidate != BAD and calls[1].failure['category']=='static_check_failed'
 
 
 @pytest.mark.skipif(os.environ.get('FPGA_AGENT_REAL_VIVADO') != '1', reason='opt-in actual local EDA')

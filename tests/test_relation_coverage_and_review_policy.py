@@ -130,7 +130,7 @@ def test_same_reading_call_records_extraction_and_rejection_without_poisoning_ro
     route_public_reading(prompt=prompt,contract=extract_design_contract(prompt),
         decision=decide_initial_reasoning(prompt,mode='adaptive',threshold=2),card_supported=False,
         client=SimpleNamespace(generate=generate),config=GenerationConfig('local'),run_dir=tmp_path,timeout_seconds=60)
-    assert len(calls)==1
+    assert len(calls)==(2 if malformed else 1)
     assert 'PROGRAM CHECK INVENTORY' in calls[0]['messages'][1]['content']
     report=json.loads((tmp_path/'reading_relation_entry.json').read_text())
     assert report['accepted_relations']==(0 if malformed else 1)
@@ -211,11 +211,12 @@ def test_controller_recovery_does_not_reset_identical_witness_retry_allowance(tm
         knowledge_base=VivadoKnowledgeBase([]),self_testbench_file=tb,
         self_test_repair_eligible=False,require_behavioral_verification=True,
         counterexample_review_provider=review,test_recovery_provider=recover)
-    assert len(recoveries)==2 and len(reviews)==2
+    # Identical candidate/test cannot gain evidence by repeating EDA recovery.
+    assert len(recoveries)==1 and len(reviews)==1
     assert not result['passed']
     assert Path(result['best_candidate_file']).read_text()==WRONG
     packets=[json.loads(p.read_text()) for p in (tmp_path/'controller').rglob('managed_result.json')]
-    assert sum(p['retry_policy']['action']=='reuse_no_new_call' for p in packets)==1
+    assert sum(p['retry_policy']['action']=='reuse_no_new_call' for p in packets)==0
 
 
 @pytest.mark.parametrize('finish,retryable',[('timeout',True),('length',False)])

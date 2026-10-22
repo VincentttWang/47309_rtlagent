@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import itertools
 import re
+import copy
+import hashlib
 
 
 def obj(properties, *, required=None, extra=False):
@@ -110,6 +112,9 @@ def _parameters(kind,s,contract):
         fields.update(direction=enum('left','right'),taps=dict(array(enum(*_indices(ports[s['output']])),1,n),uniqueItems=True))
     elif kind=='cell_update':
         fields.update(table=array(BIT,8,8),boundary=enum('zero','one','wrap'))
+    if 'load' in s and kind in {'vector_modes','cell_update'}:
+        fields['load_expression']=dict(type='string',minLength=1,maxLength=512)
+        return obj(fields,required=[name for name in fields if name!='load_expression'])
     return obj(fields)
 
 
@@ -127,10 +132,39 @@ def vector_alternatives(contract, kinds=None):
     return result
 
 
-def reading_response_format(contract, system_prompt):
+def public_quote_choices(prompt):
+    """Exact source spans for constrained selection, not inferred evidence."""
+    pieces = re.split(r'\n\s*\n|(?<=[.!?])\s+', prompt)
+    choices = list(dict.fromkeys(p.strip() for p in pieces if p.strip() and len(p.strip()) <= 1600))
+    return choices if 0 < len(choices) <= 128 else []
+
+
+def public_evidence_catalog(prompt):
+    return {'@public:'+hashlib.sha256(quote.encode()).hexdigest()[:16]:quote
+            for quote in public_quote_choices(prompt)}
+
+
+def expand_evidence_references(value,catalog):
+    """Bind model-selected IDs to source text, without repairing its meaning."""
+    if isinstance(value,dict):
+        return {key:(catalog.get(item,item) if key=='quote' and isinstance(item,str)
+                     else [catalog.get(q,q) if isinstance(q,str) else q for q in item]
+                     if key=='quotes' and isinstance(item,list)
+                     else expand_evidence_references(item,catalog)) for key,item in value.items()}
+    if isinstance(value,list):return [expand_evidence_references(item,catalog) for item in value]
+    return value
+
+
+def reading_response_format(contract, system_prompt, public_prompt=None):
     """The grammar mirrors supported protocols; validation remains mandatory."""
     from fpga_agent.vector_relations import KINDS
     choices=vector_alternatives(contract,{kind for kind in KINDS if re.search(r'\b'+kind+r'\b',system_prompt)})
+    if re.search(r'\bcombinational:',system_prompt):
+        output_names=[p.name for p in contract.ports if p.direction=='output']
+        expressions=obj({name:dict(type='string',minLength=1,maxLength=512) for name in output_names},required=[])
+        expressions['minProperties']=1
+        choices.append(obj(dict(kind=enum('combinational'),signals=obj({}),
+            parameters=obj(dict(expressions=expressions)),quotes=QUOTES)))
     # These pre-existing schemas retain their own Python validators. Do not
     # remove FSM/counter support merely because vector decoding is constrained.
     names=[name for name in ('index_binding','state_machine','counter','sequence_match','window_count')
@@ -159,4 +193,18 @@ def reading_response_format(contract, system_prompt):
         properties['outputs']=array({},0,0)
         properties['requirements']=array({},0,0)
     if not contract.ports:properties['interface_conflicts']=array({},0,0)
-    return dict(type='json_schema',json_schema=dict(name='public_reading',strict=True,schema=obj(properties)))
+    # QUOTES/TEXT are shared templates; per-task source enums must never leak
+    # into a subsequent request or a different public specification.
+    schema=copy.deepcopy(obj(properties))
+    quotes=list(public_evidence_catalog(public_prompt)) if public_prompt else []
+    if quotes:
+        def bind(node):
+            if isinstance(node,dict):
+                props=node.get('properties',{})
+                if 'quote' in props:props['quote']=enum(*quotes)
+                if 'quotes' in props:props['quotes']['items']=enum(*quotes)
+                for value in node.values():bind(value)
+            elif isinstance(node,list):
+                for value in node:bind(value)
+        bind(schema)
+    return dict(type='json_schema',json_schema=dict(name='public_reading',strict=True,schema=schema))

@@ -118,6 +118,16 @@ def retain_scenario_witnesses(evaluation: dict, bank: set[tuple[str, str]]) -> d
     # Actual provider validates both independent answers, public quotes, executed
     # values and the candidate/test hashes before returning this status.
     reviews = review.get('reviews', [])
+    literal = review.get('executed_witness') or {}
+    if (review.get('status') == 'rtl_defect' and review.get('reason') == 'literal_numeric_witness'
+            and observations.get('status') == 'observed' and test_hash
+            and literal.get('test_sha256') == test_hash
+            and literal.get('candidate_sha256') == evaluation.get('candidate_sha256')
+            and literal.get('expected') == literal.get('test_expected')
+            and type(literal.get('expected')) is int
+            and literal.get('actual') != literal['expected']
+            and points.get(literal.get('point')) is False):
+        bank.add((test_hash, literal['point']))
     agreed = (len(reviews) == 2 and all(isinstance(w, dict) for w in reviews)
               and reviews[0].get('failure_quote') == reviews[1].get('failure_quote'))
     if review.get('status') == 'rtl_defect' and agreed and observations.get('status') == 'observed':
@@ -134,6 +144,29 @@ def retain_scenario_witnesses(evaluation: dict, bank: set[tuple[str, str]]) -> d
         if suite == test_hash and key in points:
             result['passed' if points[key] else 'failed'].append(f"sim:{suite}:scenario:{key}")
     return result
+
+
+def retained_failure_diagnostics(evidence, bank, observations=None):
+    """Select ONLY diagnostics of previously confirmed, identical test points.
+
+    Without observations this is a prioritization hint, not authorization.
+    Callers must validate current candidate/test bytes and bound execution
+    observations before promoting a retained point to an actionable failure.
+    """
+    suite=evidence.get('test_sha256')
+    if not isinstance(suite,str) or not suite:return []
+    if observations is not None and (observations.get('status')!='observed'
+            or observations.get('test_sha256')!=suite):return []
+    selected=[]
+    for line in (evidence.get('failure') or {}).get('diagnostics',[]):
+        match=re.fullmatch(r'SELFTEST_FAIL trace=(\d+) step=(\d+) output=([A-Za-z_]\w*) '
+            r'expected=\d+ actual=[0-9a-fA-FxXzZ]+',line.strip())
+        if not match:continue
+        point=f'{match[1]}:{match[2]}:{match[3]}'
+        if (suite,point) not in bank:continue
+        if observations is not None and observations.get('points',{}).get(point) is not False:continue
+        selected.append(line)
+    return selected
 
 
 def executed_scenario_witness(evidence, test_source, task):
@@ -193,6 +226,25 @@ def repair_regression_points(evaluation, task, *, max_points=4):
     packet helps a repair preserve passing points; selection still re-executes
     the full suite and retains its existing witness-regression policy.
     """
+    relations = evaluation.get('relation_evidence') or {}
+    if relations.get('status') == 'observed':
+        result = []
+        confirmed=set((evaluation.get('public_witness_replay') or {}).get('passed', [])) | set(
+            (evaluation.get('public_witness_replay') or {}).get('failed', []))
+        for state in ('failed','passed'):
+            for row in relations.get('assertions', []):
+                if (row.get('status') != state or not (row.get('repair_eligible') or row.get('scenario_witness_id') in confirmed)
+                        or not row.get('input_history') or 'expected_value' not in row
+                        or row.get('candidate_sha256') != evaluation.get('candidate_sha256')):
+                    continue
+                item = dict(output=row['output'], expected=row['expected_value'], history=row['input_history'],
+                    point_id=row['point_id'], observed_status=state,
+                    candidate_sha256=evaluation['candidate_sha256'], authority_scope='this_relation_only')
+                if len(json.dumps(result+[item]))<=6000:
+                    result.append(item)
+                if sum(p['observed_status']==state for p in result)>=max(1,max_points//2):
+                    break
+        return result
     points = evaluation.get('executed_public_points') or {}
     if points.get('status') != 'complete':
         return []

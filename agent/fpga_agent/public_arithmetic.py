@@ -50,6 +50,73 @@ def signed_addition_points(width):
             yield a, b, total & mask, int(not -sign <= total < sign)
 
 
+def signed_addition_scenarios(contract, prompt):
+    """Conventional arithmetic probes, NOT a public semantic certificate.
+
+    Use the shared history format so a failed expectation can be adjudicated
+    against the current specification without showing RTL or the old answer.
+    """
+    facts = signed_addition_contract(contract, prompt)
+    if facts is None:
+        return None
+    inputs, result, flag, width = facts
+    points = list(signed_addition_points(width))
+    sign, mask = 1 << (width-1), (1 << width)-1
+    boundary = {0, 1, sign-1, sign, mask}
+    selected = [p for p in points if p[0] in boundary and p[1] in boundary]
+    # Existing driver limits: three traces, twenty-four steps each. Prefer sign
+    # boundaries, then spread remaining probes across the operand domain.
+    for i in range(72):
+        point = points[i*(len(points)-1)//71]
+        if point not in selected:
+            selected.append(point)
+    selected = selected[:72]
+    declarations = list(re.finditer(r'^\s*-\s*(?:input|output)\s+\w+[^\n]*', prompt, re.M))
+    quote = prompt[declarations[-1].end():].strip() if declarations else prompt.strip()
+    # Large unrelated specifications should not turn this narrow probe into a
+    # giant evidence packet. Abstain; leave the legacy advisory probe available.
+    if not quote or len(quote) > 1600:
+        return None
+    steps = [dict(inputs={inputs[0].name: a, inputs[1].name: b}, phase='settled', cycles=0,
+                  expect={result.name: value, flag.name: overflow}, spec_quote=quote)
+             for a, b, value, overflow in selected]
+    return dict(schema_version=1, supported=True,
+                traces=[dict(name=f'arithmetic_probe_{i//24}', steps=steps[i:i+24])
+                        for i in range(0, len(steps), 24)],
+                limitations=['Conventional addition/overflow proposal; modified public output behavior may invalidate expectations.',
+                             'Bounded probes; not complete specification coverage.'])
+
+
+def addition_result_evidence(contract, prompt):
+    """Bind only the sum obligation; never borrow authority for a flag output.
+
+    Consume an entire unqualified addition clause or literal equation. Other
+    wording remains advisory and can use the normal failed-point review.
+    """
+    from fpga_agent.rtl_checks import BUG_FIX_REQUEST
+    if BUG_FIX_REQUEST.search(prompt):
+        return {}
+    facts = signed_addition_contract(contract, prompt)
+    if facts is None:
+        return {}
+    inputs, result, _, _ = facts
+    a, b = [re.escape(p.name) for p in inputs]
+    target = re.escape(result.name)
+    literal = rf'{target}(?:\[\d+:\d+\])?\s*=\s*(?:{a}\s*\+\s*{b}|{b}\s*\+\s*{a})'
+    natural = rf'(?:(?:the module|it)\s+should\s+)?add\s+these numbers\s+to produce\s+{target}(?:\[\d+:\d+\])?'
+    clauses = list(re.finditer(r'[^.!?\n]+[.!?]?', prompt))
+    matches = [m[0] for m in clauses if re.fullmatch(r'\s*(?:'+literal+'|'+natural+r')\s*[.;]?\s*', m[0], re.I)]
+    if len(matches) != 1:
+        return {}
+    # A second definition of the result invalidates local automatic authority.
+    rest = prompt.replace(matches[0], '', 1)
+    if re.search(rf'\b{target}\b(?:\[[^\]]+\])?\s*(?:=|is\b|should\b|must\b)', rest, re.I):
+        return {}
+    return {result.name: dict(quote=matches[0].strip(), operation='add_modulo_width',
+                              width=result.width, inputs=[p.name for p in inputs],
+                              scope='sum_output_only_not_overflow_or_whole_spec')}
+
+
 def _header(contract):
     lines = ['`timescale 1ns/1ps', 'module fpga_agent_selftest;']
     for p in contract.ports:

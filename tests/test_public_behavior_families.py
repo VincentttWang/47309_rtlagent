@@ -154,7 +154,7 @@ def serial_counter(width=4,order='most',names=('move','subtract','serial','word'
 def test_composite_serial_counter_width_order_and_control_binding(tmp_path,width,order):
     prompt=serial_counter(width,order,('transfer','reduce','bit_in','value'))
     result=generate(prompt,tmp_path)
-    assert result.accepted and result.repair_eligible
+    assert result.accepted and not result.repair_eligible
     assert result.reason=='serial_load_modular_decrement'
     source=Path(result.testbench_file).read_text()
     assert 'transfer=1; reduce=0;' in source

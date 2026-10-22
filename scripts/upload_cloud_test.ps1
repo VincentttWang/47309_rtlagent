@@ -14,8 +14,8 @@ $remoteCode = "/workspace/WYH_FPGA_SocChina/$ReleaseName"
 # Refuse active testing before overwriting source. Never kills any process.
 # Avoid embedded double-quoted messages: Windows PowerShell 5.1 strips those
 # quotes in native arguments, so a semicolon in a message becomes shell code.
-$idleCheck = 'if ! command -v pgrep >/dev/null; then echo Cannot_check_active_jobs--upload_stopped. >&2; exit 1; fi; if pgrep -f ''[a]uto_agent_pipeline.py|scripts/[b]ench.py|[r]un_batch_baseline.py|[w]atch_and_grade.py|[g]rade_solutions.py|fpga_agent[.]official_entry'' >/dev/null; then echo Generation_or_grading_is_running--finish_it_before_overwriting_code. >&2; exit 1; fi'
-& ssh.exe $HostAlias $idleCheck
+$guardSource = Get-Content -Raw (Join-Path $PSScriptRoot 'check_cloud_target_idle.py')
+$guardSource | & ssh.exe $HostAlias python3 - $remoteCode
 if ($LASTEXITCODE -ne 0) { throw "Active-job check failed; no files uploaded or overwritten." }
 & py -3.11 (Join-Path $PSScriptRoot 'package_cloud_test.py') --out $archive
 if ($LASTEXITCODE -ne 0) { throw "Packaging failed; no upload attempted." }
@@ -26,6 +26,8 @@ $targetCheck = 'test -d ''TARGET'' && test "$(readlink -f ''TARGET'')" = ''TARGE
 $targetCheck = $targetCheck.Replace('TARGET', $remoteCode)
 $obsolete = @('agent/fpga_agent/public_rotation_tests.py', 'auto_agent_pipeline.py', 'scripts/run_agent_after_baseline.sh', 'scripts/run_batch_baseline.py', 'scripts/run_batch_baseline.sh', 'scripts/watch_and_grade.py')
 $obsoletePaths = ($obsolete | ForEach-Object { "'$remoteCode/$_'" }) -join ' '
+$guardSource | & ssh.exe $HostAlias python3 - $remoteCode
+if ($LASTEXITCODE -ne 0) { throw "Target became active after upload; archive not extracted." }
 $deploy = "$targetCheck && tar --no-same-owner -xzf '$remoteArchive' -C '$remoteCode' && python3 '$remoteCode/scripts/package_cloud_test.py' --verify '$remoteCode' && rm -f -- $obsoletePaths"
 & ssh.exe $HostAlias $deploy
 if ($LASTEXITCODE -ne 0) { throw "Deployment or checksum check failed; do not start a run." }

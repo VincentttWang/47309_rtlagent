@@ -81,6 +81,9 @@ def test_blind_bound_review_derives_values_without_copying_execution(tmp_path,ex
     def generate(**kw):
         calls.append(kw);question=json.loads(kw['messages'][1]['content'].split('FRAMEWORK-BOUND INPUT HISTORY:\n')[1])
         assert 'test_expected' not in question and 'actual' not in question
+        assert question['query']['output']=='value'
+        assert question['query']['inputs']=={'clear':1}
+        assert question['query']['history_index']==len(question['history'])-1
         assert all('expect' not in step for step in question['history'])
         return GenerationResponse(json.dumps(dict(status='determined',
             expected=0,spec_quote='should reset the counter to 0',unresolved=[],

@@ -205,11 +205,46 @@ def run_controller(
     best_context: dict | None = None
     test_recovery_attempted = False
     initial_plan_invalidated = False
+    pending_compiler_obligation = None
     supplementary_test: Path | None = None
     supplementary_cache: dict = {}
     counterexample_reviews = CounterexampleReviewBudget()
 
     def review_executed_failure(evaluation, candidate_path, evidence_dir, *, testbench=None, authoritative=None):
+        cases = evaluation.get('advisory_relation_failures', [])
+        if cases and not (evaluation.get('failure') or {}).get('rtl_repair_allowed'):
+            # Reuse the existing failed-point reviewer, not a second review
+            # pipeline or a vote over the combined suite. One component per
+            # round, within the unchanged controller deadline/review ledger.
+            from fpga_agent.verification_evidence import retained_failure_diagnostics
+            # Resolve a still-failing known obligation before asking about a
+            # different unconfirmed assertion. Authorization is checked below
+            # against CURRENT candidate bytes, test bytes and observations.
+            case = next((c for c in cases if retained_failure_diagnostics(c,scenario_witnesses)),cases[0])
+            child_path = Path(case['testbench_file'])
+            from fpga_agent.verification_evidence import scenario_observations
+            child = dict(evaluation, advisory_relation_failures=[],
+                advisory_counterexample=case,
+                scenario_observations=scenario_observations(case['verification'], testbench=child_path, task=task),
+                self_test=dict(status='advisory_failed', testbench_file=str(child_path), repair_eligible=False),
+                verification=case['verification'], failure=None)
+            child.pop('counterexample_review', None)
+            checked = review_executed_failure(child, candidate_path,
+                evidence_dir/('component_'+str(case['component'])+'_'+case.get('assertion','group')),
+                                             testbench=child_path, authoritative=False)
+            review = checked.get('counterexample_review', {})
+            evaluation['relation_reviews'] = [dict(component=case['component'], assertion=case.get('assertion'), **review)]
+            if review.get('status') == 'rtl_defect' and checked.get('failure'):
+                checked['failure']['relation_obligations']=[
+                    dict({key:row[key] for key in ('component','id','output','selection','expected_expression',
+                        'input_history','expected_value','evidence_quote','point_id') if key in row},
+                        authority_scope='independently_corroborated_executed_point_only')
+                    for row in (evaluation.get('relation_evidence') or {}).get('assertions',[])
+                    if row['component']==case['component'] and row['id']==case.get('assertion')]
+                evaluation.update(passed=False, stop_reason='public_counterexample_conflict',
+                    failure=checked['failure'], counterexample_review=review,
+                    scenario_observations=checked['scenario_observations'])
+            return evaluation
         testbench = self_testbench_file if testbench is None else testbench
         authoritative = self_test_repair_eligible if authoritative is None else authoritative
         evidence = evaluation.get("advisory_counterexample")
@@ -219,13 +254,19 @@ def run_controller(
                 or evidence.get("test_sha256") != hashlib.sha256(testbench.read_bytes()).hexdigest()):
             return evaluation
         observations = evaluation.get('scenario_observations') or {}
-        retained_failure = observations.get('status') == 'observed' and any(
-            suite == observations.get('test_sha256') and observations.get('points', {}).get(point) is False
-            for suite, point in scenario_witnesses)
-        if retained_failure:
-            failure = dict(evidence['failure'], rtl_repair_allowed=True, repair_target='rtl',
+        from fpga_agent.verification_evidence import retained_failure_diagnostics
+        retained = retained_failure_diagnostics(evidence,scenario_witnesses,observations)
+        if retained:
+            failure = dict(evidence['failure'], diagnostics=retained,
+                           rtl_repair_allowed=True, repair_target='rtl',
                            evidence_scope='retained_executed_public_witness')
-            return dict(evaluation, passed=False, stop_reason='public_counterexample_conflict', failure=failure)
+            # The bundle adapter must carry this authorization just like a
+            # fresh review, without inventing new votes or blessing siblings.
+            review=dict(status='rtl_defect',reason='retained_bound_witness_still_fails',
+                scope='retained_executed_public_witness',reused=True,
+                candidate_sha256=evidence['candidate_sha256'],test_sha256=evidence['test_sha256'])
+            return dict(evaluation, passed=False, stop_reason='public_counterexample_conflict',
+                        failure=failure,counterexample_review=review)
         if counterexample_review_provider is None:
             return evaluation
         mapping_file = testbench.parent / 'public_matrix.json'
@@ -340,6 +381,14 @@ def run_controller(
                 "official testbenches, mismatch counts, and private expected values "
                 "may only be used after the agent has finished."
             )
+        if pending_compiler_obligation:
+            compiled = ((evaluation.get('verification') or {}).get('stages') or {}).get('compile', {})
+            evaluation['diagnostic_edit_recheck'] = dict(pending_compiler_obligation,
+                evaluated_sha256=source_hash,
+                status='rechecked_on_edited_source' if compiled.get('status') in {'passed', 'failed'}
+                       else 'blocked_before_amd_compile')
+            if compiled.get('status') in {'passed', 'failed'}:
+                pending_compiler_obligation = None
         evaluation = review_executed_failure(evaluation, candidate_path, round_dir / "counterexample_review")
         if supplementary_test is not None and evaluation.get('static_check', {}).get('passed') and not evaluation.get('failure'):
             evaluation = attach_supplement(evaluation, execute_supplement(
@@ -412,6 +461,10 @@ def run_controller(
                 # A valid advisory pass needs the independent candidate review
                 # above, not another attempt to certify the same model oracle.
                 recovery_slots = 0 if evaluation.get("behavioral_verification") == "advisory_checks_passed" else 2
+                evaluated_test_sources=set()
+                if (evaluation.get('counterexample_review',{}).get('status')=='unknown'
+                        and self_testbench_file and Path(self_testbench_file).is_file()):
+                    evaluated_test_sources.add(Path(self_testbench_file).read_bytes())
                 for recovery_index in range(recovery_slots):
                     recovery_budget = config.total_timeout_seconds - (time.monotonic() - started)
                     if recovery_budget < max(5.0, minimum_test_recovery_budget_seconds):
@@ -449,6 +502,11 @@ def run_controller(
                             break
                     if recovery and recovery[0]:
                         self_testbench_file, self_test_repair_eligible = recovery
+                        recovered_source=Path(self_testbench_file).read_bytes()
+                        if recovered_source in evaluated_test_sources:
+                            recovery_records[-1].update(next_action='stop_identical_test_recovery',
+                                reason='unchanged_candidate_and_identical_executed_test; no new evidence')
+                            break
                         evaluation_arguments.update(
                             self_testbench_file=self_testbench_file,
                             self_test_repair_eligible=self_test_repair_eligible,
@@ -459,6 +517,8 @@ def run_controller(
                             raise RuntimeError("Controller rejected non-public recovered test feedback")
                         evaluation = review_executed_failure(evaluation, candidate_path,
                                                             recovery_dir / "counterexample_review")
+                        if evaluation.get('counterexample_review',{}).get('status')=='unknown':
+                            evaluated_test_sources.add(recovered_source)
                         if (evaluation.get("behavioral_verification") == "public_self_test_passed"
                                 or evaluation.get("failure")):
                             break
@@ -496,6 +556,17 @@ def run_controller(
                                 task, public_witnesses)
         evaluation['public_witness_replay'] = replay_public_witnesses(current_source, task, public_witnesses)
         scenario_points = retain_scenario_witnesses(evaluation, scenario_witnesses)
+        for observations in evaluation.get('relation_scenario_executions', []):
+            replay=retain_scenario_witnesses({'scenario_observations':observations},scenario_witnesses)
+            for status in ('passed','failed'):
+                scenario_points[status].extend(replay[status])
+        if ledger.best_round is not None and scenario_witnesses:
+            incumbent_path=run_dir/'rounds'/f'round_{ledger.best_round:02d}'/'evaluation.json'
+            if incumbent_path.is_file():
+                incumbent_evaluation=json.loads(incumbent_path.read_text(encoding='utf-8'))
+                for observations in [incumbent_evaluation.get('scenario_observations', {})]+incumbent_evaluation.get('relation_scenario_executions', []):
+                    ledger.refresh_executed_witnesses(ledger.best_round,
+                        retain_scenario_witnesses({'scenario_observations':observations},scenario_witnesses))
         if supplementary_test is not None:
             extra = evaluation.get('supplementary_verification') or {}
             extra_points = retain_scenario_witnesses(extra, scenario_witnesses)
@@ -818,7 +889,8 @@ def run_controller(
             attempt["planning_escalation_requested"] = False
         pending_verification = ({"origin_sha256": hashlib.sha256(repair_source.encode()).hexdigest(),
             "stage": repair_failure.get("stage"), "diagnostics": list(repair_failure.get("diagnostics", [])),
-            "status": "historical_diagnostic_not_rechecked_on_edited_source"} if diagnostic_edit else None)
+            "status": "historical_diagnostic_not_rechecked_on_edited_source"} if diagnostic_edit
+            else pending_compiler_obligation)
         for retry_index in range(config.max_duplicate_retries + 1):
             remaining_for_repair = config.total_timeout_seconds - (
                 time.monotonic() - started
@@ -898,6 +970,7 @@ def run_controller(
                         initial_plan_invalidated=initial_plan_invalidated,
                         public_test_source=(self_testbench_file.read_text(encoding="utf-8", errors="replace")[:16000]
                             if self_test_repair_eligible and self_testbench_file is not None
+                            and not repair_failure.get('relation_obligations')
                             and self_testbench_file.is_file()
                             and retry_failure.get("category") == "functional_mismatch" else None),
                     )
@@ -994,7 +1067,10 @@ def run_controller(
             (round_dir / "model_repair_preflight.json").write_text(
                 preflight_json, encoding="utf-8"
             )
-            if unresolved_preflight_errors and retry_index < config.max_duplicate_retries:
+            # An applied diagnostic edit is a new candidate. Evaluate it once
+            # before asking for more edits; otherwise stale compiler feedback
+            # can repeatedly undo a change without ever testing that source.
+            if unresolved_preflight_errors and not diagnostic_edit and retry_index < config.max_duplicate_retries:
                 preflight_retries.append(
                     {
                         "retry_index": retry_index,
@@ -1033,6 +1109,7 @@ def run_controller(
                 "Do not undo the prior edit and reintroduce its unresolved problem. "
                 "Address current preflight errors and the historical pending compiler obligation together; "
                 "only recompilation can establish whether the historical diagnostic is resolved.")
+            retry_failure['rejected_candidate_sha256'] = repaired_hash
 
         attempt["duplicate_retries"] = duplicate_retries
         attempt["preflight_retries"] = preflight_retries
@@ -1052,6 +1129,8 @@ def run_controller(
             )
             break
         current_source = next_source
+        if pending_verification:
+            pending_compiler_obligation = dict(pending_verification)
         attempt["next_action"] = "model_repair"
         (round_dir / "repair_context.json").write_text(
             json.dumps(attempt, ensure_ascii=False, indent=2),

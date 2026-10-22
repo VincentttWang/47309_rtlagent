@@ -558,6 +558,10 @@ def run_agent(
     started = time.monotonic()
     run_dir.mkdir(parents=True, exist_ok=True)
     task.write_json(run_dir / "public_task.json")
+    from fpga_agent.verification_budget import RecoveryBudget
+    recovery_budget=RecoveryBudget(controller_config.total_timeout_seconds,
+        lambda:controller_config.total_timeout_seconds-(time.monotonic()-started),
+        artifact=run_dir/'recovery_budget.json')
     design_contract = extract_design_contract(
         task.prompt, design_top=task.design_top
     )
@@ -634,6 +638,7 @@ def run_agent(
                 semantic_profile=semantic_contract.profile, has_explicit_fsm_table=False,
                 has_public_clock=bool(design_contract.clock_ports) and not bool(state_binding_context)),
             client=client, config=generation_config, run_dir=initial_dir,
+            recovery_budget=recovery_budget,
             timeout_seconds=min(60.0, max(0.0, controller_config.total_timeout_seconds
                                         - (time.monotonic() - started))),
         )
@@ -1619,6 +1624,7 @@ def run_agent(
                                    run_dir=evidence_dir,timeout_seconds=budget)
 
     def budgeted_public_test(**kwargs):
+        nonlocal reading_relation_rows
         # Use the same candidate-specific conflict decision as evaluation,
         # BEFORE paying to construct an oracle evaluation cannot safely use.
         # This also guards controller recovery, not only the initial test.
@@ -1649,6 +1655,13 @@ def run_agent(
             allocated=0.0  # Deterministic public builders remain available.
         test_started=time.monotonic()
         try:
+            from fpga_agent.relation_recovery import execution_errors,repair_execution_relations
+            relation_errors=execution_errors(reading_relation_rows,task)
+            if relation_errors:
+                reading_relation_rows=repair_execution_relations(rows=reading_relation_rows,errors=relation_errors,
+                    task=task,client=client,model=generation_config.model,
+                    directory=kwargs['run_dir']/'relation_execution_recovery',budget=recovery_budget,
+                    seed=generation_config.seed)
             generated=generate_public_self_test(**kwargs,timeout_seconds=allocated,scenario_mode=True,
                 allow_model_generation=generation_config.model_self_test_enabled,
                 reading_relation_rows=reading_relation_rows,

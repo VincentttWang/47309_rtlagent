@@ -73,7 +73,7 @@ def test_typed_executor_transport_and_bounds(kind,width,suffix,ascending,tmp_pat
         model='local',run_dir=tmp_path,max_tokens=2048,timeout_seconds=0,seed=0,
         reading_relation_rows=[row])
     assert result.accepted and not result.repair_eligible
-    assert result.confidence=='advisory_model_reading'
+    assert result.confidence=='per_assertion_authority'
     assert json.loads((tmp_path/'public_behavior_resolution.json').read_text())['selected_vector']['kind']==kind
     assert vector_schema(c) in routing_prompt(c)
 

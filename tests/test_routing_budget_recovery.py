@@ -345,7 +345,7 @@ def test_actual_agent_gives_reading_sixty_seconds_not_five_percent(tmp_path):
     assert calls[0]['timeout_seconds']==60
 
 
-def test_invalid_json_is_repaired_within_the_same_reading_budget(tmp_path):
+def test_undecodable_json_falls_back_without_full_reading_regeneration(tmp_path):
     answers=iter(['{"route":',json.dumps(reading())])
     calls=[]
     def generate(**kw): calls.append(kw); return GenerationResponse(next(answers),'gpt-oss-20b',.1,'stop')
@@ -353,4 +353,4 @@ def test_invalid_json_is_repaired_within_the_same_reading_budget(tmp_path):
         decision=decide_initial_reasoning(PROMPT,mode='adaptive',threshold=2),card_supported=False,
         client=SimpleNamespace(generate=generate),config=GenerationConfig('gpt-oss-20b'),
         run_dir=tmp_path,timeout_seconds=60)
-    assert route=='direct' and len(calls)==2 and calls[1]['timeout_seconds']<=60
+    assert route=='script' and len(calls)==1

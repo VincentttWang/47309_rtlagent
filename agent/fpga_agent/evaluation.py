@@ -5,6 +5,7 @@ import copy
 import json
 import shutil
 import time
+import re
 from dataclasses import asdict
 from pathlib import Path
 
@@ -24,6 +25,32 @@ VERILOG_EVAL_FAIL_PATTERNS = (
     r"(?m)^TIMEOUT\s*$",
     r"\$fatal",
 )
+
+
+def confirmed_width_diagnostics(static, verification, candidate):
+    """Only same-DUT native + AMD diagnostics; never promote all warnings.
+
+    This authorizes model diagnosis/repair, not a particular replacement or an
+    assertion that every intentional truncation violates the specification.
+    Explicit casts and arbitrary width/style warnings are not selected.
+    """
+    native={d.get('code') for d in static.frontend.get('diagnostics',[])}
+    codes=set()
+    if 'DiagCode(IndexOOB)' in native: codes.add('10-3705')
+    if 'DiagCode(VectorLiteralOverflow)' in native: codes.add('10-8497')
+    if not codes: return []
+    messages=[]
+    for name in ('compile','elaborate'):
+        stage=verification.stages.get(name)
+        if not stage or not stage.passed: continue
+        text='\n'.join(stage.diagnostics)
+        if stage.log_file and Path(stage.log_file).is_file():
+            text+='\n'+Path(stage.log_file).read_text(encoding='utf-8',errors='replace')
+        for line in text.splitlines():
+            if (any('[VRFC '+code+']' in line for code in codes)
+                    and re.search(r'\['+re.escape(str(candidate))+r':\d+\]',line)
+                    and line not in messages): messages.append(line)
+    return messages
 
 
 def evaluate_public_candidate(
@@ -54,6 +81,7 @@ def evaluate_public_candidate(
     """
 
     started = time.monotonic()
+    configured_test_authority = self_test_repair_eligible
     run_dir.mkdir(parents=True, exist_ok=True)
     candidate_bytes = candidate_file.read_bytes()
     source = candidate_bytes.decode("utf-8", errors="replace")
@@ -90,6 +118,7 @@ def evaluate_public_candidate(
         "stop_reason": "static_check_failed" if not static.passed else "not_started",
     }
     if static.passed:
+        relation_evidence = None
         synthesis_options = {"run_synthesis": False} if defer_synthesis else {}
         if self_testbench_file is not None:
             self_testbench_file = self_testbench_file.resolve()
@@ -107,6 +136,7 @@ def evaluate_public_candidate(
                 clock_period_ns=clock_period_ns,
                 pass_marker="SELFTEST_PASS",
                 simulation_fail_patterns=(r"(?mi)^\s*SELFTEST_FAIL", r"\$fatal",
+                                          r"(?mi)^RELATION_LOG\s+\d+\s+SELFTEST_FAIL",
                                           r"(?mi)^\s*(?:ERROR|FATAL):"),
                 compile_timeout=compile_timeout,
                 simulation_timeout=simulation_timeout,
@@ -114,6 +144,22 @@ def evaluate_public_candidate(
                 total_timeout=total_timeout,
                 **synthesis_options,
             )
+            from fpga_agent.relation_checks import collect_bundle
+            relation_evidence = collect_bundle(verification.to_dict(), self_testbench_file, task,
+                evaluation['candidate_sha256'], run_dir/'relation_components')
+            if relation_evidence is not None:
+                # The suite-wide compatibility flag cannot grant authority to
+                # a failed sibling. Only the actually failed assertions count.
+                self_test_repair_eligible = bool(relation_evidence.get('failed')) or (
+                    verification.passed and bool(relation_evidence.get('passed')))
+                if relation_evidence.get('failed'):
+                    verification.passed = False
+                    verification.stop_reason = 'simulate_failed'
+                    verification.stages['simulate'].status = 'failed'
+                    verification.stages['simulate'].diagnostics = relation_evidence['trusted_diagnostics']
+                evaluation['relation_evidence'] = relation_evidence
+                evaluation['relation_scenario_executions'] = relation_evidence.get('scenario_executions', [])
+                evaluation['advisory_relation_failures'] = relation_evidence.get('advisory_failures', [])
             evaluation["self_test"] = {
                 "source": "generated_from_public_prompt_only",
                 "testbench_file": str(self_testbench_file),
@@ -146,21 +192,26 @@ def evaluate_public_candidate(
                 # because candidate and test may share the same misunderstanding.
                 # Compiler-invalid tests are also discarded.  In both cases the
                 # DUT is checked independently and the advisory result is logged.
-                structure = verify_rtl_structure(
-                    tools=tools,
-                    rtl_file=staged_candidate,
-                    design_top=task.design_top,
-                    run_dir=run_dir / "dut_only_fallback",
-                    task_id=task.task_id,
-                    part=part,
-                    clock_name="auto",
-                    clock_period_ns=clock_period_ns,
-                    compile_timeout=compile_timeout,
-                    synthesis_timeout=synthesis_timeout,
-                    total_timeout=(None if total_timeout is None else
-                                   max(0.0, total_timeout - (time.monotonic() - started))),
-                    **synthesis_options,
-                )
+                if defer_synthesis and relation_evidence and relation_evidence.get('status')=='observed':
+                    # All source-bound components instantiate the same public
+                    # DUT. Their successful compile/elaboration is reusable;
+                    # an advisory oracle mismatch needs no second EDA process.
+                    from fpga_agent.models import StageResult
+                    structure=copy.deepcopy(verification)
+                    structure.stages['simulate']=StageResult(name='simulate')
+                    structure.highest_stage='elaborate'
+                    structure.passed=True
+                    structure.stop_reason='structure_checks_passed'
+                    evaluation['structural_evidence_reused_from_relation_bundle']=True
+                else:
+                    structure = verify_rtl_structure(
+                        tools=tools, rtl_file=staged_candidate, design_top=task.design_top,
+                        run_dir=run_dir / "dut_only_fallback", task_id=task.task_id,
+                        part=part, clock_name="auto", clock_period_ns=clock_period_ns,
+                        compile_timeout=compile_timeout, synthesis_timeout=synthesis_timeout,
+                        total_timeout=(None if total_timeout is None else
+                                       max(0.0, total_timeout - (time.monotonic() - started))),
+                        **synthesis_options)
                 if structure.passed:
                     evaluation["self_test"]["status"] = (
                         "invalid_discarded"
@@ -260,6 +311,53 @@ def evaluate_public_candidate(
                 test_status == "passed" and self_test_repair_eligible
                 and inventory.get("selected_checks") == ["complete_public_karnaugh_map"]
                 and points["status"] == "complete" and not points["failed"])
+        relations = evaluation.get('relation_evidence')
+        if relations is not None:
+            evaluation['executed_public_points'] = dict(status=relations['status'],
+                candidate_sha256=evaluation['candidate_sha256'],
+                suite_sha256=hashlib.sha256(self_testbench_file.read_bytes()).hexdigest(),
+                passed=relations['passed'], failed=relations['failed'],
+                reason='individual_source_bound_assertions', whole_spec_coverage='not_proven')
+            # Never review the combined default oracle as a whole. Failed
+            # advisory components retain their own exact history and source.
+            evaluation.pop('advisory_counterexample', None)
+            if relations['failed']:
+                evaluation['behavioral_verification'] = 'public_self_test_failed'
+                evaluation['validation_scope'] = 'failed_confirmed_relations'
+                if evaluation.get('failure'):
+                    evaluation['failure']['relation_obligations']=[
+                        {key:row[key] for key in ('component','id','output','selection','expected_expression',
+                            'input_history','expected_value','evidence_quote','point_id') if key in row}
+                        for row in relations['assertions'] if row['repair_eligible'] and row['status']=='failed'][:8]
+            elif relations.get('advisory_failures') or relations.get('unresolved_components'):
+                evaluation['behavioral_verification'] = 'mixed_checks_unresolved'
+                evaluation['validation_scope'] = 'trusted_points_retained_advisory_points_unresolved'
+            elif relations['passed']:
+                evaluation['behavioral_verification'] = 'public_self_test_passed'
+                evaluation['validation_scope'] = 'individual_public_relations_only'
+            else:
+                evaluation['behavioral_verification'] = 'unverified'
+                evaluation['validation_scope'] = 'no_confirmed_relation_observation'
+            if (inventory_file.is_file()
+                    and inventory.get('selected_checks')==['complete_public_karnaugh_map']
+                    and relations['assertions'] and all(row.get('repair_eligible') and row.get('status')=='passed'
+                                                      for row in relations['assertions'])):
+                evaluation['requires_candidate_review'] = False
+    if static.passed and evaluation.get('verification') and not static.specification_conflicts:
+        warnings=confirmed_width_diagnostics(static,verification,staged_candidate)
+        evaluation['width_diagnostic_check_complete']=(static.frontend.get('status')=='parsed' and
+            all(verification.stages.get(s) and verification.stages[s].passed for s in ('compile','elaborate')))
+        if warnings:
+            evaluation['confirmed_dut_diagnostics']=warnings
+            if not (evaluation.get('failure') or {}).get('rtl_repair_allowed'):
+                evaluation.update(passed=False,stop_reason='confirmed_dut_width_diagnostic',
+                    requires_candidate_review=False,failure=dict(stage='elaborate',
+                        category='elaboration_error',diagnostic_subtype='confirmed_width_or_index_warning',
+                        failure_class='rtl',repair_target='rtl',
+                        rtl_repair_allowed=True,diagnostics=warnings+[
+                            'Diagnose these same-source AMD-confirmed width/index hazards against the public specification. '
+                            'Preserve intentional semantics; do not blindly widen ports, delete behavior, or replace the design.'],
+                        evidence_scope='same_candidate_native_and_amd_diagnostic'))
     def fingerprint(value):
         return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
     structural_basis = {"schema": 2, "prompt_sha256": hashlib.sha256(task.prompt.encode()).hexdigest(),
@@ -270,7 +368,7 @@ def evaluate_public_candidate(
     evaluation["structural_key"] = fingerprint(structural_basis)
     evaluation["verification_key"] = fingerprint({**structural_basis,
         "test_sha256": hashlib.sha256(self_testbench_file.read_bytes()).hexdigest() if self_testbench_file else None,
-        "test_repair_eligible": self_test_repair_eligible,
+        "test_repair_eligible": configured_test_authority,
         "simulation_timeout": simulation_timeout, "semantic_ir": semantic_ir, "accepted_plan": accepted_plan})
     evaluation["wall_time_seconds"] = round(time.monotonic() - started, 3)
     if defer_synthesis:

@@ -35,7 +35,9 @@ def vector_schema(contract):
             'vector_modes: signals={clock:clock_name,output:output_name,load:load_control,data:word_input,selector:mode_control}; '
             'parameters={event:{clock_edge:"posedge|negedge"},priority:["load","update"],load_active:0|1,modes:[{code:integer,operation:"hold|rotate_left|rotate_right|logical_left|logical_right|arithmetic_right",distance:integer}]}. '
             'Include ALL selector codes once. hold distance=0; other distances positive. '
-            'Omit load/data/load_active together when no load exists; omit selector for one unconditional code=0 mode.',
+            'Omit load/data/load_active together when no load exists; omit selector for one unconditional code=0 mode. '
+            'Optional load_expression is a bounded value expression over the actual public data port only, '
+            'evaluated at output width. Omit it only for unmodified data loading; do not assume textbook loading.',
             'cell_update: signals={clock:clock_name,output:output_name,load:load_control,data:word_input}; '
             'parameters={event:{clock_edge:"posedge|negedge"},priority:["load","update"],load_active:0|1,table:[8 output bits for 000..111],boundary:"zero|one|wrap"}. '
             'Table input order is greater-significance neighbor, center, lesser-significance neighbor. '
@@ -46,6 +48,10 @@ def vector_schema(contract):
                 'parameters={event:{clock_edge:"posedge|negedge"},priority:["update"],slice_width:integer,enable_value:0|1,lane_order:[physical enable indices]}. '
                 'lane_order lists enable indices for output slices from least to most significant. '
                 'Each listed enable bit updates that slice from matching packed data, otherwise HOLD; not a whole-word selector.')
+            if contract.reset_ports:
+                forms[-1] += (' With reset, ALSO include signals.reset and parameters.reset_value; '
+                    'event includes reset_style and reset_polarity; priority=["reset","update"]. '
+                    'The byte/lane enable mapping and a synchronous or asynchronous reset CAN coexist in this schema.')
     if words and len(inputs)>=3:
         forms.append('sticky_event: signals={clock:clock_name,reset:reset_name,data:word_input,output:output_name}; '
             'parameters={event:{clock_edge:"posedge|negedge",reset_style:"synchronous|asynchronous",reset_polarity:"active_high|active_low"},'
@@ -115,6 +121,15 @@ def vector_contract(signals, parameters, contract):
     return replace(contract,**updates)
 
 
+def _compile_load_expression(signals, parameters, contract):
+    from dataclasses import replace
+    from fpga_agent.expression_relations import compile_expressions
+    pure=replace(contract,ports=tuple(p for p in contract.ports if p.name in
+        {signals['data'],signals['output']}),clock_ports=(),reset_ports=())
+    expressions={signals['output']:parameters['load_expression']}
+    return expressions,compile_expressions(expressions,pure)
+
+
 def validate_vector(kind, signals, p, contract):
     contract=vector_contract(signals,p,contract)
     ports = {port.name: port for port in contract.ports}
@@ -159,6 +174,10 @@ def validate_vector(kind, signals, p, contract):
         common.add('load_active'); bit('load_active')
         if 'data' not in s or ports[s['load']].width != 1:
             raise ValueError('load needs scalar control and data')
+        if 'load_expression' in p:
+            if kind not in {'vector_modes','cell_update'}:raise ValueError('unsupported load expression owner')
+            common.add('load_expression')
+            _compile_load_expression(s,p,contract)
     if 'enable' in s:
         common.add('enable_value'); bit('enable_value')
         if kind != 'enabled_slices' and ports[s['enable']].width != 1:
@@ -298,6 +317,12 @@ def vector_scenarios(relation, contract):
     if 'enable' in s: base[s['enable']] = p['enable_value'] if kind != 'enabled_slices' else ((1 << ports[s['enable']].width)-1 if p['enable_value'] else 0)
     modes = range(1 << ports[s['selector']].width) if 'selector' in s else (0,)
     patterns = list(dict.fromkeys([0, mask, 0x96 & mask, 1, 1 << (n-1), mask ^ 1]))
+    load_compiled=_compile_load_expression(s,p,contract) if 'load_expression' in p else None
+    def load_value(data):
+        if load_compiled is None:return data
+        from fpga_agent.expression_relations import expected_values
+        expressions,compiled=load_compiled
+        return expected_values(expressions,{s['data']:data},compiled)[s['output']]
     controls = list(itertools.product(modes, patterns))
     if kind=='vector_modes':
         # Visit every selector before spending the finite driver budget on
@@ -311,13 +336,14 @@ def vector_scenarios(relation, contract):
             steps.append(_step(drive,phase,0 if phase=='settled' else 1,expect,quote))
         if 'reset' in s:
             drive = dict(base); drive[s['reset']] = active_reset
+            if kind=='sticky_event':drive[s['data']]=mask if group%2 else 0
             old = p['reset_value']; known = True
             emit(drive,{s['output']:old},'settled' if contract.reset_style=='asynchronous' else 'edge')
             if kind == 'sticky_event':
-                previous = {'sample':0,'zero':0,'one':mask}.get(p['history_reset'])
+                previous = {'sample':drive[s['data']],'zero':0,'one':mask}.get(p['history_reset'])
         if 'load' in s:
             drive = dict(base); drive[s['load']] = p['load_active']; drive[s['data']] = patterns[(group+2)%len(patterns)]
-            old = drive[s['data']]; known = True; emit(drive,{s['output']:old})
+            old = load_value(drive[s['data']]); known = True; emit(drive,{s['output']:old})
         if kind == 'enabled_slices' and not known:
             drive = dict(base); drive[s['data']] = patterns[(group+2)%len(patterns)]
             old = drive[s['data']]; known = True; emit(drive,{s['output']:old})
@@ -328,6 +354,13 @@ def vector_scenarios(relation, contract):
             probes = probes * 3
         for selector, data in probes:
             if len(steps) >= 21: break
+            if kind=='sticky_event' and len(steps)==10:
+                # Exercise reset with a nonzero input history, independently
+                # of output reset. Unknown history policy stays unknown.
+                reset_drive=dict(base);reset_drive[s['reset']]=active_reset;reset_drive[s['data']]=mask
+                old=p['reset_value'];known=True
+                emit(reset_drive,{s['output']:old},'settled' if contract.reset_style=='asynchronous' else 'edge')
+                previous={'sample':mask,'zero':0,'one':mask,'preserve':previous}.get(p['history_reset'])
             drive = dict(base)
             if 'selector' in s: drive[s['selector']] = selector
             if 'data' in s: drive[s['data']] = data
@@ -335,7 +368,7 @@ def vector_scenarios(relation, contract):
                 # Re-establish a discriminating word for EACH mode; otherwise
                 # preceding zero-fill shifts can hide arithmetic/logic errors.
                 preload=dict(drive);preload[s['load']]=p['load_active']
-                old=data;known=True;emit(preload,{s['output']:old})
+                old=load_value(data);known=True;emit(preload,{s['output']:old})
             if 'enable' in s:
                 w = ports[s['enable']].width
                 drive[s['enable']] = (len(steps) % (1 << min(w,4))) if kind=='enabled_slices' else (len(steps) % 2)

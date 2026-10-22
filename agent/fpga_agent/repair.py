@@ -51,6 +51,11 @@ For a functional mismatch, preserve the compiling interface, reset event
 control, output storage style, and unrelated logic unless a supplied diagnostic
 requires changing them. Never turn a combinational Moore decode into an extra
 registered output cycle merely to make the code look different.
+The name of a behavior family is NOT its specification. Explicit output
+equations, modified register updates and exceptions in the current public text
+override conventional overflow, edge, shift and counter formulas. Do not repair
+a variant back into a familiar textbook problem. Identify the first divergent
+public obligation and retain all supplied previously passing witness points.
 The public specification and its explicit event-priority rules override any
 earlier plan. Check that a lower-priority assignment cannot overwrite a
 higher-priority transition later in the same combinational block.
@@ -671,7 +676,7 @@ class LLMRepairProvider:
         base_hash = hashlib.sha256(source.encode()).hexdigest()
         protocol = ('anchored_edits' if request.retry_index == 0 and request.failure_repetition <= 1
                     else 'range_replacement')
-        recover_source = request.retry_index >= 2 and request.retry_reason == 'invalid_edit'
+        recover_source = request.retry_index >= 2 and request.retry_reason in {'invalid_edit', 'duplicate_candidate'}
         shape = ({'schema_version': 1, 'base_sha256': base_hash,
                   'edits': [{'old': 'exact unique source fragment', 'new': 'corrected source fragment'}]}
                  if protocol == 'anchored_edits' else
@@ -691,8 +696,8 @@ class LLMRepairProvider:
             + IMPLEMENTATION_COMPLETENESS)
         if recover_source:
             protocol = 'complete_source_recovery'
-            system = (REPAIR_SYSTEM_PROMPT + '\nTwo source-edit representations failed without '
-                'producing a usable candidate. Return the complete corrected RTL source now. '
+            system = (REPAIR_SYSTEM_PROMPT + '\nBounded source-edit retries did not produce a new usable candidate. '
+                'Return the complete corrected RTL source now. '
                 'Preserve the public interface and unrelated logic; fix the original compiler '
                 'diagnostic. This uses the remaining retry and deadline, not a new planning pass.')
         numbered = '\n'.join(f'{i}: {line}' for i, line in enumerate(source.splitlines(), 1))
@@ -807,6 +812,11 @@ def _build_repair_prompt(
               "This model-authored test remains fallible: verify its expected relation against the "
               "original public specification before changing RTL. Diagnose the first causal divergence, "
               "not just the final output value; do not change unspecified initialization to mask it.")
+    if request.pending_verification:
+        sections.append('HISTORICAL COMPILER OBLIGATION (not a verdict on the current source):\n'
+            + json.dumps(request.pending_verification, ensure_ascii=False)
+            + '\nResolve the current static errors without restoring the origin source. '
+              'Only subsequent AMD compilation can close this obligation.')
     boundary_context = format_public_boundary_review(public_boundary_review(request.task.prompt))
     if boundary_context:
         sections.append(boundary_context)
@@ -946,6 +956,12 @@ def _build_repair_prompt(
               'insert a warm-up edge or change the expected value to fit the DUT. '
               'These finite points are not a complete behavior specification. The whole '
               'public suite and retained witnesses will be replayed on the repair.')
+    if request.failure.get('relation_obligations'):
+        sections.append('CONFIRMED FAILED RELATIONS FOR THIS REPAIR (not the whole test oracle):\n'
+            + json.dumps(request.failure['relation_obligations'],ensure_ascii=False)
+            + '\nFix these public obligations. Other outputs, conditions and sampling phases '
+              'retain their own authority; do not copy a family default into an unspecified output. '
+              'A shared logic edit must replay all prior confirmed fail/pass points.')
     if request.retry_reason == "preflight_static_failure":
         sections.append(
             "STATIC PREFLIGHT RETRY:\n"
