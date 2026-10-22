@@ -108,7 +108,7 @@ def test_graph_follows_assignments_and_guards():
     control, levels = graph.k_control_signals(["y"], 2)
     assert "y" in control and "sel" in control
     assert any("->" in relation for level in levels for relation in level)
-    assert source_excerpt(source, 4, 5).startswith("   3: ")
+    assert source_excerpt(source, 4, 5, pad=0).startswith("   4: ")
 
 
 def test_base_name_strips_scope_and_slice():
