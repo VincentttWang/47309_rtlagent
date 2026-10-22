@@ -14,6 +14,9 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "agent"))
 
+# The fixture lives in this module-neighbour; importing it makes it visible here.
+from test_synthesis_scheduling import stages  # noqa: E402,F401
+
 from fpga_agent.controller import (  # noqa: E402
     advisory_repair_default,
     advisory_repair_permitted,
