@@ -96,6 +96,27 @@ def passage_appears(quote: str, prompt: str) -> bool:
     return body in " ".join((prompt or "").split()).lower()
 
 
+def _balanced(text: str) -> bool:
+    """Parentheses must pair, and every ? must have its :.
+
+    The model produced ``(pos == (in[0] ? 3'd0 : (...))))`` with one closing
+    parenthesis too few; the compiler then blamed the following ``begin`` and
+    the error pointed at the wrong line. Checking here means the model is told
+    about its own unbalanced expression instead.
+    """
+    depth = 0
+    for char in text:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    if depth:
+        return False
+    return text.count("?") == text.count(":") - text.count("::")
+
+
 def _signals(expression: str) -> set[str]:
     """Identifiers left once sized literals are removed (``8'd0`` is not a signal)."""
     body = LITERAL.sub(" ", expression)
@@ -130,6 +151,9 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
             continue
         if not ALLOWED.match(text):
             problems.append(f"rule {index}: expression has characters outside the alphabet")
+            continue
+        if not _balanced(text):
+            problems.append(f"rule {index}: expression has unbalanced parentheses")
             continue
         names = _signals(text)
         unknown = names - known
@@ -188,8 +212,7 @@ def build(invariants: Invariants, ports: tuple[interface.Port, ...],
     cursor = bits
     for port in inputs:
         cursor -= port.width
-        lines.append(f"      {port.name} = k[{cursor} +: {port.width}];"
-                     if cursor else f"      {port.name} = k[0];")
+        lines.append(f"      {port.name} = k[{cursor} +: {port.width}];")
     lines.append("      #1;")
     for rule in invariants.rules:
         lines.append(f"      if (!({rule.text})) begin")

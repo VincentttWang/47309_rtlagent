@@ -80,3 +80,18 @@ def test_ambiguities_are_kept_for_the_trace():
     spec, _ = invariants.parse(payload(rules, ["what pos is when in == 0"]), PORTS, PROMPT)
     assert spec.ambiguities == ["what pos is when in == 0"]
     assert "1 ambiguities" in spec.summary()
+
+
+def test_an_unbalanced_expression_is_refused():
+    """071 produced one closing parenthesis too few; the compiler blamed ``begin``."""
+    rules = [rule("r1", {"kind": "implies", "when": "(in != 8'd0)",
+                         "then": "(pos == (in[0] ? 3'd0 : 3'd1)"})]
+    spec, problems = invariants.parse(payload(rules), PORTS, PROMPT)
+    assert spec is None and any("unbalanced" in item for item in problems)
+
+
+def test_the_bench_drives_every_input_bit():
+    rules = [rule("r1", {"kind": "equals", "signal": "pos", "expr": "3'd0"})]
+    spec, _ = invariants.parse(payload(rules), PORTS, PROMPT)
+    bench = invariants.build(spec, PORTS)
+    assert "in = k[0 +: 8];" in bench

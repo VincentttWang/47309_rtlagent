@@ -404,14 +404,27 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
             # Nothing has observed the design yet, so no edit is justified. Give
             # the testbench one simpler rewrite, then deliver what we have.
             if tb_retries < 1 and budget.remaining() > 90:
-                testbench, seconds = planner.rewrite_testbench(
-                    client, spec, module, sim.log, top=top,
-                    timeout=budget.slice(0.4, 120.0))
-                tb_retries += 1
-                task.record("testbench_retry", seconds, bool(testbench),
-                            "compile error was in tb.sv")
-                if testbench:
-                    continue
+                if bench_source == "invariants":
+                    # A compile error here is the assertion text, not the
+                    # design: ask for the sentences again rather than rewriting
+                    # a bench we did not write.
+                    again, note = extract.invariants(client, spec, ports,
+                                                    timeout=budget.slice(0.4, 120.0))
+                    tb_retries += 1
+                    task.record("invariants_retry", 0.0, bool(again), note)
+                    if again:
+                        testbench = inv_model.build(again, ports, top=top)
+                        if testbench:
+                            continue
+                else:
+                    testbench, seconds = planner.rewrite_testbench(
+                        client, spec, module, sim.log, top=top,
+                        timeout=budget.slice(0.4, 120.0))
+                    tb_retries += 1
+                    task.record("testbench_retry", seconds, bool(testbench),
+                                "compile error was in tb.sv")
+                    if testbench:
+                        continue
             # Two model benches have failed to compile. Fall back to the bench we
             # can write ourselves: it only asserts "no output is X", which is
             # little, but it is true and it runs.
