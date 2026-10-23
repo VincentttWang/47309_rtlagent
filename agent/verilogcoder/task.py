@@ -1,6 +1,7 @@
 """Shared state for one task: budgets, the spec, the module and its artefacts."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -72,12 +73,22 @@ class TaskState:
     attempts: list[Stage] = field(default_factory=list)
     trace: list[dict] = field(default_factory=list)
     workdir: Path | None = None
+    # Written to after every stage, so a task killed by a timeout still says
+    # where it stopped. The final trace is rewritten in full by the entry.
+    trace_path: Path | None = None
 
     def record(self, name: str, seconds: float, ok: bool, detail: str = "") -> None:
         self.attempts.append(Stage(name=name, seconds=round(seconds, 3), ok=ok,
                                    detail=detail[:600]))
-        self.trace.append({"stage": name, "seconds": round(seconds, 3),
-                           "ok": ok, "detail": detail[:600]})
+        event = {"stage": name, "seconds": round(seconds, 3),
+                 "ok": ok, "detail": detail[:600]}
+        self.trace.append(event)
+        if self.trace_path is not None:
+            try:
+                with self.trace_path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
 
 
 def env_float(name: str, default: float) -> float:

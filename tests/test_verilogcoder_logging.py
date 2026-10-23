@@ -60,3 +60,34 @@ def test_logging_never_breaks_a_call(tmp_path):
     answer = client._record("plan", "p", Answer(text="t", ok=True))
     assert answer.text == "t"
     assert (tmp_path / "missing" / "nested" / "01_plan.txt").is_file()
+
+
+def test_entry_leaves_a_readable_record(monkeypatch, tmp_path):
+    """result.json, trace.jsonl and diagnostics must all be there at the end."""
+    import json
+
+    from verilogcoder import entry, loop
+
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    (in_dir / "prompt.txt").write_text(" - input a\n - output y\n", encoding="utf-8")
+    out_dir = tmp_path / "out"
+
+    def fake_solve(task, client, budget, workdir, **kwargs):
+        task.record("plan", 1.0, True, "1 subtasks")
+        (workdir / "llm").mkdir(parents=True, exist_ok=True)
+        (workdir / "llm" / "01_plan.txt").write_text("exchange", encoding="utf-8")
+        return loop.Result(module="module TopModule(input logic a, output logic y);\n"
+                                  "  assign y = a;\nendmodule\n", reason="passed", passed=True)
+
+    monkeypatch.setattr(loop, "solve", fake_solve)
+    assert entry.solve(in_dir, out_dir) == 0
+
+    result = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+    assert result["passed"] is True and result["reason"] == "passed"
+    assert (out_dir / "diagnostics" / "llm" / "01_plan.txt").is_file()
+    trace = [json.loads(line) for line in
+             (out_dir / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert trace[0]["event"] == "start"
+    assert any(event.get("name") == "plan" for event in trace if event["event"] == "stage")
+
