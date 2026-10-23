@@ -13,6 +13,7 @@ import re
 from verilogcoder import fsm as fsm_model
 from verilogcoder import interface
 from verilogcoder import kmap as kmap_model
+from verilogcoder import waveframes
 
 DIAGRAM = re.compile(r"^\s*\S+\s*(\([^)]*\))?\s*-{2,}[^>]*->", re.M)
 
@@ -164,6 +165,29 @@ If one is wrong, name a single point where it is wrong so the claim can be check
   "got": <what the expression above gives>, "why": "<one sentence>"}}
 """
 
+WAVE_PROMPT = """Read the timing diagram (waveform table) below and transcribe it as JSON.
+
+[Problem]
+{spec}
+
+[Output]
+{{"kind": "waveform",
+  "quote": "<the table rows copied verbatim>",
+  "time": [0, 5, 10, 15],
+  "clock": "clk",
+  "clk": [0, 1, 0, 1],
+  "a": [0, 0, 0, 0],
+  "q": ["x", "x", "x", 1]}}
+
+[Rules]
+- One array per port in the interface, including the clock, named exactly as the port.
+- "time" is the time column in nanoseconds as printed; one entry per row.
+- "clock" is the name of the clock port.
+- Unknown values are written "x". Do not invent values that the table leaves as x.
+- If the problem shows no waveform table, output {{"kind": "none"}}.
+- Output one JSON object and nothing else.
+"""
+
 RETRY = """The transcription you gave does not pass the checks:
 
 {problems}
@@ -283,6 +307,13 @@ def fsm(client, spec: str, ports: tuple[interface.Port, ...], *,
                            "fsm_logic_spec", timeout, retries)
     return _transcribe(client, FSM_PROMPT, spec, ports, fsm_model.parse,
                        "fsm_spec", timeout, retries)
+
+
+def waveform(client, spec: str, ports: tuple[interface.Port, ...], *,
+             timeout: float | None = None, retries: int = 2):
+    """``(frames, note)`` for a timing diagram."""
+    return _transcribe(client, WAVE_PROMPT, spec, ports, waveframes.parse,
+                       "wave_spec", timeout, retries)
 
 
 def handoff(client, spec: str, equations: dict[str, str],

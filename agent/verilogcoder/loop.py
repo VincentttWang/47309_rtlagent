@@ -12,7 +12,7 @@ from pathlib import Path
 
 from verilogcoder import entities as entity_stage
 from verilogcoder import (extract, fsm, interface, kmap, planner, prompts, retrieval,
-                          simulate, structbench, tablebench, waveform)
+                          simulate, structbench, tablebench, waveframes, waveform)
 from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
 from verilogcoder.task import Budget, TaskState, env_flag, env_int, extract_module
@@ -45,6 +45,15 @@ def _reproduces(counter, equations: dict[str, str], machine) -> bool:
         return False
     inputs = counter.get("inputs") if isinstance(counter.get("inputs"), dict) else {}
     return fsm.evaluate(equations[signal], code, inputs, 8) == claimed
+
+
+def _wave_hint(prompt: str, ports) -> bool:
+    """A time column plus a clock port is a timing diagram."""
+    has_time = any(line.strip().lower().startswith("time")
+                   for line in (prompt or "").splitlines())
+    has_clock = any(port.name.lower() in {"clk", "clock"}
+                    for port in ports if port.direction == "input")
+    return has_time and has_clock
 
 
 def _fsm_hint(prompt: str) -> bool:
@@ -158,12 +167,23 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     # way it can fail — and a wrong map is refused rather than used.
     kmap_spec = None
     fsm_spec = None
+    wave_frames = None
+    wave_spec = None
     if ports and env_flag("VC_TABLE_PATH"):
         if "karnaugh" in task.prompt.lower():
             started = time.monotonic()
             kmap_spec, note = extract.kmap(client, spec, ports,
                                            timeout=budget.slice(0.35, 180.0))
             task.record("kmap_spec", time.monotonic() - started, bool(kmap_spec), note)
+        elif _wave_hint(task.prompt, ports):
+            started = time.monotonic()
+            wave_frames, note = extract.waveform(client, spec, ports,
+                                                 timeout=budget.slice(0.35, 180.0))
+            task.record("wave_spec", time.monotonic() - started, bool(wave_frames), note)
+            if wave_frames:
+                wave_spec, problems = waveframes.derive(wave_frames, ports)
+                task.record("wave_frames", 0.0, bool(wave_spec),
+                            wave_spec.summary() if wave_spec else "; ".join(problems))
         elif _fsm_hint(task.prompt):
             started = time.monotonic()
             fsm_spec, note = extract.fsm(client, spec, ports,
@@ -177,6 +197,11 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         task.record("kmap_synth", 0.0, bool(module), kmap_spec.summary())
         if not module:
             kmap_spec = None          # synthesis refused, fall through to the model
+    elif wave_spec:
+        module = waveframes.module(wave_spec, ports, top)
+        task.record("wave_synth", 0.0, bool(module), wave_spec.summary())
+        if not module:
+            wave_spec = None
     elif fsm_spec:
         module = ""
         # The table becomes a handful of expressions. Two things follow: the
@@ -242,6 +267,10 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     if kmap_spec:
         testbench, bench_source = tablebench.from_kmap(kmap_spec, ports, top=top), "kmap_spec"
         task.record("testbench_table", 0.0, bool(testbench), kmap_spec.summary())
+    elif wave_spec:
+        testbench, bench_source = waveframes.bench(wave_spec, wave_frames, ports,
+                                                   top=top), "wave_spec"
+        task.record("testbench_table", 0.0, bool(testbench), wave_spec.summary())
     elif fsm_spec:
         testbench, bench_source = fsm.bench(fsm_spec, ports, top=top), "fsm_spec"
         task.record("testbench_table", 0.0, bool(testbench), fsm_spec.summary())
@@ -309,7 +338,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         ports_match = interface.matches(module, ports, top) if ports else None
 
         if sim.kind == "compile_error" and sim.blame == "testbench" and ports_match is not False:
-            if bench_source in {"table", "kmap_spec", "fsm_spec"}:
+            if bench_source in {"table", "kmap_spec", "fsm_spec", "wave_spec"}:
                 # The bench was generated from the same port list it failed
                 # against, so the fault is in the generator, not the design.
                 result.module = best["module"] or first_module
