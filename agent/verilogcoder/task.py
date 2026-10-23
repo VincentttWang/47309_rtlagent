@@ -92,3 +92,11 @@ def env_int(name: str, default: int) -> int:
         return int(os.environ.get(name, default))
     except (TypeError, ValueError):
         return default
+
+
+def env_flag(name: str, default: bool = True) -> bool:
+    """A switch that can be turned off per run, so an A/B stays attributable."""
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() not in {"0", "false", "no", "off", "none", ""}

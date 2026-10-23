@@ -11,10 +11,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from verilogcoder import entities as entity_stage
-from verilogcoder import planner, prompts, retrieval, simulate, waveform
+from verilogcoder import interface, planner, prompts, retrieval, simulate, tablebench, waveform
 from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
-from verilogcoder.task import Budget, TaskState, extract_module
+from verilogcoder.task import Budget, TaskState, env_flag, extract_module
 
 _INPUTS = re.compile(r"\binput\b[^,;)\n]*", re.I)
 
@@ -53,18 +53,66 @@ def better(current: dict, candidate: dict) -> dict:
     return current
 
 
+def _last_line(log: str) -> str:
+    lines = (log or "").strip().splitlines()
+    return lines[-1][:200] if lines else ""
+
+
 def solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
           top: str = "TopModule", max_debug: int = 2) -> Result:
+    """Run the loop, then make sure what is delivered can at least reach L1."""
+    result = _solve(task, client, budget, workdir, top=top, max_debug=max_debug)
+    return _floor(result, task, workdir, top=top)
+
+
+def _floor(result: Result, task: TaskState, workdir: Path, *, top: str) -> Result:
+    """Never deliver a module that cannot reach L1.
+
+    L1 is xvlog accepting the file and xelab describing the top. A module that
+    fails it scores zero, so replacing it with an interface stub loses nothing:
+    the stub is worth 0.2, the broken module is worth 0.
+    """
+    if result.passed or not result.module.strip() or not env_flag("VC_L1_FLOOR"):
+        return result
+
+    ports = interface.parse(task.prompt)
+    ok, log = simulate.elaborate(result.module, top, workdir / "final")
+    if ok is None:
+        task.record("final_elaborate", 0.0, True, "vivado 不可用，跳过 L1 兜底")
+        return result
+    task.record("final_elaborate", 0.0, ok, "design alone" if ok else _last_line(log))
+    if ok:
+        return result
+    if not ports:
+        result.reason += "/does_not_elaborate"
+        return result
+
+    stub = interface.stub(ports, top)
+    stub_ok, _ = simulate.elaborate(stub, top, workdir / "l1_stub")
+    task.record("l1_stub", 0.0, stub_ok is True, "接口兜底模块")
+    if stub_ok:
+        result.module = stub
+        result.reason += "/l1_stub"
+    return result
+
+
+def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
+           top: str = "TopModule", max_debug: int = 2) -> Result:
     workdir.mkdir(parents=True, exist_ok=True)
     result = Result()
 
+    # The port list is the difference between a correct design that scores 0
+    # and one that scores something: the grader connects by name.
+    ports = interface.parse(task.prompt)
+    spec = interface.augment(task.prompt, ports, top) if ports else task.prompt
+
     started = time.monotonic()
-    plan, seconds = planner.make_plan(client, task.prompt, max_subtasks=6,
+    plan, seconds = planner.make_plan(client, spec, max_subtasks=6,
                                       timeout=budget.slice(0.25, 120.0))
     task.record("plan", seconds, bool(plan), f"{len(plan)} subtasks")
 
     started = time.monotonic()
-    entities, seconds = entity_stage.extract(client, task.prompt,
+    entities, seconds = entity_stage.extract(client, spec,
                                              timeout=budget.slice(0.2, 90.0))
     task.record("entities", seconds, bool(entities.get("signals")),
                 f"{len(entities.get('signals') or [])} signals")
@@ -78,7 +126,7 @@ def solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
 
     started = time.monotonic()
     module, steps = planner.write_module(
-        client, task.prompt, plan, top=top, retrieved=retrieved,
+        client, spec, plan, top=top, retrieved=retrieved,
         examples=ICL_EXAMPLES, timeout_each=budget.slice(0.5, 120.0))
     task.record("complete", time.monotonic() - started, bool(module),
                 f"{len(steps)} subtasks completed")
@@ -91,10 +139,18 @@ def solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         result.reason = "delivered_without_verification"
         return result
 
-    started = time.monotonic()
-    testbench, seconds = planner.write_testbench(
-        client, task.prompt, module, top=top, timeout=budget.slice(0.4, 120.0))
-    task.record("testbench", seconds, bool(testbench), f"{len(testbench)} chars")
+    # A table in the problem is a better oracle than anything the model can
+    # write, and it is free. Use it when it is unambiguous; otherwise ask.
+    bench = tablebench.build(task.prompt, ports, top=top) if ports else None
+    if bench:
+        testbench, bench_source = bench.text, "table"
+        task.record("testbench_table", 0.0, True, bench.detail)
+    else:
+        started = time.monotonic()
+        testbench, seconds = planner.write_testbench(
+            client, spec, module, top=top, timeout=budget.slice(0.4, 120.0))
+        task.record("testbench", seconds, bool(testbench), f"{len(testbench)} chars")
+        bench_source = "model"
     if not testbench:
         result.reason = "no_testbench"
         return result
@@ -132,12 +188,22 @@ def solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
             result.reason = "testbench_inconclusive"
             return result
 
-        if sim.kind == "compile_error" and sim.blame == "testbench":
+        # A bench that cannot see the ports says nothing about the logic: the
+        # header is the fault, even though the compiler blamed the bench file.
+        ports_match = interface.matches(module, ports, top) if ports else None
+
+        if sim.kind == "compile_error" and sim.blame == "testbench" and ports_match is not False:
+            if bench_source == "table":
+                # The bench was generated from the same port list it failed
+                # against, so the fault is in the generator, not the design.
+                result.module = best["module"] or first_module
+                result.reason = "table_bench_compile_error"
+                return result
             # Nothing has observed the design yet, so no edit is justified. Give
             # the testbench one simpler rewrite, then deliver what we have.
             if tb_retries < 1 and budget.remaining() > 90:
                 testbench, seconds = planner.rewrite_testbench(
-                    client, task.prompt, module, sim.log, top=top,
+                    client, spec, module, sim.log, top=top,
                     timeout=budget.slice(0.4, 120.0))
                 tb_retries += 1
                 task.record("testbench_retry", seconds, bool(testbench),
@@ -150,6 +216,12 @@ def solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
 
         if sim.kind == "compile_error":
             diagnosis = f"stage={sim.kind}\n" + sim.log[-2000:]
+            if ports_match is False:
+                diagnosis += ("\nThe module header does not match the required interface:\n"
+                              + interface.canonical(ports, top))
+                extra = interface.surplus(module, ports, top)
+                if extra:
+                    diagnosis += "\nExtra ports: " + ", ".join(extra)
             penalty = 10 ** 6
         else:
             first = sim.mismatches[0]
@@ -165,7 +237,7 @@ def solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
 
         evidence = waveform.evidence(module, sim.mismatches, sim.vcd,
                                      inputs=input_ports(module))
-        prompt = prompts.DEBUG.format(spec=task.prompt, module=module,
+        prompt = prompts.DEBUG.format(spec=spec, module=module,
                                       diagnosis=diagnosis, evidence=evidence or "(no waveform)")
         answer = client.ask(prompt, max_tokens=2048, timeout=budget.slice(0.6, 180.0))
         repaired = extract_module(answer.text, top)

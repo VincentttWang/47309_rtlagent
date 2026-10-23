@@ -97,6 +97,37 @@ def blame(log: str) -> str:
     return "design"
 
 
+def elaborate(module: str, top: str, workdir: Path, *,
+              timeout: float = 120.0) -> tuple[bool | None, str]:
+    """Compile and elaborate the design alone, with no testbench.
+
+    The grader scores L1 for exactly this: xvlog accepts the file and xelab
+    describes the top. Checking it here is what lets the caller refuse to
+    deliver something that can only score zero.
+
+    ``None`` means Vivado is not installed: an unverifiable module is left
+    alone, never swapped for a stub on a guess.
+    """
+    workdir.mkdir(parents=True, exist_ok=True)
+    design = workdir / "candidate.sv"
+    design.write_text(module, encoding="utf-8")
+    log_file = workdir / "elaborate.log"
+    xvlog, xelab = _tool("xvlog"), _tool("xelab")
+    if not (xvlog and xelab):
+        log_file.write_text("[tool error] Vivado xvlog/xelab not found", encoding="utf-8")
+        return None, "[tool error] Vivado xvlog/xelab not found"
+
+    code, log = _run([xvlog, "-sv", "--nolog", design.name], workdir, min(timeout, 120.0))
+    if code != 0:
+        log_file.write_text(log, encoding="utf-8")
+        return False, log[-4000:]
+    code, more = _run([xelab, "--timescale", "1ps/1ps", top, "-s", "final"],
+                      workdir, min(timeout, 120.0))
+    log += more
+    log_file.write_text(log, encoding="utf-8")
+    return code == 0, log[-4000:]
+
+
 def run(module: str, testbench: str, workdir: Path, *, top: str = "TopModule",
         timeout: float = 180.0) -> SimResult:
     """Compile, elaborate and simulate. Returns the first failing stage.
