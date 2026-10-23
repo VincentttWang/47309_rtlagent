@@ -56,6 +56,9 @@ def solve(input_dir: Path, output_dir: Path) -> int:
     scratch_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="verilogcoder-", dir=scratch_root) as scratch:
         workdir = Path(scratch)
+        # Every prompt and reply lands in diagnostics/llm/, so a stage that
+        # produced nothing can be read back instead of guessed at.
+        client.log_dir = workdir / "llm"
         try:
             result = loop.solve(task, client, budget, workdir,
                                 max_debug=env_int("VC_MAX_DEBUG", 2))
@@ -68,6 +71,16 @@ def solve(input_dir: Path, output_dir: Path) -> int:
                            "reason": result.reason, "rounds": result.rounds,
                            "bytes": solution.stat().st_size,
                            "elapsed_s": round(time.time() - started, 1)})
+            summary = {"task_id": task.task_id, "model": model,
+                       "passed": result.passed, "reason": result.reason,
+                       "rounds": result.rounds, "bytes": solution.stat().st_size,
+                       "llm_calls": client.calls,
+                       "elapsed_s": round(time.time() - started, 1),
+                       "stages": [{"name": stage.name, "seconds": stage.seconds,
+                                   "ok": stage.ok, "detail": stage.detail}
+                                  for stage in task.attempts]}
+            (output_dir / "result.json").write_text(
+                json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
             try:
                 shutil.copytree(workdir, output_dir / "diagnostics", dirs_exist_ok=True)
             except OSError as error:
@@ -75,6 +88,15 @@ def solve(input_dir: Path, output_dir: Path) -> int:
         except Exception as error:  # noqa: BLE001 - the official protocol wants an empty file
             events.append({"event": "crash", "error": f"{type(error).__name__}: {error}",
                            "traceback": traceback.format_exc()[-1500:]})
+            (output_dir / "result.json").write_text(json.dumps(
+                {"task_id": task.task_id, "model": model, "passed": False,
+                 "reason": "crash", "error": f"{type(error).__name__}: {error}",
+                 "llm_calls": client.calls,
+                 "elapsed_s": round(time.time() - started, 1),
+                 "stages": [{"name": stage.name, "seconds": stage.seconds,
+                             "ok": stage.ok, "detail": stage.detail}
+                            for stage in task.attempts]},
+                ensure_ascii=False, indent=2), encoding="utf-8")
         finally:
             _write_trace(trace_path, events)
     return 0

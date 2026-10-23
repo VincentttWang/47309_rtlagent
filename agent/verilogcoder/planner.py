@@ -41,10 +41,15 @@ def parse_plan(text: str, *, max_subtasks: int = 6) -> list[dict]:
 
 
 def make_plan(client: Client, spec: str, *, max_subtasks: int = 6,
-              timeout: float | None = None) -> tuple[list[dict], float]:
+              timeout: float | None = None) -> tuple[list[dict], float, str]:
+    """``(plan, seconds, note)`` — the note says why a plan came back empty."""
     prompt = prompts.PLAN.format(spec=spec, max_subtasks=max_subtasks)
-    answer = client.ask(prompt, max_tokens=1024, timeout=timeout)
-    return parse_plan(answer.text, max_subtasks=max_subtasks), answer.seconds
+    answer = client.ask(prompt, max_tokens=1024, timeout=timeout, label="plan")
+    plan = parse_plan(answer.text, max_subtasks=max_subtasks)
+    if plan:
+        return plan, answer.seconds, f"{len(plan)} subtasks"
+    reason = f", {answer.error}" if answer.error else ""
+    return plan, answer.seconds, f"0 subtasks (reply {len(answer.text)} chars{reason})"
 
 
 def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "TopModule",
@@ -65,23 +70,40 @@ def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "Top
             spec=spec, previous=code or "(nothing yet)",
             task=item["content"], source=item.get("source") or "",
             examples=examples or "(none)", retrieved=retrieved.get(item["id"]) or "(none)")
-        answer = client.ask(prompt, max_tokens=2048, timeout=timeout_each)
+        answer = client.ask(prompt, max_tokens=2048, timeout=timeout_each,
+                            label=f"complete_{item['id']}")
         candidate = extract_module(answer.text, top, allow_any=True) or ""
         step = {"id": item["id"], "seconds": round(answer.seconds, 2),
                 "chars": len(candidate), "ok": bool(candidate.strip()),
-                "error": answer.error}
+                "error": answer.error or ("" if candidate.strip() else "no module block")}
         if candidate.strip():
             code = candidate
         steps.append(step)
         if not answer.ok:
             break
+
+    if not code.strip():
+        # Nothing compilable came back. One blunt retry is cheaper than
+        # delivering an empty file, which scores zero without any signal.
+        prompt = prompts.COMPLETE.format(
+            spec=spec, previous="(nothing yet)",
+            task=f"Write the complete {top} module now.", source="(the whole problem above)",
+            examples=examples or "(none)", retrieved="(none)")
+        answer = client.ask(prompt, max_tokens=2048, timeout=timeout_each,
+                            label="complete_retry")
+        candidate = extract_module(answer.text, top, allow_any=True) or ""
+        steps.append({"id": "retry", "seconds": round(answer.seconds, 2),
+                      "chars": len(candidate), "ok": bool(candidate.strip()),
+                      "error": answer.error or ("" if candidate.strip() else "no module block")})
+        if candidate.strip():
+            code = candidate
     return code, steps
 
 
 def write_testbench(client: Client, spec: str, module: str, *, top: str = "TopModule",
                     timeout: float | None = None) -> tuple[str, float]:
     prompt = prompts.TESTBENCH.format(spec=spec, module=module, top=top)
-    answer = client.ask(prompt, max_tokens=1536, timeout=timeout)
+    answer = client.ask(prompt, max_tokens=1536, timeout=timeout, label="testbench")
     blocks = extract_fences(answer.text)
     return (blocks[0] if blocks else ""), answer.seconds
 
@@ -92,6 +114,6 @@ def rewrite_testbench(client: Client, spec: str, module: str, error: str, *,
     """Ask for a simpler testbench after the first one failed to compile."""
     prompt = prompts.TESTBENCH_RETRY.format(error=error[-1500:], spec=spec,
                                             module=module, top=top)
-    answer = client.ask(prompt, max_tokens=1200, timeout=timeout)
+    answer = client.ask(prompt, max_tokens=1200, timeout=timeout, label="testbench_retry")
     blocks = extract_fences(answer.text)
     return (blocks[0] if blocks else ""), answer.seconds

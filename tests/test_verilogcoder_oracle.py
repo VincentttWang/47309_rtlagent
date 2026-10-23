@@ -158,7 +158,7 @@ def test_a_table_in_the_prompt_replaces_the_model_bench(monkeypatch, tmp_path):
     from verilogcoder.task import Budget, TaskState
 
     monkeypatch.setattr(planner, "make_plan", lambda *a, **k: (
-        [{"id": "1", "content": "gate", "source": "table"}], 0.0))
+        [{"id": "1", "content": "gate", "source": "table"}], 0.0, "1 subtasks"))
     monkeypatch.setattr(entity_stage, "extract", lambda *a, **k: (
         {"signals": [], "state_transitions": "", "examples": ""}, 0.0))
     monkeypatch.setattr(planner, "write_module", lambda *a, **k: (

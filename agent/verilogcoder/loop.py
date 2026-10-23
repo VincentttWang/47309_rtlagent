@@ -105,11 +105,13 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     # and one that scores something: the grader connects by name.
     ports = interface.parse(task.prompt)
     spec = interface.augment(task.prompt, ports, top) if ports else task.prompt
+    task.record("interface", 0.0, bool(ports),
+                f"{len(ports)} ports" if ports else "题面没有可解析的端口列表")
 
     started = time.monotonic()
-    plan, seconds = planner.make_plan(client, spec, max_subtasks=6,
-                                      timeout=budget.slice(0.25, 120.0))
-    task.record("plan", seconds, bool(plan), f"{len(plan)} subtasks")
+    plan, seconds, note = planner.make_plan(client, spec, max_subtasks=6,
+                                            timeout=budget.slice(0.25, 120.0))
+    task.record("plan", seconds, bool(plan), note)
 
     started = time.monotonic()
     entities, seconds = entity_stage.extract(client, spec,
@@ -128,8 +130,12 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     module, steps = planner.write_module(
         client, spec, plan, top=top, retrieved=retrieved,
         examples=ICL_EXAMPLES, timeout_each=budget.slice(0.5, 120.0))
-    task.record("complete", time.monotonic() - started, bool(module),
-                f"{len(steps)} subtasks completed")
+    chars = [step["chars"] for step in steps]
+    errors = [step["error"] for step in steps if step.get("error")]
+    detail = f"{len(steps)} subtasks, chars={chars}"
+    if errors:
+        detail += f", errors={errors[:2]}"
+    task.record("complete", time.monotonic() - started, bool(module), detail)
     if not module:
         result.reason = "no_module"
         return result
@@ -239,7 +245,8 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                                      inputs=input_ports(module))
         prompt = prompts.DEBUG.format(spec=spec, module=module,
                                       diagnosis=diagnosis, evidence=evidence or "(no waveform)")
-        answer = client.ask(prompt, max_tokens=2048, timeout=budget.slice(0.6, 180.0))
+        answer = client.ask(prompt, max_tokens=2048, timeout=budget.slice(0.6, 180.0),
+                            label=f"repair_{round_index}")
         repaired = extract_module(answer.text, top)
         task.record(f"repair_{round_index}", answer.seconds, bool(repaired), answer.error)
         if not repaired or repaired.strip() == module.strip():
