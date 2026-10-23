@@ -29,6 +29,109 @@ from verilogcoder import boolmin, interface
 
 STATE_NAME = re.compile(r"[^A-Za-z0-9_]")
 KIND = {"fsm", "state_machine", "state machine", "moore", "state machine (moore)"}
+ASSIGN = re.compile(r"^\s*([A-Za-z_]\w*)\s*(?:==|=|is)?\s*(\d+)\s*$")
+
+
+def _parse_condition(text) -> dict | None:
+    """``"w==0"`` / ``"1"`` / ``"r0=0,r1=1"`` -> ``{signal: value}``."""
+    body = str(text).strip()
+    if body in {"1", "0"}:
+        return {"#bit": int(body)}          # a bare bit: the only input tested
+    condition: dict[str, int] = {}
+    for part in re.split(r"[,&]+", body):
+        match = ASSIGN.match(part)
+        if not match:
+            return None
+        condition[match.group(1)] = int(match.group(2))
+    return condition
+
+
+def _normalise(payload: dict, ports: tuple[interface.Port, ...]) -> dict:
+    """Meet the model where it is: a state diagram comes back as a graph.
+
+    The replies observed in practice use ``nodes``/``edges`` and a
+    ``condition``/``label`` string, not ``states``/``transitions`` with a
+    ``when`` object. Refusing those was rejecting correct transcriptions.
+    """
+    data = dict(payload)
+    if isinstance(data.get("diagram"), dict):
+        # Sometimes the whole transcription is wrapped in one extra key.
+        for key, value in data["diagram"].items():
+            data.setdefault(key, value)
+    if not data.get("kind") and (data.get("nodes") or data.get("edges") or data.get("states")):
+        data["kind"] = "fsm"
+
+    if not data.get("states") and isinstance(data.get("nodes"), list):
+        names, outputs = [], {}
+        for node in data["nodes"]:
+            if isinstance(node, dict):
+                name = str(node.get("name") or node.get("state") or node.get("id") or "").strip()
+                if name:
+                    names.append(name)
+                    if isinstance(node.get("output"), dict):
+                        outputs[name] = node["output"]
+            elif isinstance(node, str) and node.strip():
+                names.append(node.strip())
+        if names:
+            data["states"] = names
+        if outputs and not data.get("state_outputs"):
+            data["state_outputs"] = outputs
+
+    if not data.get("transitions") and isinstance(data.get("edges"), list):
+        data["transitions"] = data["edges"]
+    edges = [edge for edge in data.get("transitions") or () if isinstance(edge, dict)]
+
+    if not data.get("clock_port"):
+        data["clock_port"] = data.get("clock")
+    if not data.get("reset_port"):
+        data["reset_port"] = data.get("reset")
+    if "moore" not in data and not any(edge.get("output") for edge in edges):
+        # No output on any edge means the outputs live on the states: Moore.
+        data["moore"] = True
+
+    for edge in edges:
+        when = edge.get("when")
+        if when is None:
+            for key in ("condition", "label", "on", "guard", "when_text"):
+                if edge.get(key) is not None:
+                    when = edge[key]
+                    break
+        if isinstance(when, str):
+            when = _parse_condition(when)
+        edge["when"] = when
+
+    if not data.get("inputs"):
+        keys = set()
+        for edge in edges:
+            if isinstance(edge.get("when"), dict):
+                keys |= {name for name in edge["when"] if name != "#bit"}
+        if keys:
+            data["inputs"] = sorted(keys)
+        else:
+            clock = str(data.get("clock_port") or "").strip()
+            reset = str(data.get("reset_port") or "").strip()
+            data["inputs"] = [port.name for port in ports
+                              if port.direction == "input"
+                              and port.name not in {clock, reset}
+                              and port.name != data.get("state_input")]
+
+    # A bare "1"/"0" edge means the single input that the table tests.
+    names = tuple(str(item).strip() for item in data.get("inputs") or ())
+    if len(names) == 1:
+        for edge in edges:
+            when = edge.get("when")
+            if isinstance(when, dict) and "#bit" in when:
+                edge["when"] = {names[0]: when["#bit"]}
+
+    if not data.get("state_input") and (data.get("state_codes") or data.get("output_bits")):
+        clock = str(data.get("clock_port") or "").strip()
+        reset = str(data.get("reset_port") or "").strip()
+        spare = [port.name for port in ports
+                 if port.direction == "input" and port.name not in set(names) | {clock, reset}]
+        if len(spare) == 1:
+            data["state_input"] = spare[0]
+
+    return data
 
 @dataclass
 class Fsm:
@@ -92,6 +195,7 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
 
     if not isinstance(payload, dict):
         return None, ["response is not a JSON object"]
+    payload = _normalise(payload, ports)
     kind = str(payload.get("kind", "")).strip().lower()
     if kind not in KIND:
         return None, [f"kind is {payload.get('kind')!r}, not a state machine"]

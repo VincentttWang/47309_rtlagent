@@ -129,3 +129,64 @@ def test_the_loop_takes_the_state_machine_path(monkeypatch, tmp_path):
     names = [stage.name for stage in task.attempts]
     assert "fsm_spec" in names and "fsm_synth" in names and "testbench_table" in names
     assert "complete" not in names
+
+
+def test_a_graph_shaped_reply_is_accepted():
+    """The model answers a diagram with nodes/edges and a label, not our schema."""
+    payload = {"quote": QUOTE,
+               "nodes": [{"name": "A", "output": {"z": 0}},
+                         {"name": "B", "output": {"z": 1}}],
+               "edges": [{"from": "A", "to": "A", "label": "0"},
+                         {"from": "A", "to": "B", "label": "1"},
+                         {"from": "B", "to": "A", "label": "0"},
+                         {"from": "B", "to": "B", "label": "1"}],
+               "clock": "clk", "reset": "reset", "reset_state": "A",
+               "reset_style": "sync", "reset_level": "high"}
+    spec, problems = fsm.parse(payload, PORTS, PROMPT)
+    assert problems == [] and spec is not None
+    assert spec.transitions[("A", (1,))] == "B"
+    assert spec.outputs["B"] == {"z": 1}
+
+
+def test_condition_strings_are_parsed():
+    payload = {"kind": "fsm", "quote": QUOTE, "states": ["A", "B"],
+               "transitions": [
+                   {"from": "A", "to": "A", "condition": "w==0"},
+                   {"from": "A", "to": "B", "condition": "w==1"},
+                   {"from": "B", "to": "A", "condition": "w==0"},
+                   {"from": "B", "to": "B", "condition": "w==1"}],
+               "state_outputs": {"A": {"z": 0}, "B": {"z": 1}},
+               "clock_port": "clk", "reset_port": "reset", "reset_state": "A",
+               "reset_style": "sync", "reset_level": "high"}
+    spec, problems = fsm.parse(payload, PORTS, PROMPT)
+    assert problems == [] and spec.transitions[("B", (1,))] == "B"
+
+
+def test_a_missing_state_input_is_inferred_from_the_spare_port():
+    ports = (interface.Port("input", "y", 6), interface.Port("input", "w", 1),
+             interface.Port("output", "Y1", 1), interface.Port("output", "Y3", 1))
+    payload = {"kind": "fsm", "quote": QUOTE,
+               "states": ["A", "B"], "inputs": ["w"], "moore": True,
+               "transitions": [
+                   {"from": "A", "to": "A", "when": {"w": 0}},
+                   {"from": "A", "to": "B", "when": {"w": 1}},
+                   {"from": "B", "to": "A", "when": {"w": 0}},
+                   {"from": "B", "to": "B", "when": {"w": 1}}],
+               "state_codes": {"A": 1, "B": 2},
+               "output_bits": {"Y1": 1, "Y3": 3}}
+    spec, problems = fsm.parse(payload, ports, PROMPT)
+    assert problems == [] and spec.state_input == "y"
+
+
+def test_a_diagram_wrapper_is_unwrapped():
+    payload = {"diagram": {"nodes": ["A", "B"],
+                           "edges": [{"from": "A", "to": "A", "label": "0"},
+                                     {"from": "A", "to": "B", "label": "1"},
+                                     {"from": "B", "to": "A", "label": "0"},
+                                     {"from": "B", "to": "B", "label": "1"}],
+                           "state_outputs": {"A": {"z": 0}, "B": {"z": 1}}},
+               "quote": QUOTE, "reset_state": "A",
+               "clock": "clk", "reset": "reset",
+               "reset_style": "sync", "reset_level": "high"}
+    spec, problems = fsm.parse(payload, PORTS, PROMPT)
+    assert problems == [] and spec is not None
