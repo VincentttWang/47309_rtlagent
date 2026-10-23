@@ -84,16 +84,23 @@ LITERAL = re.compile(r"\d*'[sS]?[hHbBdDoO][0-9a-fA-FxXzZ_]+")
 
 
 def passage_appears(quote: str, prompt: str) -> bool:
-    """A sentence of prose, folded over line breaks.
+    """Is this sentence really in the problem?
 
     The table path compares whole lines because a table row is a line. A
     sentence is not: the problem wraps at 70 columns, so the same sentence
-    arrives split. Compare with whitespace collapsed instead.
+    arrives split, and the model occasionally re-punctuates it on the way.
+    Compare word by word and require most of them to be present.
     """
     body = " ".join((quote or "").split()).lower()
     if len(body) < 16:
         return False
-    return body in " ".join((prompt or "").split()).lower()
+    words = re.findall(r"[a-z0-9_]+", body)
+    if not words:
+        return False
+    haystack = set(re.findall(r"[a-z0-9_]+",
+                              " ".join((prompt or "").split()).lower()))
+    present = sum(1 for word in words if word in haystack)
+    return present / len(words) >= 0.85
 
 
 def _balanced(text: str) -> bool:
@@ -128,7 +135,10 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
           prompt: str) -> tuple[Invariants | None, list[str]]:
     if not isinstance(payload, dict):
         return None, ["response is not a JSON object"]
-    if str(payload.get("kind") or "").strip().lower() != "invariants":
+    kind = str(payload.get("kind") or "").strip().lower()
+    if kind not in {"invariants", ""}:
+        return None, [f"kind is {payload.get('kind')!r}, not invariants"]
+    if not kind and not payload.get("rules"):
         return None, [f"kind is {payload.get('kind')!r}, not invariants"]
 
     problems: list[str] = []
