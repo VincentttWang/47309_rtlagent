@@ -27,6 +27,8 @@ agent_cloud_deploy.zip
 # ============================================================
 standard_data/
 outputs/
+output/
+course_deck_build/
 agent/outputs/
 runs/
 docs/*REPORT*.md

@@ -12,6 +12,7 @@
 
 | 编号 | 文档名称 | 核心内容与适用场景 |
 | :---: | :--- | :--- |
+| **⭐ NEW** | **[官方投题服务与公网隧道配置测通手册 (47309队)](OFFICIAL_SUBMISSION_AND_TUNNEL_GUIDE.md)** | **【最新官方令测通 · 必跑】**<br>• 47309 队专属 Token 持久化配置 (`/workspace/env.sh`)<br>• 投题接收服务 (7860) 与推理后端后台常驻启动 (`setsid`)<br>• rc-tunnel 隧道工具安装、端口暴露与状态核验<br>• 外部测试机真实联通性验证与 1 分钟断线防回收守则 |
 | **01** | **[04. 官方服务器全链路部署与验证总手册](04_SERVER_END_TO_END_MIGRATION_AND_VERIFICATION.md)** | **【全员必读 · 全栈操作指南】**<br>• AMD Cloud 算力自动抢占与实例初始化<br>• GitHub 私有仓库 PAT 鉴权与自动同步避坑<br>• `gpt-oss-20b` (MXFP4) 权重持久化与 vLLM 部署<br>• Baseline 基准评测、Agent 闭环求解与 8 线程极速并发判级 |
 | **02** | **[算力自动抢占助手使用说明](../tools/amd_cloud_autolaunch/README.md)** | **【抢占利器 · 无人值守】**<br>• 油猴脚本 (Tampermonkey) 安装与控制台使用<br>• 失败自动关窗、刷新清除前端调度锁、3s 自动 Launch 闭环机制<br>• Web Audio API 原生庆祝提示音与悬浮控制面板 |
 | **03** | **[官方接口对齐与契约规范 (2026-10-15)](official_alignment_20261015.md)** | **【竞赛合规规范】**<br>• 官方 commit `9df1767` 严格对齐要求与 SHA-256 校验<br>• 官方接口契约（`task.json`、`prompt.txt`、`solution.v`）<br>• 排除 11 道官方已知缺陷题后的 145 题基准池说明 |

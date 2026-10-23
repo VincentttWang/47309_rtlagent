@@ -279,31 +279,61 @@ git push origin main
 
 ---
 
-## 十、 阶段七：常驻服务暴露与官方投题对接 (10月31日)
+## 十、 阶段七：常驻服务暴露与官方投题对接 (官方 47309 队标准指南)
 
-在正式投题评测日，平台将通过 HTTP 向参赛队伍下发考题：
+> 详细配置与单题联调说明请参阅专项手册：[官方投题服务与公网隧道配置测通手册](OFFICIAL_SUBMISSION_AND_TUNNEL_GUIDE.md)。
 
-### 1. 启动官方标准 HTTP API 服务
+正式评测采用远程异步投题：队伍在 AMD Radeon Cloud 实例上守住 `127.0.0.1:7860` 端口，经平台 `rc-tunnel` 反向隧道对外暴露，赛事方从外部通过 HTTP POST 下发题目并轮询提取 Verilog 产物。
+
+### 1. 持久化写入本队令牌 (Token)
+在云端实例终端执行（`/workspace` 为持久卷，重启后配置不丢）：
+```bash
+echo 'export FPGACHINA_TOKEN=fc26_45f3ecb17e1cf7b65e3d2feafbffdd0e' >> /workspace/env.sh
+source /workspace/env.sh
+```
+
+### 2. 启动常驻服务（顺序红线：必须先起服务，再暴露端口）
+使用 `setsid` 后台会话隔离启动推理后端与 7860 投题 API，严禁在会被关闭的前台终端或 Notebook 中启动：
 ```bash
 cd /workspace/FPGA_SocChina_2026
+source /workspace/env.sh
 source env.sh
 
-# 暴露 127.0.0.1:7860
-./serve/start_api.sh
+# 一键后台启动 vLLM 与 official_api
+./serve/start.sh
 ```
 
-### 2. 本地健康检查
+### 3. 本地健康检查验证
 ```bash
-curl -s http://127.0.0.1:7860/v1/health | jq .
-```
-预期返回：`{"status": "healthy", "model": "gpt-oss-20b"}`。
+# ① 未授权访问拦截测试 (必须返回 401)
+curl -s -o /dev/null -w "%{http_code}\n" --noproxy '*' http://127.0.0.1:7860/v1/health
 
-### 3. 配置 rc-tunnel 反向隧道
-按照官方规范，将云端内网的 7860 端口映射到公网：
-```bash
-rc-tunnel --port 7860
+# ② 携带 Token 测试 (返回 ready: true 且 track: rtl)
+curl -H "Authorization: Bearer fc26_45f3ecb17e1cf7b65e3d2feafbffdd0e" http://127.0.0.1:7860/v1/health
 ```
-将控制台打印出的公网 URL 提交至赛事评测系统。
+
+### 4. 安装隧道工具并暴露公网端口 (官方原生命令)
+每次 AMD Radeon 云端实例重启后都要重新安装：
+```bash
+/var/run/secrets/frp-self-service/install
+env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+  "$HOME/.local/bin/rc-tunnel" expose --port 7860
+sleep 15; "$HOME/.local/bin/rc-tunnel" status
+```
+- 控制台输出的 `URL: https://rc-xxxx.radeon.firstdg.ai` 即为公网网址，`Status` 必须为 `active`。
+
+### 5. 从外部个人电脑进行整体验证
+在队伍个人电脑（非云端实例）终端中执行：
+- Windows PowerShell 环境**必须运行 `curl.exe`**（避免被映射为 `Invoke-WebRequest` 报错）：
+```powershell
+curl.exe -H "Authorization: Bearer fc26_45f3ecb17e1cf7b65e3d2feafbffdd0e" <你们的公网网址>/v1/health
+```
+- 返回中包含 `"ready": true` 且 `"track": "rtl"`、`"model": "gpt-oss-20b"` 即代表全链路彻底测通！
+
+### 6. 更换实例与断线异常处置 (SOP)
+- **如果更换实例或实例重启**：`/workspace` 上的数据和 Token 仍在，但内存进程与隧道工具已重置。必须按顺序：1. `source /workspace/env.sh`；2. `./serve/start.sh`；3. 重新运行 `/var/run/secrets/frp-self-service/install` 与 `rc-tunnel expose --port 7860` 暴露新网址。
+- **如果服务中断约 1 分钟**：平台会自动收回隧道导致原网址失效，且不会自动重连。必须先重新后台拉起 7860 服务（`setsid python3 -m fpga_agent.official_api > /tmp/fpga-agent-serve/api.log 2>&1 </dev/null &`），再重新执行 `rc-tunnel expose` 获得新网址。
+- **公网网址报送**：官方下周另行通知报送渠道，当前测试测通后无需报送。
 
 ---
 
