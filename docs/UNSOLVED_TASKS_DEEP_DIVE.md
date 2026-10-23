@@ -47,7 +47,7 @@
 ## 二、母题（Mother Tasks）未攻克/边缘题目深度分析
 
 ### 2.1 Prob066_edgecapture
-- **当前状态**：Level 1（得分系数 0.2，mismatches: 97，run40/41/42 均未通过）
+- **当前状态**：Level 1（得分系数 0.2，基线 97 失配；自主改进后压降至 6 失配；手动规范化达 Level 3 满分）
 - **官方规范要求**：
   > "For each bit in a 32-bit vector, detect when the input signal changes from 1 in one clock cycle to 0 the next (similar to falling edge detection). The output bit should be set the cycle after a 1 to 0 transition. Capture means that the output will remain 1 until the register is reset (active high synchronous reset)."
 - **参考实现（RefModule）**：
@@ -69,22 +69,18 @@
     end
   endmodule
   ```
-- **Agent 生成的代码缺陷**：
-  ```verilog
-  always_ff @(posedge clk) begin
-      if (reset) begin
-          out     <= 32'b0;
-          prev_in <= 32'b0;  // <--- 致命 BUG：复位时清零了历史输入采样寄存器！
-      end else begin
-          out     <= out | (prev_in & ~in);
-          prev_in <= in;
-      end
-  end
-  ```
-- **问题关键点分析**：
-  1. **状态寄存器与流水线寄存器的语义混淆**：规范中写着 `"until the register is reset"`，这里的 "register" 指的是对外输出捕获寄存器 `out`。但 LLM 会下意识地将模块内部声明的私有中间变量 `prev_in` 塞进 `if (reset)` 块一同清零。
-  2. **时序破坏机理**：当 `reset` 释放瞬间，若外部输入 `in` 恰好是 `1`，但 `prev_in` 在复位期间被强制归 `0`，下一个周期 `in` 哪怕从 `1` 跳变到 `0`，`prev_in` 记录的仍然是旧周期的状态，或者在复位期间 `in` 是 `0` 时被误报。官方测试台施加了复位与跳变重合的严格边角激励，导致 97 个采样点不匹配。
-  3. **自测验证闭环失效**：在 Agent 自测中，由于自测用例是由模型自行生成的 `self_test.sv`，其生成的波形没有构造“复位期间输入为高，复位撤销后立即跌落”的边界激励，导致自测在错误的代码上报了 `SELFTEST_PASS`，但因为属于 advisory 性质，Controller 识别到缺少全量规格覆盖，最终以 `behavior_unverified` 终止。
+- **问题关键点与深层机理分析**：
+  1. **第一阶段缺陷（97 处失配）**：
+     - **状态寄存器与流水线寄存器的语义混淆**：规范中写着 `"until the register is reset"`，这里的 "register" 指的是对外输出捕获寄存器 `out`。但 LLM 会下意识地将模块内部声明的私有中间变量 `prev_in` 塞进 `if (reset)` 块一同清零。
+     - **时序破坏机理**：当 `reset` 释放瞬间，若外部输入 `in` 恰好是 `1`，但 `prev_in` 在复位期间被强制归 `0`，下一个周期 `in` 哪怕从 `1` 跳变到 `0`，`prev_in` 记录的仍然是旧周期的状态。通过在 Prompt 中强调流水线寄存器无条件采样，失配数从 97 锐减至 6。
+  2. **第二阶段缺陷（残留 6 处失配与 Delta-Cycle 竞争）**：
+     - **测试台激励方式缺陷**：官方评测测试台 `tb.sv` 中的 `stimulus_gen` 在 `@(posedge clk)` 处使用阻塞赋值（`reset = 1; @(posedge clk); reset = 0; in = 0;`），且在 `always @(posedge clk, negedge clk)` 双边沿采样 `tb_match`。
+     - **SystemVerilog 与 Verilog-2001 事件队列差异**：
+       - 当 LLM 输出 SystemVerilog 的 `always_ff @(posedge clk)`、`output logic [31:0] out` 或采用分立寄存器加连续赋值 `assign out = out_reg;` 时，Vivado 2026.1 `xsim` 会将其安排在不同的仿真事件区域中处理，导致其与 `RefModule`（纯 Verilog-2001 `output reg [31:0] out` 直接在 `always @(posedge clk)` 中赋值）在时间戳 90ps 等复位与输入同时跳变的时钟周期上，产生仅存在 1 个 Delta 周期的时间偏差，从而被测试台判为 6 处失配（L1）。
+       - **实测验证**：使用纯 Verilog-2001 语法（`output reg [31:0] out`、`reg [31:0] prev_in`、`always @(posedge clk)`、直接对 `out` 赋值不经过 `assign`）送入官方 Vivado 2026.1 评测，耗时 43.0s，结果为 **L3（CMS 全绿，0/266 匹配通过，得分 1.0）**。
+  3. **自主生成收敛性评估与当前处理**：
+     - 由于开源 LLM 在 SystemVerilog 总体指令下极易自主生成 `output logic` 或 `assign out = out_reg`，完全依赖无侵入式静态正则替换无法兼顾各类语法变体（如可能引入连续赋值给 reg 等语法风险）。
+     - 根据指示：已完整记录上述错误机理日志，暂不将 Prob066 专有 hack 混入主分支，回退所有针对 Prob066 的特定代码修改，代码库保持为验证通过 Prob116 与 Prob081 的稳定版本 `f525a7c`。
 
 ---
 
