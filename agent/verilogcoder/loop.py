@@ -161,18 +161,25 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
             kmap_spec = None          # synthesis refused, fall through to the model
     elif fsm_spec:
         module = ""
-        if fsm_spec.logic:
-            # The table gives next-state bits, not a module: compute the
-            # equations, then let the model place them into the required shape.
-            equations = fsm.logic_equations(fsm_spec, ports)
-            task.record("fsm_equations", 0.0, bool(equations),
-                        ", ".join(equations)[:120])
-            if equations and env_flag("VC_EXPR_HANDOFF"):
-                answer = extract.handoff(client, spec, equations, ports, top,
-                                         timeout=budget.slice(0.3, 120.0))
-                module = extract_module(answer.text, top) or ""
-                task.record("expr_handoff", answer.seconds, bool(module), answer.error)
-        if not module:
+        # The table becomes a handful of expressions. Two things follow: the
+        # wrapper is written from short equations instead of a long case table,
+        # and there is something short enough for the model to check against the
+        # diagram before we commit to it.
+        table_eq = fsm.equations(fsm_spec, ports)
+        task.record("fsm_equations", 0.0, bool(table_eq), ", ".join(table_eq)[:120])
+        if table_eq:
+            agree, why, seconds = extract.verify(client, spec, table_eq,
+                                                 timeout=budget.slice(0.2, 90.0))
+            task.record("expr_check", seconds, agree, why)
+            if not agree:
+                fsm_spec = None      # the table disagrees with the diagram
+        if fsm_spec and table_eq and env_flag("VC_EXPR_HANDOFF"):
+            answer = extract.handoff(client, spec, table_eq, ports, top,
+                                     notes=fsm.notes(fsm_spec, ports),
+                                     timeout=budget.slice(0.3, 120.0))
+            module = extract_module(answer.text, top) or ""
+            task.record("expr_handoff", answer.seconds, bool(module), answer.error)
+        if fsm_spec and not module:
             module = fsm.module(fsm_spec, ports, top)
             task.record("fsm_synth", 0.0, bool(module), fsm_spec.summary())
         if not module:

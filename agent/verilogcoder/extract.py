@@ -131,14 +131,33 @@ HANDOFF = """Write the SystemVerilog module for the problem below.
 [Verified logic - use it verbatim]
 {equations}
 
+[Implementation notes]
+{notes}
+
 [Interface - must match exactly]
 {header}
 
 [Rules]
 - Keep every equation exactly as written: same operators, same bit selects, same widths.
+- state and next are the state register and its next value; declare them when the
+  notes mention them.
 - Add only the structure the problem asks for (assign statements, always_comb, registers).
 - Do not add, rename or reorder ports. No clock or reset the problem does not declare.
 - One code block in a ```systemverilog fence, nothing else.
+"""
+
+VERIFY = """Two short expressions were derived from the state machine below. Check them
+against the diagram: every transition should be covered, and every state's
+output should match.
+
+[Problem]
+{spec}
+
+[Expressions]
+{equations}
+
+Answer with one JSON object and nothing else:
+{{"agree": true or false, "why": "<one sentence naming the first mismatch, if any>"}}
 """
 
 RETRY = """The transcription you gave does not pass the checks:
@@ -264,7 +283,7 @@ def fsm(client, spec: str, ports: tuple[interface.Port, ...], *,
 
 def handoff(client, spec: str, equations: dict[str, str],
             ports: tuple[interface.Port, ...], top: str = "TopModule", *,
-            timeout: float | None = None):
+            notes: str = "", timeout: float | None = None):
     """Give the verified equations to the model and let it write the wrapper.
 
     Used when the problem wants a shape the templates do not cover: next-state
@@ -272,6 +291,24 @@ def handoff(client, spec: str, equations: dict[str, str],
     answer; the model only places them.
     """
     body = "\n".join(f"  {name} = {expression};" for name, expression in equations.items())
-    prompt = HANDOFF.format(spec=spec, equations=body,
+    prompt = HANDOFF.format(spec=spec, equations=body, notes=notes or "(none)",
                             header=interface.canonical(ports, top))
     return client.ask(prompt, max_tokens=2048, timeout=timeout, label="expr_handoff")
+
+
+def verify(client, spec: str, equations: dict[str, str], *,
+           timeout: float | None = None) -> tuple[bool, str, float]:
+    """Ask the model whether the equations match the diagram.
+
+    A one-line expression such as ``z = 1'b0`` next to a diagram that marks two
+    states with a 1 is a discrepancy a reader can spot; the same error buried in
+    a twelve-row table is not. This is the cheap independent look at the table.
+    """
+    body = "\n".join(f"  {name} = {expression};" for name, expression in equations.items())
+    answer = client.ask(VERIFY.format(spec=spec, equations=body), max_tokens=1024,
+                        timeout=timeout, label="expr_check")
+    payload = json_object(answer.text) or {}
+    agree = payload.get("agree")
+    if not isinstance(agree, bool):
+        return True, "no verdict in the reply", answer.seconds
+    return agree, str(payload.get("why") or "").strip()[:160], answer.seconds

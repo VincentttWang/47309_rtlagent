@@ -442,25 +442,108 @@ def _var_names(machine: Fsm, width: int, widths: list[int]) -> list[str]:
     return names
 
 
+def _minimise(ones: set[int], dont_cares: set[int], names: list[str]) -> str:
+    """Smallest SOP that covers ``ones`` and touches nothing outside them."""
+    size = len(names)
+    if not ones:
+        return "1'b0"
+    primes = boolmin.prime_implicants(ones, dont_cares, size)
+    cover = boolmin.minimum_cover(primes, ones, size)
+    covered = {index for index in range(1 << size)
+               if any(boolmin.covers(item, index, size) for item in cover)}
+    if not ones <= covered or not covered <= (ones | dont_cares):
+        return ""
+    return " | ".join(boolmin.render(item, names) for item in cover) if cover else "1'b0"
+
+
+def _codes(machine: Fsm) -> dict[str, int]:
+    return machine.state_codes or {state: index for index, state in enumerate(machine.states)}
+
+
 def logic_equations(machine: Fsm, ports: tuple[interface.Port, ...]) -> dict[str, str]:
     """Minimal next-state bit expressions, proved against the table."""
     if not machine.logic:
         return {}
     rows, dont_cares, width, widths = _logic_rows(machine, ports)
     names = _var_names(machine, width, widths)
-    size = len(names)
     equations: dict[str, str] = {}
     for port_name, bit in machine.output_bits.items():
         ones = {index for index, code in rows.items() if (code >> bit) & 1}
-        primes = boolmin.prime_implicants(ones, dont_cares, size)
-        cover = boolmin.minimum_cover(primes, ones, size)
-        covered = {index for index in range(1 << size)
-                   if any(boolmin.covers(item, index, size) for item in cover)}
-        if not ones <= covered or not covered <= (ones | dont_cares):
+        expression = _minimise(ones, dont_cares, names)
+        if not expression:
             return {}
-        equations[port_name] = (" | ".join(boolmin.render(item, names) for item in cover)
-                                if cover else "1'b0")
+        equations[port_name] = expression
     return equations
+
+
+def machine_equations(machine: Fsm, ports: tuple[interface.Port, ...]) -> dict[str, str]:
+    """Next-state bits and Moore outputs as expressions over ``state`` and the inputs.
+
+    The clocked shape used to be emitted as a ``case`` table. That is the same
+    information written the long way, and it gives nothing to check the
+    transcription against: a wrong output column stays wrong and self-consistent.
+    Equations are short enough for the model to compare with the diagram.
+    """
+    if machine.logic:
+        return {}
+    codes = _codes(machine)
+    width = _width(machine)
+    inputs = _input_ports(machine, ports)
+    widths = [port.width for port in inputs]
+    input_bits = sum(widths)
+    state_names = [f"state[{bit}]" for bit in range(width - 1, -1, -1)]
+    names = state_names + [name if size == 1 else f"{name}[{bit}]"
+                           for name, size in zip(machine.inputs, widths)
+                           for bit in range(size - 1, -1, -1)]
+
+    rows: dict[int, int] = {}
+    for state in machine.states:
+        code = codes[state]
+        for values in _combo_values(inputs):
+            index = 0
+            for value, size in zip(values, widths):
+                index = (index << size) | value
+            rows[(code << input_bits) | index] = codes[machine.transitions[(state, values)]]
+    occupied = set(codes.values())
+    unused = {((code << input_bits) | low)
+              for code in range(1 << width) if code not in occupied
+              for low in range(1 << input_bits)}
+
+    equations: dict[str, str] = {}
+    for bit in range(width):
+        ones = {index for index, code in rows.items() if (code >> bit) & 1}
+        expression = _minimise(ones, unused, names)
+        if not expression:
+            return {}
+        equations[f"next[{bit}]"] = expression
+
+    unused_states = {code for code in range(1 << width) if code not in occupied}
+    for port in ports:
+        if port.direction != "output":
+            continue
+        ones = {codes[state] for state, row in machine.outputs.items() if row.get(port.name)}
+        expression = _minimise(ones, unused_states, state_names)
+        if not expression:
+            return {}
+        equations[port.name] = expression
+    return equations
+
+
+def equations(machine: Fsm, ports: tuple[interface.Port, ...]) -> dict[str, str]:
+    return logic_equations(machine, ports) if machine.logic else machine_equations(machine, ports)
+
+
+def notes(machine: Fsm, ports: tuple[interface.Port, ...]) -> str:
+    """What the wrapper needs to know: encoding, reset, and which bits are which."""
+    if machine.logic:
+        return (f"there is no clock; the current state arrives on input "
+                f"{machine.state_input}; every output is a next-state bit")
+    codes = ", ".join(f"{state}={code}" for state, code in _codes(machine).items())
+    style = "synchronous" if machine.reset_style == "sync" else "asynchronous"
+    level = "active-high" if machine.reset_level == "high" else "active-low"
+    return (f"state codes: {codes}; state width {_width(machine)} bits; "
+            f"reset to {machine.reset_state} on a {style} {level} "
+            f"{machine.reset or 'reset'} signal")
 
 
 def logic_module(machine: Fsm, ports: tuple[interface.Port, ...],

@@ -113,6 +113,9 @@ def test_the_loop_takes_the_state_machine_path(monkeypatch, tmp_path):
 
     spec, _ = fsm.parse(machine(), PORTS, PROMPT)
     monkeypatch.setattr(extract, "fsm", lambda *a, **k: (spec, "2 states"))
+    from verilogcoder.client import Answer
+    monkeypatch.setattr(extract, "verify", lambda *a, **k: (True, "agrees", 1.0))
+    monkeypatch.setattr(extract, "handoff", lambda *a, **k: Answer(text="", ok=False))
     monkeypatch.setattr(planner, "make_plan", lambda *a, **k: ([], 0.0, "0 subtasks"))
     monkeypatch.setattr(entity_stage, "extract", lambda *a, **k: (
         {"signals": [], "state_transitions": "", "examples": ""}, 0.0))
@@ -190,3 +193,18 @@ def test_a_diagram_wrapper_is_unwrapped():
                "reset_style": "sync", "reset_level": "high"}
     spec, problems = fsm.parse(payload, PORTS, PROMPT)
     assert problems == [] and spec is not None
+
+
+def test_the_clocked_shape_becomes_equations_too():
+    """state/w -> next bit and output, not a case table."""
+    spec, _ = fsm.parse(machine(), PORTS, PROMPT)
+    equations = fsm.equations(spec, PORTS)
+    assert set(equations) == {"next[0]", "z"}
+    assert equations["next[0]"] == "w"          # next state follows the input
+    assert equations["z"] == "state[0]"         # output is 1 exactly in state B
+
+
+def test_notes_carry_the_reset_and_the_encoding():
+    spec, _ = fsm.parse(machine(), PORTS, PROMPT)
+    text = fsm.notes(spec, PORTS)
+    assert "A=0" in text and "synchronous" in text and "active-high" in text
