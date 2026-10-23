@@ -13,6 +13,7 @@ import re
 from verilogcoder import fsm as fsm_model
 from verilogcoder import interface
 from verilogcoder import kmap as kmap_model
+from verilogcoder import wavecombo
 from verilogcoder import waveframes
 
 DIAGRAM = re.compile(r"^\s*\S+\s*(\([^)]*\))?\s*-{2,}[^>]*->", re.M)
@@ -165,7 +166,7 @@ If one is wrong, name a single point where it is wrong so the claim can be check
   "got": <what the expression above gives>, "why": "<one sentence>"}}
 """
 
-WAVE_PROMPT = """Read the timing diagram (waveform table) below and transcribe it as JSON.
+WAVE_PROMPT = """Read the table below and transcribe it as JSON. Each row is one moment in time.
 
 [Problem]
 {spec}
@@ -180,11 +181,14 @@ WAVE_PROMPT = """Read the timing diagram (waveform table) below and transcribe i
   "q": ["x", "x", "x", 1]}}
 
 [Rules]
-- One array per port in the interface, including the clock, named exactly as the port.
-- "time" is the time column in nanoseconds as printed; one entry per row.
-- "clock" is the name of the clock port.
-- Unknown values are written "x". Do not invent values that the table leaves as x.
-- If the problem shows no waveform table, output {{"kind": "none"}}.
+- One array per port in the interface, named exactly as the port.
+- "time" is the time column as printed, one number per row.
+- "clock" is the name of the clock port. If the table has no clock column, write null.
+- Values are copied as printed, not converted: "x" stays "x", and a multi-bit port
+  keeps its hexadecimal text ("2c" for 8 bits, "1232" for 16 bits).
+- If a column shows a signal name instead of a number, the signal never changes;
+  copy that letter as it is printed.
+- If the problem shows no table, output {{"kind": "none"}}.
 - Output one JSON object and nothing else.
 """
 
@@ -309,10 +313,18 @@ def fsm(client, spec: str, ports: tuple[interface.Port, ...], *,
                        "fsm_spec", timeout, retries)
 
 
+def _wave_parser(payload, ports, prompt):
+    """A table with no clock column is a truth table, not a state machine."""
+    clock = str((payload or {}).get("clock") or "").strip().lower()
+    if clock in {"", "null", "none"}:
+        return wavecombo.parse(payload, ports, prompt)
+    return waveframes.parse(payload, ports, prompt)
+
+
 def waveform(client, spec: str, ports: tuple[interface.Port, ...], *,
              timeout: float | None = None, retries: int = 2):
-    """``(frames, note)`` for a timing diagram."""
-    return _transcribe(client, WAVE_PROMPT, spec, ports, waveframes.parse,
+    """``(frames or table, note)`` — a timing diagram or a combinational table."""
+    return _transcribe(client, WAVE_PROMPT, spec, ports, _wave_parser,
                        "wave_spec", timeout, retries)
 
 
