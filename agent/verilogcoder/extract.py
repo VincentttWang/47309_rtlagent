@@ -74,30 +74,52 @@ FSM_PROMPT = """Read the state machine in the problem below and transcribe it as
   "transitions": [{{"from": "A", "when": {{"w": 0}}, "to": "A"}}],
   "state_outputs": {{"A": {{"z": 0}}}},
   "clock_port": "clk",
-  "reset_port": "reset",
-  "state_input": null,
-  "state_codes": {{}},
-  "output_bits": {{}}}}
+  "reset_port": "reset"}}
 
 [Rules]
 - quote: copy the diagram lines or the table rows exactly as printed. Do not paraphrase.
 - states in the order they first appear.
-- clock_port / reset_port: copy the port names from the interface list above. If the
-  module has no clock (the state arrives on an input port), set both to null.
+- clock_port / reset_port: copy the port names from the interface list above.
 - reset_state, reset_style (sync/async) and reset_level (high/low) come from the
   problem text only. If the text does not say, write "unknown" - do not guess.
 - inputs: only the data input ports the transitions test, never clk or reset.
 - Every state needs exactly one transition for every combination of those inputs.
 - state_outputs: the Moore output of each state.
-- If the module has NO clock and the current state arrives on an input port (for
-  example y), set "state_input" to that port, "state_codes" to the assignment
-  given in the problem (a one-hot code is written as 1, 2, 4, ...), and
-  "output_bits" mapping each output port to the next-state bit it exposes
-  (for example Y1 -> 1). Leave state_outputs empty in that case.
 - Only Moore machines. If the output depends on the input too (Mealy), output
   {{"kind": "none"}}.
 - If the problem shows neither a state diagram nor a state table, output
   {{"kind": "none"}}.
+- Output one JSON object and nothing else.
+"""
+
+FSM_LOGIC_PROMPT = """This module has no clock. The current state arrives on an input port, and the
+module only computes the next-state bits it exposes. Transcribe the state machine below.
+
+[Problem]
+{spec}
+
+[Output]
+{{"kind": "fsm",
+  "quote": "<the diagram lines or the table rows, copied verbatim>",
+  "states": ["A", "B"],
+  "reset_state": "A",
+  "moore": true,
+  "inputs": ["w"],
+  "transitions": [{{"from": "A", "when": {{"w": 0}}, "to": "A"}}],
+  "state_input": "y",
+  "state_codes": {{"A": 0, "B": 1}},
+  "output_bits": {{"Y1": 1}}}}
+
+[Rules]
+- state_input: the input port that carries the current state.
+- state_codes: the assignment the problem states (a one-hot code is 1, 2, 4, ...).
+  If the problem gives none, use 0, 1, 2, ... in state order.
+- output_bits: map each output port to the next-state bit index it exposes
+  (for example Y1 -> 1). The bits are of the NEXT state, not of the current one.
+- inputs: only the data input ports the transitions test, never the state input.
+- Every state needs exactly one transition for every combination of those inputs.
+- quote: copy the diagram lines exactly as printed.
+- If the problem shows no state diagram or table, output {{"kind": "none"}}.
 - Output one JSON object and nothing else.
 """
 
@@ -185,6 +207,9 @@ def _transcribe(client, prompt: str, spec: str, ports: tuple[interface.Port, ...
         if parsed:
             return parsed, parsed.summary()
         note = "; ".join(problems[:4]) or "the transcription did not validate"
+        if problems and all("not stated" in item for item in problems):
+            # The problem does not say, and asking again will not make it say.
+            return None, note
     else:
         problems = ["the reply contained no JSON object"]
         note = "no JSON in the reply" + (f" ({answer.error})" if answer.error else "")
@@ -218,7 +243,21 @@ def kmap(client, spec: str, ports: tuple[interface.Port, ...], *,
 
 def fsm(client, spec: str, ports: tuple[interface.Port, ...], *,
         timeout: float | None = None, retries: int = 3):
-    """``(machine, note)``; ``machine`` is ``None`` when nothing usable came back."""
+    """``(machine, note)``; ``machine`` is ``None`` when nothing usable came back.
+
+    The clocked shape is asked first because it is the common case and its
+    schema is small. A module with no clock can only be told apart after a
+    transcription fails on that point, so the next-state-logic shape gets its
+    own, narrower question instead of widening the first one.
+    """
+    machine, note = _transcribe(client, FSM_PROMPT, spec, ports, fsm_model.parse,
+                                "fsm_spec", timeout, 0)
+    if machine:
+        return machine, note
+    if "clock" in note.lower():
+        # Wrong shape, not a bad transcription: ask the narrower question.
+        return _transcribe(client, FSM_LOGIC_PROMPT, spec, ports, fsm_model.parse,
+                           "fsm_logic_spec", timeout, retries)
     return _transcribe(client, FSM_PROMPT, spec, ports, fsm_model.parse,
                        "fsm_spec", timeout, retries)
 
