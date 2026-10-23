@@ -100,7 +100,7 @@ def _parameters(kind,s,contract):
         fields['reset_value']={'anyOf':[
             obj(dict(encoding=enum('whole_value'),value=integer(0,(1<<n)-1))),
             obj(dict(encoding=enum('bit_fill'),value=BIT))],
-            'description':'Exact reset data value from the public specification, NOT a default. whole_value is the complete unsigned integer; bit_fill repeats one bit across the output. Include the value clause in quotes.'}
+            'description':'Exact reset data value from the public specification, NOT a default. whole_value is the complete unsigned integer; bit_fill repeats one bit across the output. For multi-bit vectors, "set/reset to 1" without explicit words like "all bits" or replication means whole_value with value 1, NOT bit_fill. Include the value clause in quotes.'}
     if 'load' in s:
         fields['load_active']=dict(BIT,description='Control logic level selecting the separate load_expression branch, regardless of modes.')
     if 'enable' in s:fields['enable_value']=BIT

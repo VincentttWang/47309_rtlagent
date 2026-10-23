@@ -79,6 +79,21 @@ def test_bound_review_disambiguates_prob081_vector_numeric_one_over_unsupported_
     assert result['value_representation'] == {'encoding': 'whole_value', 'value': 1}
 
 
+def test_bound_review_flags_test_defect_when_candidate_has_numeric_one_and_test_hallucinated_bit_fill():
+    from fpga_agent.counterexample_review import _validate_bound
+    prompt = 'When resetn is low, set q to 1.'
+    packet = dict(witness_id='prob081_candidate_correct', width=16, actual=1, test_expected=65535,
+                  failure_quote='observed 16h0001 expected 16hffff',
+                  history=[{'phase': 'edge', 'cycles': 1, 'inputs': {'resetn': 0}}])
+    payload = dict(status='determined', expected=dict(encoding='bit_fill', value=1), spec_quote=prompt,
+                   unresolved=[], explanation='Reset sets q to 1.')
+    result = _validate_bound(payload, packet, prompt)
+    assert result is not None
+    assert result['verdict'] == 'test_defect'
+    assert int(result['expected']) == 1
+    assert result['value_representation'] == {'encoding': 'whole_value', 'value': 1}
+
+
 def test_bound_review_respects_explicit_replication_evidence():
     from fpga_agent.counterexample_review import _validate_bound
     prompt = 'When resetn is low, set each bit of q to 1.'

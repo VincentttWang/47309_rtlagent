@@ -35,6 +35,9 @@ def vector_schema(contract):
         'Do not calculate a replicated mask yourself or substitute the number of bits as the value. '
         'The framework expands bit_fill using the current public output width. '
         'Choosing an encoding still requires public semantic evidence; it is not inferred from a family name. '
+        'Whole-vector numeric 1 is distinct from replicating a one-bit value to every bit. '
+        'When the public text states "set/reset to 1" for a multi-bit vector without words like "all bits", "every bit" or replication, '
+        'it means numeric integer 1 ({encoding:"whole_value", value:1}), NOT bit_fill. '
         'Include the excerpt specifying the reset DATA VALUE in this entry\'s quotes, not just the reset event/polarity. '
         'Do not replace a stated value with a conventional zero reset; if the value is unresolved, abstain.')
     controls=[p for p in data if p not in words]

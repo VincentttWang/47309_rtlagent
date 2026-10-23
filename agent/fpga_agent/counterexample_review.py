@@ -156,7 +156,7 @@ def _validate_bound(payload, packet, prompt, diagnostics=None):
         return reject('expected_value_contradicts_discriminating_public_example')
     actual=packet['actual'];test_expected=packet['test_expected']
     width=packet.get('width', 1)
-    if width > 1 and test_expected == 1 and expected == ((1 << width) - 1):
+    if width > 1 and (test_expected == 1 or actual == 1) and expected == ((1 << width) - 1):
         if not _has_replication_evidence(quotes, width):
             expected = 1
             raw = {'encoding': 'whole_value', 'value': 1} if isinstance(raw, dict) else 1
