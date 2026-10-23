@@ -210,14 +210,15 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
     if not row_vars or not col_vars:
         problems.append("row_vars/col_vars are missing")
         return None, problems
-    if not output:
-        problems.append("output is missing")
+    outputs = [port.name for port in ports if port.direction == "output"]
+    if len(outputs) > 1:
+        problems.append("the map has several outputs; only one is supported")
+    elif len(outputs) == 1:
+        # With exactly one output the name is not a judgement call: models
+        # write "out" out of habit while the port is called "f".
+        output = outputs[0]
     else:
-        outputs = [port.name for port in ports if port.direction == "output"]
-        if output not in outputs:
-            problems.append(f"output {output!r} is not an output port")
-        elif len(outputs) > 1:
-            problems.append("the map has several outputs; only one is supported")
+        problems.append("the module declares no output port")
     problems += _labels_ok(rows, row_vars, "rows")
     problems += _labels_ok(cols, col_vars, "cols")
 

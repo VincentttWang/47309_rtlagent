@@ -34,6 +34,7 @@ PROMPT = """Read the Karnaugh map in the problem below and transcribe it as JSON
   Gray-code order: a rotated layout such as 01 00 10 11 is normal.
 - One entry per cell, no omissions, row_major order.
 - value is "0", "1" or "x" for a don't-care cell.
+- output must be the output port declared in the interface list above.
 - If the problem has no Karnaugh map, output {{"kind": "none"}}.
 - Output one JSON object and nothing else.
 """
@@ -42,7 +43,10 @@ RETRY = """The transcription you gave does not pass the checks:
 
 {problems}
 
-Read the problem again and output the corrected JSON. Same rules as before:
+[Problem]
+{spec}
+
+Read the problem above again and output the corrected JSON. Same rules as before:
 values only from the problem, labels only as printed, every cell present.
 """
 
@@ -98,7 +102,8 @@ def kmap(client, spec: str, ports: tuple[interface.Port, ...], *,
     for attempt in range(retries):
         if answer.finish == "timeout":
             break                      # the model is out of budget, not out of care
-        prompt = RETRY.format(problems="\n".join(f"- {item}" for item in problems[:6]))
+        prompt = RETRY.format(problems="\n".join(f"- {item}" for item in problems[:6]),
+                              spec=spec)
         answer = client.ask(prompt, max_tokens=3072, timeout=timeout,
                             label=f"kmap_spec_retry{attempt + 1}")
         payload = json_object(answer.text)

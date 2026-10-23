@@ -47,6 +47,14 @@ def test_a_two_by_two_map_is_accepted_and_stimulated():
                      ({"a": 0, "b": 1}, 1), ({"a": 1, "b": 1}, 1)]
 
 
+def test_a_single_output_takes_its_name_from_the_ports():
+    """Models write "out" from habit; with one output the name is not a guess."""
+    ports = (interface.Port("input", "a", 1), interface.Port("input", "b", 1),
+             interface.Port("output", "f", 1))
+    spec, problems = kmap.parse(table_2x2(), ports, PROMPT)
+    assert problems == [] and spec is not None and spec.output == "f"
+
+
 def test_a_hallucinated_quote_is_refused():
     payload = table_2x2(quote="   ab\n 0   9   9\n 1   9   9")
     spec, problems = kmap.parse(payload, PORTS, PROMPT)
