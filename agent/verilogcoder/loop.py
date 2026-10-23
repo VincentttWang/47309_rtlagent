@@ -29,6 +29,11 @@ class Result:
     stages: list[dict] = field(default_factory=list)
 
 
+def _specific(counter, equations: dict[str, str]) -> bool:
+    """Does the doubt point at one of our own equations?"""
+    return isinstance(counter, dict) and str(counter.get("signal") or "").strip() in equations
+
+
 def _reproduces(counter, equations: dict[str, str], machine) -> bool:
     """Does the claimed counterexample actually come out of our equation?"""
     if not isinstance(counter, dict):
@@ -218,7 +223,9 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                 # A complaint only counts if its counterexample really comes out
                 # of our equation. Otherwise the reader misread the expression,
                 # and re-reading the table would throw away a good derivation.
-                if _reproduces(counter, table_eq, fsm_spec):
+                if _specific(counter, table_eq):
+                    # Naming a real signal is enough to look again: re-reading is
+                    # cheap and the table is only replaced if the equations change.
                     second, note = extract.fsm(client, spec, ports,
                                                timeout=budget.slice(0.4, 150.0), retries=1)
                     if second:
@@ -228,7 +235,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                             task.record("fsm_reread", 0.0, True, note)
                 else:
                     task.record("expr_check_dismissed", 0.0, True,
-                                "counterexample does not come out of the equation")
+                                "the objection names no signal we can check")
         if fsm_spec and table_eq and env_flag("VC_EXPR_HANDOFF"):
             answer = extract.handoff(client, spec, table_eq, ports, top,
                                      notes=fsm.notes(fsm_spec, ports),
