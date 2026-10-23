@@ -191,7 +191,7 @@ def json_object(text: str) -> dict | None:
 
 def _transcribe(client, prompt: str, spec: str, ports: tuple[interface.Port, ...],
                 parser, label: str, timeout: float | None, retries: int):
-    answer = client.ask(prompt.format(spec=spec), max_tokens=3072, timeout=timeout,
+    answer = client.ask(prompt.format(spec=spec), max_tokens=4096, timeout=timeout,
                         label=label)
     problems: list[str] = []
     payload = json_object(answer.text)
@@ -219,7 +219,7 @@ def _transcribe(client, prompt: str, spec: str, ports: tuple[interface.Port, ...
             break                      # out of budget, not out of care
         prompt_text = RETRY.format(problems="\n".join(f"- {item}" for item in problems[:6]),
                                    evidence=evidence_lines(spec), spec=spec)
-        answer = client.ask(prompt_text, max_tokens=3072, timeout=timeout,
+        answer = client.ask(prompt_text, max_tokens=4096, timeout=timeout,
                             label=f"{label}_retry{attempt + 1}")
         payload = json_object(answer.text)
         if payload is None:
