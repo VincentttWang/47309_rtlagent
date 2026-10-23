@@ -7,6 +7,12 @@ from pathlib import Path
 
 from fpga_agent.trace import record
 from fpga_agent.rtl_frontend import analyze_interface
+from fpga_agent.literal_checks import (
+    case_coverage_findings,
+    declared_signal_widths,
+    literal_width_findings,
+    reset_port_findings,
+)
 
 
 PORT_BULLET = re.compile(
@@ -28,6 +34,24 @@ BUG_FIX_REQUEST = re.compile(
 )
 MODULE_DECLARATION = re.compile(r"\bmodule\s+([A-Za-z_]\w*)\b")
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", flags=re.DOTALL)
+
+
+def literal_width_issues(source: str) -> list["CheckIssue"]:
+    """Lexical check: a sized literal must fit in its declared width."""
+
+    return [CheckIssue(**finding) for finding in literal_width_findings(source)]
+
+
+def case_coverage_issues(source: str, widths: dict[str, int]) -> list["CheckIssue"]:
+    """A ``case`` without ``default`` should reach every selector value."""
+
+    return [CheckIssue(**finding) for finding in case_coverage_findings(source, widths)]
+
+
+def reset_port_issues(source: str) -> list["CheckIssue"]:
+    """A declared reset input must be used by the logic it resets."""
+
+    return [CheckIssue(**finding) for finding in reset_port_findings(source)]
 ASSIGNMENT_OPERATOR = r"(?:<=|(?<![+\-*/%&|^])=(?!=)|[+\-*/%&|^]=)"
 NONIDENTITY_VECTOR_MAPPING_REQUEST = re.compile(
     r"\b(?:reverse(?:d|s|ing)?\s+(?:the\s+)?(?:bits?|bytes?)|"
@@ -1319,6 +1343,12 @@ def check_candidate(
             if number in seen:
                 result.issues.append(CheckIssue('error','enum_duplicate_encoding',f'Enum {entry[1]} repeats encoding {number} already used by {seen[number]}.'))
             seen[number]=entry[1];next_value=number+1
+    result.issues.extend(literal_width_issues(clean_source))
+    result.issues.extend(reset_port_issues(clean_source))
+    case_widths = result.frontend.get("signal_widths") if result.frontend.get("status") == "parsed" else None
+    result.issues.extend(
+        case_coverage_issues(clean_source, case_widths or declared_signal_widths(clean_source))
+    )
     # A replication is a complete concatenation item. A following comma
     # requires an enclosing concatenation, not a sibling inside its braces.
     # Narrow literal-count recognition avoids guessing arbitrary expressions.

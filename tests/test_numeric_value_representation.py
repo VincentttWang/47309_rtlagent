@@ -62,3 +62,61 @@ def test_bound_review_decodes_units_without_source_sentence_matching(encoding,ex
     result=_validate_bound(payload,packet,prompt)
     assert result['verdict']=='rtl_defect' and int(result['expected'])==expected
     assert result['value_representation']==payload['expected']
+
+
+def test_bound_review_disambiguates_prob081_vector_numeric_one_over_unsupported_bit_fill():
+    from fpga_agent.counterexample_review import _validate_bound
+    prompt = 'When resetn is low, set q to 1.'
+    packet = dict(witness_id='prob081', width=16, actual=65535, test_expected=1,
+                  failure_quote='observed 16hffff expected 16h0001',
+                  history=[{'phase': 'edge', 'cycles': 1, 'inputs': {'resetn': 0}}])
+    payload = dict(status='determined', expected=dict(encoding='bit_fill', value=1), spec_quote=prompt,
+                   unresolved=[], explanation='Reset sets q to 1.')
+    result = _validate_bound(payload, packet, prompt)
+    assert result is not None
+    assert result['verdict'] == 'rtl_defect'
+    assert int(result['expected']) == 1
+    assert result['value_representation'] == {'encoding': 'whole_value', 'value': 1}
+
+
+def test_bound_review_respects_explicit_replication_evidence():
+    from fpga_agent.counterexample_review import _validate_bound
+    prompt = 'When resetn is low, set each bit of q to 1.'
+    packet = dict(witness_id='prob081_rep', width=16, actual=65535, test_expected=1,
+                  failure_quote='observed 16hffff expected 16h0001',
+                  history=[{'phase': 'edge', 'cycles': 1, 'inputs': {'resetn': 0}}])
+    payload = dict(status='determined', expected=dict(encoding='bit_fill', value=1), spec_quote=prompt,
+                   unresolved=[], explanation='Each bit of q is 1.')
+    result = _validate_bound(payload, packet, prompt)
+    assert result is not None
+    assert result['verdict'] == 'test_defect'
+    assert int(result['expected']) == 65535
+
+
+def test_bound_review_disambiguates_integer_all_ones_without_replication_evidence():
+    from fpga_agent.counterexample_review import _validate_bound
+    prompt = 'When resetn is low, set q to 1.'
+    packet = dict(witness_id='prob081_int', width=16, actual=65535, test_expected=1,
+                  failure_quote='observed 16hffff expected 16h0001',
+                  history=[{'phase': 'edge', 'cycles': 1, 'inputs': {'resetn': 0}}])
+    payload = dict(status='determined', expected=65535, spec_quote=prompt,
+                   unresolved=[], explanation='q is 16-bit register.')
+    result = _validate_bound(payload, packet, prompt)
+    assert result is not None
+    assert result['verdict'] == 'rtl_defect'
+    assert int(result['expected']) == 1
+
+
+def test_bound_review_disambiguates_with_evidence_spans():
+    from fpga_agent.counterexample_review import _validate_bound, public_evidence_spans
+    prompt = 'When resetn is low, set q to 1.\n\nOtherwise keep prior value.'
+    spans = public_evidence_spans(prompt)
+    packet = dict(witness_id='prob081_spans', width=16, actual=65535, test_expected=1,
+                  failure_quote='observed 16hffff expected 16h0001',
+                  history=[{'phase': 'edge', 'cycles': 1, 'inputs': {'resetn': 0}}])
+    payload = dict(status='determined', expected=dict(encoding='bit_fill', value=1),
+                   evidence_ids=[spans[0]['id']], unresolved=[], explanation='Derived from span.')
+    result = _validate_bound(payload, packet, prompt)
+    assert result is not None
+    assert result['verdict'] == 'rtl_defect'
+    assert int(result['expected']) == 1

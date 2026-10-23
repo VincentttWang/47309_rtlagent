@@ -93,6 +93,39 @@ def _base_name(var: str) -> str:
     return match.group(1) if match else var
 
 
+def _normalize_bit_selects(vars_list: list[str], widths: dict) -> list[str]:
+    """把 1 起编号的位选择写法映射回端口位号。
+
+    题面常用 x[1]..x[4] 标注 4 位端口（Prob116），这是从 1 开始编号，
+    不是越界。只有某个向量变量的下标全部落在 1..width 且最大下标正好等于
+    width 时，才判定为 1 起编号并整体减 1；其余情况原样返回，交给越界检查。
+    """
+
+    groups: dict[str, list[int]] = {}
+    for var in vars_list:
+        match = re.fullmatch(r"([A-Za-z_]\w*)\[(\d+)\]", var)
+        if match:
+            groups.setdefault(match.group(1), []).append(int(match.group(2)))
+    one_based = {
+        name
+        for name, indices in groups.items()
+        if widths.get(name, 1) > 1
+        and indices
+        and min(indices) >= 1
+        and max(indices) == widths.get(name, 1)
+    }
+    if not one_based:
+        return vars_list
+    normalized = []
+    for var in vars_list:
+        match = re.fullmatch(r"([A-Za-z_]\w*)\[(\d+)\]", var)
+        if match and match.group(1) in one_based:
+            normalized.append(f"{match.group(1)}[{int(match.group(2)) - 1}]")
+        else:
+            normalized.append(var)
+    return normalized
+
+
 def _bits_guard(vars_row: list[str], vars_col: list[str], row_bits: str, col_bits: str) -> str | None:
     """构造形如 {b,c,a} == 3'b001 的守卫。位串里的 x 视为无关项。"""
 
@@ -143,10 +176,13 @@ def contract_from_tables(task_id: str, prompt: str, ports: list, sentences: list
             if unknown:
                 skipped.append(f"S{sent.id}: kmap 变量 {unknown} 不是端口，跳过")
                 continue
-            # 位选择变量还要查位号是否越界。Prob116 的题面把 4 位输入 x 的变量
-            # 写成了 x[1]x[2] / x[3]x[4]，x[4] 根本不存在——照单生成会产出
-            # 非法位引用的契约，必须拒绝并说明。
+            # 位选择变量还要查位号是否越界。题面里存在两种编号习惯：
+            # 0 起（x[0]..x[3]）和 1 起（x[1]..x[4]，Prob116）。先把 1 起
+            # 写法统一减到端口位号，再判越界；否则合法的 1 起写法会被误判成
+            # 越界而整题放弃。
             widths = {p.name: max(p.width, 1) for p in ports}
+            combined = _normalize_bit_selects(vars_row + vars_col, widths)
+            vars_row, vars_col = combined[: len(vars_row)], combined[len(vars_row):]
             oob = []
             for v in vars_row + vars_col:
                 match = re.fullmatch(r"([A-Za-z_]\w*)\[(\d+)\]", v)

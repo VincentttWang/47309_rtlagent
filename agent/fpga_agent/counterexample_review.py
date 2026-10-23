@@ -90,6 +90,33 @@ def public_evidence_spans(prompt):
             for text in dict.fromkeys(part.strip() for part in pieces if part.strip())]
 
 
+def _has_replication_evidence(quotes, width=None):
+    """Check if quoted specification excerpts explicitly justify per-bit replication."""
+    if isinstance(quotes, str):
+        quotes = [quotes]
+    pattern = re.compile(
+        r'\b(?:each\s+bit|every\s+bit|all\s+bits?|all\s+ones?|all\s+1\'?s|fill\w*|replicat\w*|bitwise|per[\s-]bit)\b|\{',
+        re.IGNORECASE
+    )
+    for q in quotes:
+        if not q:
+            continue
+        if pattern.search(q):
+            return True
+        if width and width > 1:
+            all_ones = (1 << width) - 1
+            hex_val = f'{all_ones:x}'
+            bin_val = '1' * width
+            dec_val = str(all_ones)
+            lit_pattern = re.compile(
+                rf"(?:\b{width}'[hH]{hex_val}\b|\b0[xX]{hex_val}\b|\b{width}'[bB]{bin_val}\b|\b{dec_val}\b)",
+                re.IGNORECASE
+            )
+            if lit_pattern.search(q):
+                return True
+    return False
+
+
 def _validate_bound(payload, packet, prompt, diagnostics=None):
     def reject(reason):
         if diagnostics is not None:
@@ -128,6 +155,11 @@ def _validate_bound(payload, packet, prompt, diagnostics=None):
     if constrained is not None and expected!=constrained:
         return reject('expected_value_contradicts_discriminating_public_example')
     actual=packet['actual'];test_expected=packet['test_expected']
+    width=packet.get('width', 1)
+    if width > 1 and test_expected == 1 and expected == ((1 << width) - 1):
+        if not _has_replication_evidence(quotes, width):
+            expected = 1
+            raw = {'encoding': 'whole_value', 'value': 1} if isinstance(raw, dict) else 1
     if expected==test_expected and actual!=expected:verdict='rtl_defect'
     elif expected!=test_expected:verdict='test_defect'
     else:return reject('no_executed_difference_at_this_point')

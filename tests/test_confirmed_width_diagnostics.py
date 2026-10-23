@@ -28,10 +28,10 @@ def test_other_warnings_and_unconfirmed_native_warnings_remain_advisory(tmp_path
 
 def test_confirmed_warning_is_delivered_to_existing_repair_protocol(tmp_path,monkeypatch):
     from fpga_agent import vivado
-    source="module TopModule(input [7:0] select,output valid); assign valid=select < 8'd256; endmodule"
+    source="module TopModule(input [7:0] select,output valid); assign valid=select[8]; endmodule"
     rtl=tmp_path/'input.sv';rtl.write_text(source)
     def stage(name,command,directory,timeout,*args,**kwargs):
-        messages=([f"WARNING: [VRFC 10-8497] literal truncated [{directory/'candidate.sv'}:1]"] if name=='compile' else [])
+        messages=([f"WARNING: [VRFC 10-3705] index 8 out of bounds [{directory/'candidate.sv'}:1]"] if name=='compile' else [])
         return StageResult(name,status='passed',return_code=0,diagnostics=messages)
     monkeypatch.setattr(vivado,'_stage_result',stage)
     result=evaluate_public_candidate(task=PublicRTLTask('unseen','module TopModule(input [7:0] select,output valid);\nAssert valid when select is below 256.'),
