@@ -1,40 +1,53 @@
-"""Finite state machine: a checked state table in, RTL out.
+"""Finite state machine: a checked state table in, RTL or equations out.
 
 Same split as the K-map path: the model transcribes the diagram or table, the
-rules check it, and the RTL is generated from it. The checks are stricter here
-because a state machine has semantics a grid does not:
+rules check it, and the logic is generated from it. The checks are stricter
+here because a state machine has semantics a grid does not:
 
 * every state must define a next state for every combination of the inputs it
   tests — a missing edge is a guess, not a table;
 * the reset state, its style (sync/async) and its polarity must be stated in
   the problem, not assumed;
-* the output is per-state (Moore). Mealy is refused for now: its output timing
-  is easy to get subtly wrong and none of the current table problems need it.
+* the output is per-state (Moore). Mealy is refused for now.
+
+Two shapes are supported:
+
+* **machine**: clock + reset, a state register, an output per state.
+* **logic**: the current state arrives on an input port (``y``) and the module
+  only computes the next-state bits it exposes (``Y1``, ``Y3``). Nothing is
+  clocked. This is the shape used by the "implement the next-state logic"
+  problems.
 """
 from __future__ import annotations
 
 import math
 import random
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from verilogcoder import interface
+from verilogcoder import boolmin, interface
 
 CLOCK = {"clk", "clock", "clk_i", "clock_i"}
-RESET = {"reset", "rst", "rst_n", "resetn", "reset_n"}
+RESET = {"reset", "rst", "rst_n", "resetn", "reset_n", "areset", "aresetn"}
 STATE_NAME = re.compile(r"[^A-Za-z0-9_]")
+KIND = {"fsm", "state_machine", "state machine", "moore", "state machine (moore)"}
 
 
 @dataclass
 class Fsm:
     states: tuple[str, ...]
     reset_state: str
-    reset_style: str            # sync | async
-    reset_level: str            # high | low
+    reset_style: str            # sync | async | ""
+    reset_level: str            # high | low | ""
     inputs: tuple[str, ...]
     transitions: dict[tuple[str, tuple[int, ...]], str]
     outputs: dict[str, dict[str, int]]     # state -> {port: value}
     quote: str = ""
+    state_input: str = ""                  # set for the "next-state logic" shape
+    state_codes: dict[str, int] = field(default_factory=dict)
+    output_bits: dict[str, int] = field(default_factory=dict)
+    _clock: str = ""
+    _reset: str = ""
 
     @property
     def clock(self) -> str:
@@ -44,10 +57,14 @@ class Fsm:
     def reset(self) -> str:
         return self._reset
 
-    _clock: str = ""
-    _reset: str = ""
+    @property
+    def logic(self) -> bool:
+        return bool(self.state_input)
 
     def summary(self) -> str:
+        if self.logic:
+            return (f"{len(self.states)} states, {len(self.transitions)} edges, "
+                    f"next-state logic on {self.state_input}")
         return (f"{len(self.states)} states, {len(self.transitions)} edges, "
                 f"{'sync' if self.reset_style == 'sync' else 'async'} reset")
 
@@ -67,7 +84,7 @@ def _roles(ports: tuple[interface.Port, ...]) -> tuple[str, str]:
     return clock, reset
 
 
-def _combo_values(inputs: tuple[interface.Port, ...]) -> list[tuple[int, ...]]:
+def _combo_values(inputs: list[interface.Port]) -> list[tuple[int, ...]]:
     width = sum(port.width for port in inputs)
     values = []
     for index in range(1 << width):
@@ -86,7 +103,8 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
 
     if not isinstance(payload, dict):
         return None, ["response is not a JSON object"]
-    if str(payload.get("kind", "")).lower() != "fsm":
+    kind = str(payload.get("kind", "")).strip().lower()
+    if kind not in KIND:
         return None, [f"kind is {payload.get('kind')!r}, not a state machine"]
 
     problems: list[str] = []
@@ -103,49 +121,75 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
     if len(set(states)) != len(states):
         problems.append("states repeat")
 
-    reset_state = str(payload.get("reset_state") or "").strip()
-    if reset_state not in states:
-        problems.append(f"reset_state {reset_state!r} is not one of the states")
-    style = str(payload.get("reset_style") or "").strip().lower()
-    level = str(payload.get("reset_level") or "").strip().lower()
-    if style not in {"sync", "async"}:
-        problems.append("reset_style is not stated in the problem (sync/async)")
-    if level not in {"high", "low"}:
-        problems.append("reset_level is not stated in the problem (high/low)")
-
-    if payload.get("moore") is not True:
-        problems.append("only Moore machines are supported")
-
-    clock, reset = _roles(ports)
-    if not clock:
-        problems.append("the design has no clock port")
-    if not reset:
-        problems.append("the design has no reset port")
-
     by_name = {port.name: port for port in ports if port.direction == "input"}
     names = tuple(str(item).strip() for item in payload.get("inputs") or ())
+    state_input = str(payload.get("state_input") or "").strip()
+    clock, reset = _roles(ports)
+
     if not names:
         problems.append("inputs are missing")
-    if set(names) & {clock, reset}:
-        problems.append("inputs must not include the clock or reset")
-    inputs = tuple(by_name[name] for name in names
-                   if name in by_name and name not in {clock, reset})
+    inputs = tuple(by_name[name] for name in names if name in by_name)
     if len(inputs) != len(names):
-        problems.append("inputs contain names that are not data input ports")
+        problems.append("inputs contain names that are not input ports")
+
+    reset_state = str(payload.get("reset_state") or "").strip()
+    style = str(payload.get("reset_style") or "").strip().lower()
+    level = str(payload.get("reset_level") or "").strip().lower()
+
+    codes: dict[str, int] = {}
+    bits: dict[str, int] = {}
+    if state_input:
+        # The "next-state logic" shape: the state is an input, nothing is clocked.
+        if state_input not in by_name:
+            problems.append(f"state_input {state_input!r} is not an input port")
+        elif state_input in names:
+            problems.append("state_input must not be listed as a data input")
+        width = by_name[state_input].width if state_input in by_name else 0
+        raw = payload.get("state_codes")
+        codes = ({str(key): int(value) for key, value in raw.items()}
+                 if isinstance(raw, dict) else {})
+        if not codes:
+            codes = {state: index for index, state in enumerate(states)}
+        if set(codes) != set(states):
+            problems.append("state_codes must give a code for every state")
+        elif len(set(codes.values())) != len(codes):
+            problems.append("state_codes repeat")
+        elif any(not 0 <= value < (1 << width) for value in codes.values()):
+            problems.append(f"state codes do not fit {state_input} ({width} bits)")
+        raw_bits = payload.get("output_bits")
+        bits = ({str(key): int(value) for key, value in raw_bits.items()}
+                if isinstance(raw_bits, dict) else {})
+        wanted = {port.name for port in ports if port.direction == "output"}
+        if set(bits) != wanted:
+            problems.append("output_bits must map every output port to a next-state bit")
+        elif any(not 0 <= value < width for value in bits.values()):
+            problems.append(f"output_bits must be below {width}")
+    else:
+        if reset_state not in states:
+            problems.append(f"reset_state {reset_state!r} is not one of the states")
+        if style not in {"sync", "async"}:
+            problems.append("reset_style is not stated in the problem (sync/async)")
+        if level not in {"high", "low"}:
+            problems.append("reset_level is not stated in the problem (high/low)")
+        if payload.get("moore") is not True:
+            problems.append("only Moore machines are supported")
+        if not clock:
+            problems.append("the design has no clock port")
+        if not reset:
+            problems.append("the design has no reset port")
+        if set(names) & {clock, reset}:
+            problems.append("inputs must not include the clock or reset")
 
     transitions: dict[tuple[str, tuple[int, ...]], str] = {}
     if inputs and states:
-        expected = _combo_values(inputs)
+        expected = _combo_values(list(inputs))
         for state in states:
             seen: set[tuple[int, ...]] = set()
             for edge in payload.get("transitions") or ():
                 if str(edge.get("from", "")).strip() != state:
                     continue
                 condition = edge.get("when")
-                if not isinstance(condition, dict):
-                    problems.append(f"transition from {state} has no 'when'")
-                    continue
-                if set(condition) != set(names):
+                if not isinstance(condition, dict) or set(condition) != set(names):
                     problems.append(f"transition from {state} does not test every input")
                     continue
                 values = tuple(int(condition[name]) for name in names)
@@ -161,33 +205,35 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
                 problems.append(f"state {state} does not define every input combination")
 
     outputs: dict[str, dict[str, int]] = {}
-    output_ports = [port for port in ports if port.direction == "output"]
-    state_outputs = payload.get("state_outputs")
-    if not isinstance(state_outputs, dict):
-        problems.append("state_outputs are missing")
-    else:
-        for state in states:
-            values = state_outputs.get(state)
-            if not isinstance(values, dict):
-                problems.append(f"state {state} has no output")
-                continue
-            row = {}
-            for port in output_ports:
-                if port.name not in values:
-                    problems.append(f"state {state} does not set {port.name}")
+    if not state_input:
+        output_ports = [port for port in ports if port.direction == "output"]
+        state_outputs = payload.get("state_outputs")
+        if not isinstance(state_outputs, dict):
+            problems.append("state_outputs are missing")
+        else:
+            for state in states:
+                values = state_outputs.get(state)
+                if not isinstance(values, dict):
+                    problems.append(f"state {state} has no output")
                     continue
-                number = int(values[port.name])
-                if not 0 <= number < (1 << port.width):
-                    problems.append(f"state {state} output {port.name}={number} does not fit")
-                    continue
-                row[port.name] = number
-            outputs[state] = row
+                row = {}
+                for port in output_ports:
+                    if port.name not in values:
+                        problems.append(f"state {state} does not set {port.name}")
+                        continue
+                    number = int(values[port.name])
+                    if not 0 <= number < (1 << port.width):
+                        problems.append(f"state {state} output {port.name}={number} does not fit")
+                        continue
+                    row[port.name] = number
+                outputs[state] = row
 
     if problems:
         return None, problems[:8]
     machine = Fsm(states=states, reset_state=reset_state, reset_style=style,
                   reset_level=level, inputs=names, transitions=transitions,
-                  outputs=outputs, quote=quote)
+                  outputs=outputs, quote=quote, state_input=state_input,
+                  state_codes=codes, output_bits=bits)
     machine._clock, machine._reset = clock, reset
     return machine, []
 
@@ -205,6 +251,8 @@ def _condition(name: str, width: int, value: int) -> str:
 
 
 def module(machine: Fsm, ports: tuple[interface.Port, ...], top: str = "TopModule") -> str:
+    if machine.logic:
+        return logic_module(machine, ports, top)
     width = _width(machine)
     lines = [interface.canonical(ports, top)]
     for index, state in enumerate(machine.states):
@@ -263,9 +311,100 @@ def module(machine: Fsm, ports: tuple[interface.Port, ...], top: str = "TopModul
     return "\n".join(lines) + "\n"
 
 
+def _input_ports(machine: Fsm, ports: tuple[interface.Port, ...]) -> list[interface.Port]:
+    by_name = {port.name: port for port in ports}
+    return [by_name[name] for name in machine.inputs]
+
+
+def _logic_rows(machine: Fsm, ports: tuple[interface.Port, ...]):
+    """(index -> next code, don't-care indices, state width, input widths)."""
+    width = next(port.width for port in ports if port.name == machine.state_input)
+    inputs = _input_ports(machine, ports)
+    widths = [port.width for port in inputs]
+    input_bits = sum(widths)
+    rows = {}
+    for state in machine.states:
+        code = machine.state_codes[state]
+        for values in _combo_values(inputs):
+            index = 0
+            for value, size in zip(values, widths):
+                index = (index << size) | value
+            rows[(code << input_bits) | index] = machine.state_codes[
+                machine.transitions[(state, values)]]
+    occupied = {machine.state_codes[state] for state in machine.states}
+    dont_cares = {((code << input_bits) | low)
+                  for code in range(1 << width) if code not in occupied
+                  for low in range(1 << input_bits)}
+    return rows, dont_cares, width, widths
+
+
+def _var_names(machine: Fsm, width: int, widths: list[int]) -> list[str]:
+    names = [machine.state_input if width == 1 else f"{machine.state_input}[{bit}]"
+             for bit in range(width - 1, -1, -1)]
+    for name, size in zip(machine.inputs, widths):
+        names += [name if size == 1 else f"{name}[{bit}]" for bit in range(size - 1, -1, -1)]
+    return names
+
+
+def logic_equations(machine: Fsm, ports: tuple[interface.Port, ...]) -> dict[str, str]:
+    """Minimal next-state bit expressions, proved against the table."""
+    if not machine.logic:
+        return {}
+    rows, dont_cares, width, widths = _logic_rows(machine, ports)
+    names = _var_names(machine, width, widths)
+    size = len(names)
+    equations: dict[str, str] = {}
+    for port_name, bit in machine.output_bits.items():
+        ones = {index for index, code in rows.items() if (code >> bit) & 1}
+        primes = boolmin.prime_implicants(ones, dont_cares, size)
+        cover = boolmin.minimum_cover(primes, ones, size)
+        covered = {index for index in range(1 << size)
+                   if any(boolmin.covers(item, index, size) for item in cover)}
+        if not ones <= covered or not covered <= (ones | dont_cares):
+            return {}
+        equations[port_name] = (" | ".join(boolmin.render(item, names) for item in cover)
+                                if cover else "1'b0")
+    return equations
+
+
+def logic_module(machine: Fsm, ports: tuple[interface.Port, ...],
+                 top: str = "TopModule") -> str:
+    """The fallback shape: one continuous assignment per exposed next-state bit."""
+    equations = logic_equations(machine, ports)
+    if not equations:
+        return ""
+    lines = [interface.canonical(ports, top)]
+    for port_name, expression in equations.items():
+        lines.append(f"  assign {port_name} = {expression};")
+    lines.append("endmodule")
+    return "\n".join(lines) + "\n"
+
+
+def logic_bench(machine: Fsm, ports: tuple[interface.Port, ...], *,
+                top: str = "TopModule") -> str:
+    from verilogcoder import tablebench
+
+    inputs = [port for port in ports if port.direction == "input"]
+    outputs = [port for port in ports if port.direction == "output"]
+    data_inputs = _input_ports(machine, ports)
+    cases = []
+    for state in machine.states:
+        code = machine.state_codes[state]
+        for values in _combo_values(data_inputs):
+            next_code = machine.state_codes[machine.transitions[(state, values)]]
+            stimulus = {machine.state_input: code}
+            for name, value in zip(machine.inputs, values):
+                stimulus[name] = value
+            cases.append((stimulus, {name: (next_code >> bit) & 1
+                                     for name, bit in machine.output_bits.items()}))
+    return tablebench.render_cases(cases, inputs, outputs, top)
+
+
 def bench(machine: Fsm, ports: tuple[interface.Port, ...], *, top: str = "TopModule",
           cycles: int = 60) -> str:
     """Drive a deterministic input sequence and check the output after each edge."""
+    if machine.logic:
+        return logic_bench(machine, ports, top=top)
     widths = [next(port.width for port in ports
                    if port.direction == "input" and port.name == name)
               for name in machine.inputs]

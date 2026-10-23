@@ -160,8 +160,21 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         if not module:
             kmap_spec = None          # synthesis refused, fall through to the model
     elif fsm_spec:
-        module = fsm.module(fsm_spec, ports, top)
-        task.record("fsm_synth", 0.0, bool(module), fsm_spec.summary())
+        module = ""
+        if fsm_spec.logic:
+            # The table gives next-state bits, not a module: compute the
+            # equations, then let the model place them into the required shape.
+            equations = fsm.logic_equations(fsm_spec, ports)
+            task.record("fsm_equations", 0.0, bool(equations),
+                        ", ".join(equations)[:120])
+            if equations and env_flag("VC_EXPR_HANDOFF"):
+                answer = extract.handoff(client, spec, equations, ports, top,
+                                         timeout=budget.slice(0.3, 120.0))
+                module = extract_module(answer.text, top) or ""
+                task.record("expr_handoff", answer.seconds, bool(module), answer.error)
+        if not module:
+            module = fsm.module(fsm_spec, ports, top)
+            task.record("fsm_synth", 0.0, bool(module), fsm_spec.summary())
         if not module:
             fsm_spec = None
 
@@ -204,6 +217,13 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
             testbench, seconds = planner.write_testbench(
                 client, spec, module, top=top, timeout=budget.slice(0.35, 200.0))
             task.record("testbench", seconds, bool(testbench), f"{len(testbench)} chars")
+            if not testbench and budget.remaining() > 90:
+                # An empty bench means the reply was cut off or had no fence:
+                # one simpler retry still beats delivering without any check.
+                testbench, seconds = planner.rewrite_testbench(
+                    client, spec, module, "the previous reply contained no code block",
+                    top=top, timeout=budget.slice(0.3, 150.0))
+                task.record("testbench_retry", seconds, bool(testbench), "empty bench")
             bench_source = "model"
     if not testbench:
         result.reason = "no_testbench"

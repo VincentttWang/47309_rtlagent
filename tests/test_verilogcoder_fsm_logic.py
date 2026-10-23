@@ -1,0 +1,163 @@
+"""Next-state logic shape: computed equations, model wraps them, bench drives it."""
+from __future__ import annotations
+
+from verilogcoder import fsm, interface
+
+PORTS = (interface.Port("input", "y", 3), interface.Port("input", "w", 1),
+         interface.Port("output", "Y1", 1))
+
+PROMPT = """ - input  y (3 bits)
+ - input  w
+ - output Y1
+
+Consider the state machine shown below. Implement the next-state logic for y[1].
+
+  A (0) --0--> B
+  A (0) --1--> A
+  B (0) --0--> C
+  B (0) --1--> D
+  C (0) --0--> E
+  C (0) --1--> D
+  D (0) --0--> F
+  D (0) --1--> A
+  E (1) --0--> E
+  E (1) --1--> D
+  F (1) --0--> C
+  F (1) --1--> D
+"""
+
+QUOTE = """  A (0) --0--> B
+  A (0) --1--> A
+  B (0) --0--> C
+  B (0) --1--> D
+  C (0) --0--> E
+  C (0) --1--> D
+  D (0) --0--> F
+  D (0) --1--> A
+  E (1) --0--> E
+  E (1) --1--> D
+  F (1) --0--> C
+  F (1) --1--> D"""
+
+
+def payload(**overrides):
+    data = {
+        "kind": "fsm", "quote": QUOTE,
+        "states": ["A", "B", "C", "D", "E", "F"],
+        "reset_state": "A", "reset_style": "unknown", "reset_level": "unknown",
+        "moore": True, "inputs": ["w"],
+        "transitions": [
+            {"from": "A", "when": {"w": 0}, "to": "B"},
+            {"from": "A", "when": {"w": 1}, "to": "A"},
+            {"from": "B", "when": {"w": 0}, "to": "C"},
+            {"from": "B", "when": {"w": 1}, "to": "D"},
+            {"from": "C", "when": {"w": 0}, "to": "E"},
+            {"from": "C", "when": {"w": 1}, "to": "D"},
+            {"from": "D", "when": {"w": 0}, "to": "F"},
+            {"from": "D", "when": {"w": 1}, "to": "A"},
+            {"from": "E", "when": {"w": 0}, "to": "E"},
+            {"from": "E", "when": {"w": 1}, "to": "D"},
+            {"from": "F", "when": {"w": 0}, "to": "C"},
+            {"from": "F", "when": {"w": 1}, "to": "D"},
+        ],
+        "state_outputs": {},
+        "state_input": "y", "state_codes": {}, "output_bits": {"Y1": 1},
+    }
+    data.update(overrides)
+    return data
+
+
+def test_the_next_state_shape_needs_no_clock_and_no_reset():
+    spec, problems = fsm.parse(payload(), PORTS, PROMPT)
+    assert problems == [] and spec is not None and spec.logic
+    assert spec.state_codes == {name: index for index, name in enumerate("ABCDEF")}
+
+
+def test_one_hot_codes_are_carried_through():
+    ports = (interface.Port("input", "y", 6), interface.Port("input", "w", 1),
+             interface.Port("output", "Y1", 1), interface.Port("output", "Y3", 1))
+    spec, problems = fsm.parse(payload(state_codes={"A": 1, "B": 2, "C": 4, "D": 8,
+                                                    "E": 16, "F": 32},
+                                       output_bits={"Y1": 1, "Y3": 3}), ports, PROMPT)
+    assert problems == [] and spec.logic
+
+
+def test_every_output_must_map_to_a_bit():
+    spec, problems = fsm.parse(payload(output_bits={}), PORTS, PROMPT)
+    assert spec is None and any("output_bits" in item for item in problems)
+
+
+def test_equations_are_computed_and_cover_the_table():
+    spec, _ = fsm.parse(payload(), PORTS, PROMPT)
+    equations = fsm.logic_equations(spec, PORTS)
+    assert set(equations) == {"Y1"} and equations["Y1"]
+
+
+def test_the_fallback_module_assigns_the_equation():
+    spec, _ = fsm.parse(payload(), PORTS, PROMPT)
+    text = fsm.logic_module(spec, PORTS)
+    assert text.startswith("module TopModule(input logic [2:0] y, input logic w, output logic Y1);")
+    assert "assign Y1 =" in text and text.rstrip().endswith("endmodule")
+
+
+def test_the_bench_drives_each_state_code():
+    spec, _ = fsm.parse(payload(), PORTS, PROMPT)
+    bench = fsm.logic_bench(spec, PORTS)
+    assert bench.count("MISMATCH") == 12          # 6 states x 2 inputs
+    assert "y = 3'd5;" in bench and "w = 1'd1;" in bench
+
+
+def test_the_loop_hands_the_equations_to_the_model(monkeypatch, tmp_path):
+    from verilogcoder import entities as entity_stage
+    from verilogcoder import extract, loop, planner, simulate
+    from verilogcoder.client import Answer
+    from verilogcoder.task import Budget, TaskState
+
+    spec, _ = fsm.parse(payload(), PORTS, PROMPT)
+    seen = {}
+
+    def fake_handoff(client, spec_text, equations, ports, top="TopModule", **kwargs):
+        seen.update(equations)
+        body = "module TopModule(input logic [2:0] y, input logic w, output logic Y1);\n" \
+               f"  assign Y1 = {equations['Y1']};\nendmodule\n"
+        return Answer(text="```systemverilog\n" + body + "```", ok=True, seconds=2.0)
+
+    monkeypatch.setattr(extract, "fsm", lambda *a, **k: (spec, "next-state logic"))
+    monkeypatch.setattr(extract, "handoff", fake_handoff)
+    monkeypatch.setattr(planner, "make_plan", lambda *a, **k: ([], 0.0, "0 subtasks"))
+    monkeypatch.setattr(entity_stage, "extract", lambda *a, **k: (
+        {"signals": [], "state_transitions": "", "examples": ""}, 0.0))
+    monkeypatch.setattr(planner, "write_module", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("the model must not write the logic from scratch")))
+    monkeypatch.setattr(simulate, "run", lambda *a, **k: simulate.SimResult(kind="passed"))
+    monkeypatch.setattr(simulate, "elaborate", lambda *a, **k: (True, ""))
+
+    task = TaskState(task_id="t", prompt=PROMPT)
+    result = loop.solve(task, object(), Budget(total_seconds=300), tmp_path, max_debug=0)
+
+    assert seen.get("Y1")
+    assert result.passed is True and "assign Y1" in result.module
+    names = [stage.name for stage in task.attempts]
+    assert "fsm_equations" in names and "expr_handoff" in names
+
+
+def test_an_empty_handoff_falls_back_to_the_computed_module(monkeypatch, tmp_path):
+    from verilogcoder import entities as entity_stage
+    from verilogcoder import extract, loop, planner, simulate
+    from verilogcoder.client import Answer
+    from verilogcoder.task import Budget, TaskState
+
+    spec, _ = fsm.parse(payload(), PORTS, PROMPT)
+    monkeypatch.setattr(extract, "fsm", lambda *a, **k: (spec, "next-state logic"))
+    monkeypatch.setattr(extract, "handoff", lambda *a, **k: Answer(text="", ok=False))
+    monkeypatch.setattr(planner, "make_plan", lambda *a, **k: ([], 0.0, "0 subtasks"))
+    monkeypatch.setattr(entity_stage, "extract", lambda *a, **k: (
+        {"signals": [], "state_transitions": "", "examples": ""}, 0.0))
+    monkeypatch.setattr(planner, "write_module", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("fallback should be the computed module")))
+    monkeypatch.setattr(simulate, "run", lambda *a, **k: simulate.SimResult(kind="passed"))
+    monkeypatch.setattr(simulate, "elaborate", lambda *a, **k: (True, ""))
+
+    task = TaskState(task_id="t", prompt=PROMPT)
+    result = loop.solve(task, object(), Budget(total_seconds=300), tmp_path, max_debug=0)
+    assert result.passed is True and "fsm_synth" in [stage.name for stage in task.attempts]

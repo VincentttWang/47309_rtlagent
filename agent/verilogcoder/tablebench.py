@@ -179,18 +179,19 @@ def from_kmap(spec, ports: tuple[interface.Port, ...], *, top: str = "TopModule"
     only authority on whether the map was read correctly.
     """
     from verilogcoder import kmap as kmap_model
-    cases = kmap_model.cases(spec, ports)
+    cases = [(values, {spec.output: value})
+             for values, value in kmap_model.cases(spec, ports)]
     inputs = [port for port in ports if port.direction == "input"]
     outputs = [port for port in ports
                if port.direction == "output" and port.name == spec.output]
     return render_cases(cases, inputs, outputs, top)
 
 
-def render_cases(cases: list[tuple[dict[str, int], int]],
+def render_cases(cases: list[tuple[dict[str, int], dict[str, int]]],
                  inputs: list[interface.Port],
                  outputs: list[interface.Port],
                  top: str = "TopModule") -> str:
-    """Drive whole signals per case: ``x = 4'd3; #1; if (out !== ...)``."""
+    """Drive whole signals per case; compare every output that the case sets."""
     lines = ["`timescale 1ps/1ps", "module tb();"]
     for port in inputs + outputs:
         lines.append(_decl(port.name, port.width))
@@ -205,9 +206,10 @@ def render_cases(cases: list[tuple[dict[str, int], int]],
         lines.append("    " + assignments)
         lines.append("    #1;")
         for port in outputs:
-            lines.append(f"    if ({port.name} !== {port.width}'d{expected}) begin")
+            want = expected.get(port.name, 0)
+            lines.append(f"    if ({port.name} !== {port.width}'d{want}) begin")
             lines.append(f'      $display("MISMATCH t=%0t signal={port.name} '
-                         f'expected=%0d actual=%0d", $time, {port.width}\'d{expected}, {port.name});')
+                         f'expected=%0d actual=%0d", $time, {port.width}\'d{want}, {port.name});')
             lines.append("      errors = errors + 1;")
             lines.append("    end")
     lines.append('    if (errors == 0) $display("TEST PASSED");')

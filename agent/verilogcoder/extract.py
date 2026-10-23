@@ -8,10 +8,19 @@ check is fed back as a specific complaint, twice at most.
 from __future__ import annotations
 
 import json
+import re
 
 from verilogcoder import fsm as fsm_model
 from verilogcoder import interface
 from verilogcoder import kmap as kmap_model
+
+DIAGRAM = re.compile(r"^\s*\S+\s*(\([^)]*\))?\s*-{2,}[^>]*->", re.M)
+
+
+def has_table_text(spec: str) -> bool:
+    """Does the problem visibly contain a diagram or a piped table?"""
+    return bool(DIAGRAM.search(spec or "")) or any(
+        line.count("|") >= 2 for line in (spec or "").splitlines())
 
 KMAP_PROMPT = """Read the Karnaugh map in the problem below and transcribe it as JSON.
 
@@ -56,7 +65,10 @@ FSM_PROMPT = """Read the state machine in the problem below and transcribe it as
   "moore": true,
   "inputs": ["w"],
   "transitions": [{{"from": "A", "when": {{"w": 0}}, "to": "A"}}],
-  "state_outputs": {{"A": {{"z": 0}}}}}}
+  "state_outputs": {{"A": {{"z": 0}}}},
+  "state_input": null,
+  "state_codes": {{}},
+  "output_bits": {{}}}}
 
 [Rules]
 - quote: copy the diagram lines or the table rows exactly as printed. Do not paraphrase.
@@ -66,11 +78,34 @@ FSM_PROMPT = """Read the state machine in the problem below and transcribe it as
 - inputs: only the data input ports the transitions test, never clk or reset.
 - Every state needs exactly one transition for every combination of those inputs.
 - state_outputs: the Moore output of each state.
+- If the module has NO clock and the current state arrives on an input port (for
+  example y), set "state_input" to that port, "state_codes" to the assignment
+  given in the problem (a one-hot code is written as 1, 2, 4, ...), and
+  "output_bits" mapping each output port to the next-state bit it exposes
+  (for example Y1 -> 1). Leave state_outputs empty in that case.
 - Only Moore machines. If the output depends on the input too (Mealy), output
   {{"kind": "none"}}.
 - If the problem shows neither a state diagram nor a state table, output
   {{"kind": "none"}}.
 - Output one JSON object and nothing else.
+"""
+
+HANDOFF = """Write the SystemVerilog module for the problem below.
+
+[Problem]
+{spec}
+
+[Verified logic - use it verbatim]
+{equations}
+
+[Interface - must match exactly]
+{header}
+
+[Rules]
+- Keep every equation exactly as written: same operators, same bit selects, same widths.
+- Add only the structure the problem asks for (assign statements, always_comb, registers).
+- Do not add, rename or reorder ports. No clock or reset the problem does not declare.
+- One code block in a ```systemverilog fence, nothing else.
 """
 
 RETRY = """The transcription you gave does not pass the checks:
@@ -123,10 +158,13 @@ def _transcribe(client, prompt: str, spec: str, ports: tuple[interface.Port, ...
     problems: list[str] = []
     payload = json_object(answer.text)
     if payload is not None and str(payload.get("kind", "")).lower() == "none":
-        # A deliberate "there is no table here" is an answer, not a failure:
-        # re-asking only burns a call.
-        return None, "the problem has no table of this kind"
-    if payload is not None:
+        # "There is no table here" is an answer — unless the problem plainly
+        # shows one, in which case the model misread it and gets one more go.
+        if not has_table_text(spec):
+            return None, "the problem has no table of this kind"
+        problems = ["the problem does contain a diagram or table, but you answered kind=none"]
+        note = "the model answered kind=none although the problem shows a table"
+    elif payload is not None:
         parsed, problems = parser(payload, ports, spec)
         if parsed:
             return parsed, parsed.summary()
@@ -167,3 +205,18 @@ def fsm(client, spec: str, ports: tuple[interface.Port, ...], *,
     """``(machine, note)``; ``machine`` is ``None`` when nothing usable came back."""
     return _transcribe(client, FSM_PROMPT, spec, ports, fsm_model.parse,
                        "fsm_spec", timeout, retries)
+
+
+def handoff(client, spec: str, equations: dict[str, str],
+            ports: tuple[interface.Port, ...], top: str = "TopModule", *,
+            timeout: float | None = None):
+    """Give the verified equations to the model and let it write the wrapper.
+
+    Used when the problem wants a shape the templates do not cover: next-state
+    logic exposed as outputs, a required encoding, a mux. The equations are the
+    answer; the model only places them.
+    """
+    body = "\n".join(f"  {name} = {expression};" for name, expression in equations.items())
+    prompt = HANDOFF.format(spec=spec, equations=body,
+                            header=interface.canonical(ports, top))
+    return client.ask(prompt, max_tokens=2048, timeout=timeout, label="expr_handoff")

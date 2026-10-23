@@ -120,7 +120,7 @@ def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "Top
 def write_testbench(client: Client, spec: str, module: str, *, top: str = "TopModule",
                     timeout: float | None = None) -> tuple[str, float]:
     prompt = prompts.TESTBENCH.format(spec=spec, module=module, top=top)
-    answer = client.ask(prompt, max_tokens=3072, timeout=timeout, label="testbench")
+    answer = client.ask(prompt, max_tokens=4096, timeout=timeout, label="testbench")
     blocks = extract_fences(answer.text)
     return (blocks[0] if blocks else ""), answer.seconds
 
@@ -131,6 +131,6 @@ def rewrite_testbench(client: Client, spec: str, module: str, error: str, *,
     """Ask for a simpler testbench after the first one failed to compile."""
     prompt = prompts.TESTBENCH_RETRY.format(error=error[-1500:], spec=spec,
                                             module=module, top=top)
-    answer = client.ask(prompt, max_tokens=3072, timeout=timeout, label="testbench_retry")
+    answer = client.ask(prompt, max_tokens=4096, timeout=timeout, label="testbench_retry")
     blocks = extract_fences(answer.text)
     return (blocks[0] if blocks else ""), answer.seconds
