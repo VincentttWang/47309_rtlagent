@@ -13,6 +13,7 @@ import re
 from verilogcoder import fsm as fsm_model
 from verilogcoder import interface
 from verilogcoder import kmap as kmap_model
+from verilogcoder import invariants as inv_model
 from verilogcoder import wavecombo
 from verilogcoder import waveframes
 
@@ -192,6 +193,39 @@ WAVE_PROMPT = """Read the table below and transcribe it as JSON. Each row is one
 - Output one JSON object and nothing else.
 """
 
+INVARIANT_PROMPT = """The problem below describes a circuit in words. Translate every
+sentence that states a requirement into one checkable assertion. Do not write
+SystemVerilog and do not describe the module — only the assertions.
+
+[Problem]
+{spec}
+
+[Output]
+{{"kind": "invariants",
+  "quote": "<one line copied from the problem>",
+  "rules": [
+    {{"id": "r1", "invariant": "<the requirement in your words>",
+      "check": {{"kind": "implies", "when": "<expr>", "then": "<expr>"}},
+      "quote": "<the sentence this comes from>"}},
+    {{"id": "r2", "invariant": "...",
+      "check": {{"kind": "equals", "signal": "out", "expr": "<expr>"}},
+      "quote": "..."}}],
+  "ambiguities": ["<something the problem never pins down>"]}}
+
+[Rules]
+- One rule per requirement. Every output port must be mentioned by at least one rule.
+- check.kind is exactly one of:
+  implies — whenever <when> holds, <then> must hold
+  equals  — <signal> must equal <expr>
+  range   — <signal> is between min and max
+- Expressions use only port names, bit selects (in[3]), the operators
+  & | ^ ~ ! == != < > <= >= and ?:, and numeric literals such as 3'd5.
+  No assignments, no if, no $, no function calls.
+- quote must be copied word for word from the problem.
+- ambiguities lists what the problem leaves unclear. Use [] when nothing is.
+- Output one JSON object and nothing else.
+"""
+
 RETRY = """The transcription you gave does not pass the checks:
 
 {problems}
@@ -319,6 +353,13 @@ def _wave_parser(payload, ports, prompt):
     if clock in {"", "null", "none"}:
         return wavecombo.parse(payload, ports, prompt)
     return waveframes.parse(payload, ports, prompt)
+
+
+def invariants(client, spec: str, ports: tuple[interface.Port, ...], *,
+               timeout: float | None = None, retries: int = 1):
+    """``(invariants, note)`` — one assertion per sentence of the problem."""
+    return _transcribe(client, INVARIANT_PROMPT, spec, ports, inv_model.parse,
+                       "invariants", timeout, retries)
 
 
 def waveform(client, spec: str, ports: tuple[interface.Port, ...], *,

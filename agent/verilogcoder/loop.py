@@ -12,7 +12,8 @@ from pathlib import Path
 
 from verilogcoder import entities as entity_stage
 from verilogcoder import (extract, fsm, interface, kmap, planner, prompts, retrieval,
-                          simulate, structbench, tablebench, wavecombo, waveframes, waveform)
+                          invariants as inv_model, simulate, structbench, tablebench, wavecombo,
+                          waveframes, waveform)
 from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
 from verilogcoder.task import Budget, TaskState, env_flag, env_int, extract_module
@@ -56,6 +57,24 @@ def _wave_hint(prompt: str, ports) -> bool:
     """A time column means a trace: either a state machine or a truth table."""
     return any(line.strip().lower().startswith("time")
                for line in (prompt or "").splitlines())
+
+
+def _invariant_hint(prompt: str, ports) -> bool:
+    """A prose problem whose sentences can each be checked on their own.
+
+    No table and no clock, and small enough to drive exhaustively: that is the
+    shape where "one sentence, one assertion" actually proves something.
+    """
+    text = prompt or ""
+    if any(line.strip().lower().startswith("time") for line in text.splitlines()):
+        return False
+    if "karnaugh" in text.lower():
+        return False
+    if any(port.name.lower() in {"clk", "clock"}
+           for port in ports if port.direction == "input"):
+        return False
+    _, bits = inv_model._bits(ports)
+    return 0 < bits <= inv_model.MAX_BITS
 
 
 def _fsm_hint(prompt: str) -> bool:
@@ -283,6 +302,18 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     # A table in the problem is a better oracle than anything the model can
     # write, and it is free. When the map was checked, its bench is used
     # directly: module and bench then share one source of truth.
+    # A prose problem has no data to check against, so the model's own testbench
+    # is a restatement of its own reading. One assertion per sentence is not:
+    # it comes from the problem and it runs against any implementation.
+    checked = None
+    if (ports and env_flag("VC_INVARIANTS") and not kmap_spec
+            and not wave_spec and not wave_table and not fsm_spec
+            and _invariant_hint(task.prompt, ports)):
+        started = time.monotonic()
+        checked, note = extract.invariants(client, spec, ports,
+                                           timeout=budget.slice(0.3, 120.0))
+        task.record("invariants", time.monotonic() - started, bool(checked), note)
+
     if kmap_spec:
         testbench, bench_source = tablebench.from_kmap(kmap_spec, ports, top=top), "kmap_spec"
         task.record("testbench_table", 0.0, bool(testbench), kmap_spec.summary())
@@ -296,6 +327,9 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     elif fsm_spec:
         testbench, bench_source = fsm.bench(fsm_spec, ports, top=top), "fsm_spec"
         task.record("testbench_table", 0.0, bool(testbench), fsm_spec.summary())
+    elif checked:
+        testbench, bench_source = inv_model.build(checked, ports, top=top), "invariants"
+        task.record("testbench_invariants", 0.0, bool(testbench), checked.summary())
     else:
         bench = tablebench.build(task.prompt, ports, top=top) if ports else None
         if bench:
@@ -360,7 +394,8 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         ports_match = interface.matches(module, ports, top) if ports else None
 
         if sim.kind == "compile_error" and sim.blame == "testbench" and ports_match is not False:
-            if bench_source in {"table", "kmap_spec", "fsm_spec", "wave_spec", "wave_table"}:
+            if bench_source in {"table", "kmap_spec", "fsm_spec", "wave_spec",
+                        "wave_table", "invariants"}:
                 # The bench was generated from the same port list it failed
                 # against, so the fault is in the generator, not the design.
                 result.module = best["module"] or first_module

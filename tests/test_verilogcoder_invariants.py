@@ -1,0 +1,82 @@
+"""One assertion per sentence: checkable against any implementation."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
+
+from verilogcoder import interface, invariants
+
+# Prob071_always_casez
+PROMPT = """ - input  in  (8 bits)
+ - output pos (3 bits)
+
+The module should implement a priority encoder for an 8-bit input. Given an
+8-bit vector, the output should report the first (least significant) bit in
+the vector that is 1. Report zero if the input vector has no bits that are high.
+"""
+
+PORTS = interface.parse(PROMPT)
+
+
+def payload(rules, ambiguities=None):
+    return {"kind": "invariants", "quote": "- output pos (3 bits)",
+            "rules": rules, "ambiguities": ambiguities or []}
+
+
+def rule(identifier, check, quote="Report zero if the input vector has no bits that are high."):
+    return {"id": identifier, "check": check, "quote": quote,
+            "invariant": "priority encoder"}
+
+
+def test_the_two_sentences_become_two_checkable_rules():
+    rules = [rule("r1", {"kind": "implies", "when": "(in != 8'd0)", "then": "in[pos]"}),
+             rule("r2", {"kind": "equals", "signal": "pos", "expr": "3'd0"},
+                  quote="Report zero if the input vector has no bits that are high.")]
+    spec, problems = invariants.parse(payload(rules), PORTS, PROMPT)
+    assert problems == [] and spec is not None
+    assert len(spec.rules) == 2
+    assert spec.rules[1].text == "(pos) == (3'd0)"
+
+
+def test_the_bench_drives_the_whole_space():
+    rules = [rule("r1", {"kind": "implies", "when": "(in != 8'd0)", "then": "in[pos]"})]
+    spec, _ = invariants.parse(payload(rules), PORTS, PROMPT)
+    bench = invariants.build(spec, PORTS)
+    assert "k < 256" in bench                     # 8 input bits
+    assert "if (!(!((in != 8'd0)) || (in[pos])))" in bench
+    assert "TEST PASSED" in bench
+
+
+def test_an_output_no_rule_mentions_is_refused():
+    rules = [rule("r1", {"kind": "implies", "when": "in[0]", "then": "1'b1"})]
+    spec, problems = invariants.parse(payload(rules), PORTS, PROMPT)
+    assert spec is None and any("pos" in item for item in problems)
+
+
+def test_an_expression_outside_the_alphabet_is_refused():
+    rules = [rule("r1", {"kind": "equals", "signal": "pos",
+                         "expr": "3'd0; assign pos = 3'd7"})]
+    spec, problems = invariants.parse(payload(rules), PORTS, PROMPT)
+    assert spec is None and any("alphabet" in item for item in problems)
+
+
+def test_an_unknown_signal_is_refused():
+    rules = [rule("r1", {"kind": "equals", "signal": "priority", "expr": "3'd0"})]
+    spec, problems = invariants.parse(payload(rules), PORTS, PROMPT)
+    assert spec is None and any("unknown signals" in item for item in problems)
+
+
+def test_a_quote_that_is_not_in_the_problem_is_refused():
+    rules = [rule("r1", {"kind": "equals", "signal": "pos", "expr": "3'd0"},
+                  quote="the output reports the number of ones")]
+    spec, problems = invariants.parse(payload(rules), PORTS, PROMPT)
+    assert spec is None and any("quote" in item for item in problems)
+
+
+def test_ambiguities_are_kept_for_the_trace():
+    rules = [rule("r1", {"kind": "equals", "signal": "pos", "expr": "3'd0"})]
+    spec, _ = invariants.parse(payload(rules, ["what pos is when in == 0"]), PORTS, PROMPT)
+    assert spec.ambiguities == ["what pos is when in == 0"]
+    assert "1 ambiguities" in spec.summary()

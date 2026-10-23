@@ -115,6 +115,7 @@ def test_the_loop_takes_the_state_machine_path(monkeypatch, tmp_path):
     from verilogcoder.task import Budget, TaskState
 
     spec, _ = fsm.parse(machine(), PORTS, PROMPT)
+    monkeypatch.setattr(extract, "invariants", lambda *a, **k: (None, "unused here"))
     monkeypatch.setattr(extract, "fsm", lambda *a, **k: (spec, "2 states"))
     from verilogcoder.client import Answer
     monkeypatch.setattr(extract, "verify", lambda *a, **k: (True, "agrees", None, 1.0))
