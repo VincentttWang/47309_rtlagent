@@ -101,3 +101,25 @@ DEBUG = """The module below fails its testbench. Fix it using the waveform evide
 - Output the complete corrected module in one ```systemverilog fence, nothing else.
 - Do not write or repeat a testbench: the module is the answer.
 """
+
+TESTBENCH_RETRY = """The testbench you wrote does not compile. Write a much simpler one.
+
+[Compiler errors]
+{error}
+
+[Problem]
+{spec}
+
+[Module]
+```systemverilog
+{module}
+```
+
+[Rules]
+- Module name must be `tb`. Instantiate `{top}` and connect ONLY the ports it declares, with exact names and widths.
+- At most 40 lines, one `initial` block. No task, function, class, generate or interface.
+- Drive the inputs, compare the outputs one step at a time.
+- On a mismatch print `MISMATCH t=<time> signal=<name> expected=<value> actual=<value>` then `$finish`.
+- Print `TEST PASSED` when everything matched.
+- One code block in a ```systemverilog fence.
+"""

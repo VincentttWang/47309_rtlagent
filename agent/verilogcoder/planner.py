@@ -84,3 +84,14 @@ def write_testbench(client: Client, spec: str, module: str, *, top: str = "TopMo
     answer = client.ask(prompt, max_tokens=1536, timeout=timeout)
     blocks = extract_fences(answer.text)
     return (blocks[0] if blocks else ""), answer.seconds
+
+
+def rewrite_testbench(client: Client, spec: str, module: str, error: str, *,
+                      top: str = "TopModule", timeout: float | None = None
+                      ) -> tuple[str, float]:
+    """Ask for a simpler testbench after the first one failed to compile."""
+    prompt = prompts.TESTBENCH_RETRY.format(error=error[-1500:], spec=spec,
+                                            module=module, top=top)
+    answer = client.ask(prompt, max_tokens=1200, timeout=timeout)
+    blocks = extract_fences(answer.text)
+    return (blocks[0] if blocks else ""), answer.seconds

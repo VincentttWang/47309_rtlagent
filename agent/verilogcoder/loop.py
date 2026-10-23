@@ -41,6 +41,18 @@ def input_ports(module: str) -> tuple[str, ...]:
     return tuple(names)
 
 
+def better(current: dict, candidate: dict) -> dict:
+    """Keep the module whose last observation was least wrong.
+
+    ``penalty`` is the number of mismatches, or 10**6 when the module did not
+    compile. Ties keep the earlier module: it survived one more round of edits
+    that the newer one has not.
+    """
+    if current.get("penalty") is None or candidate["penalty"] < current["penalty"]:
+        return candidate
+    return current
+
+
 def solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
           top: str = "TopModule", max_debug: int = 2) -> Result:
     workdir.mkdir(parents=True, exist_ok=True)
@@ -88,33 +100,66 @@ def solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         return result
 
     diagnosis = ""
+    first_module = module
+    # Penalty = how wrong the last observation was: 0 mismatch is good, a
+    # compile error is unusable. Keep the best module seen, never just the last
+    # one: a repair made from a broken testbench is uninformed and can only make
+    # things worse.
+    best = {"module": first_module, "penalty": None}
+    tb_retries = 0
+
     for round_index in range(max_debug + 1):
         if budget.remaining() < 40:
+            result.module = best["module"] or first_module
             result.reason = diagnosis or "deadline_before_simulation"
             return result
         sim = simulate.run(module, testbench, workdir / f"sim_{round_index}",
                            top=top, timeout=min(180.0, max(30.0, budget.remaining() - 20)))
-        task.record(f"simulate_{round_index}", 0.0, sim.ok, sim.kind)
+        task.record(f"simulate_{round_index}", 0.0, sim.ok,
+                    f"{sim.kind}{'/' + sim.blame if sim.blame else ''}")
         result.rounds = round_index
         if sim.ok:
             result.passed = True
+            result.module = module
             result.reason = "passed"
+            return result
+
+        if sim.kind in {"sim_error", "timeout"}:
+            # The testbench ran but printed neither a mismatch nor a pass. That
+            # is a broken test, not an observation about the design: repairing
+            # the module on it would be editing something nobody faulted.
+            result.module = best["module"] or first_module
+            result.reason = "testbench_inconclusive"
+            return result
+
+        if sim.kind == "compile_error" and sim.blame == "testbench":
+            # Nothing has observed the design yet, so no edit is justified. Give
+            # the testbench one simpler rewrite, then deliver what we have.
+            if tb_retries < 1 and budget.remaining() > 90:
+                testbench, seconds = planner.rewrite_testbench(
+                    client, task.prompt, module, sim.log, top=top,
+                    timeout=budget.slice(0.4, 120.0))
+                tb_retries += 1
+                task.record("testbench_retry", seconds, bool(testbench),
+                            "compile error was in tb.sv")
+                if testbench:
+                    continue
+            result.module = best["module"] or first_module
+            result.reason = "testbench_compile_error"
             return result
 
         if sim.kind == "compile_error":
             diagnosis = f"stage={sim.kind}\n" + sim.log[-2000:]
-        elif sim.kind in {"sim_error", "timeout"}:
-            # The testbench ran but printed neither a mismatch nor a pass. That
-            # is a broken test, not an observation about the design: repairing
-            # the module on it would be editing something nobody faulted.
-            result.reason = "testbench_inconclusive"
-            return result
+            penalty = 10 ** 6
         else:
             first = sim.mismatches[0]
             diagnosis = (f"testbench mismatch at t={first.get('time')} on "
                          f"{first.get('signal')}: expected {first.get('expected')}, "
                          f"got {first.get('actual')}")
+            penalty = len(sim.mismatches)
+        best = better(best, {"module": module, "penalty": penalty})
         if round_index >= max_debug or budget.remaining() < 90:
+            result.module = best["module"]
             result.reason = sim.kind
             return result
 
@@ -126,9 +171,10 @@ def solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         repaired = extract_module(answer.text, top)
         task.record(f"repair_{round_index}", answer.seconds, bool(repaired), answer.error)
         if not repaired or repaired.strip() == module.strip():
+            result.module = best["module"]
             result.reason = "repair_declined"
             return result
         module = repaired
-        result.module = module
+    result.module = best["module"]
     result.reason = diagnosis or "not_passed"
     return result
