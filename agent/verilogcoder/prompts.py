@@ -71,8 +71,11 @@ TESTBENCH = """Write a self-checking SystemVerilog testbench for the module belo
 
 [Rules]
 - Module name must be `tb`. Instantiate `{top}` and drive every input.
-- Compute the expected output yourself from the problem statement. Do not read any file.
-- Cover the reset behaviour, every state/row of the problem, and boundary values of each width.
+- Assert ONLY what the problem states explicitly: a truth table, a waveform, a state
+  diagram, a worked example, a reset value. Do not invent expected values for cases
+  the problem leaves open - an oracle guessed from your own reading proves nothing.
+- If the problem states nothing concrete, just drive the inputs and assert that no
+  output is X.
 - When a comparison fails, print exactly one line and stop:
   `MISMATCH t=<time> signal=<name> expected=<value> actual=<value>`
 - When everything matches, print exactly: `TEST PASSED`

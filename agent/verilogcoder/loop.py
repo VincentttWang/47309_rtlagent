@@ -12,7 +12,7 @@ from pathlib import Path
 
 from verilogcoder import entities as entity_stage
 from verilogcoder import (extract, fsm, interface, kmap, planner, prompts, retrieval,
-                          simulate, tablebench, waveform)
+                          simulate, structbench, tablebench, waveform)
 from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
 from verilogcoder.task import Budget, TaskState, env_flag, env_int, extract_module
@@ -263,6 +263,9 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                     top=top, timeout=budget.slice(0.3, 150.0))
                 task.record("testbench_retry", seconds, bool(testbench), "empty bench")
             bench_source = "model"
+    if not testbench and ports:
+        testbench, bench_source = structbench.build(ports, top), "struct"
+        task.record("testbench_struct", 0.0, bool(testbench), "no model testbench")
     if not testbench:
         result.reason = "no_testbench"
         return result
@@ -275,6 +278,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     # things worse.
     best = {"module": first_module, "penalty": None}
     tb_retries = 0
+    struct_used = False
 
     for round_index in range(max_debug + 1):
         if budget.remaining() < 40:
@@ -322,6 +326,14 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                             "compile error was in tb.sv")
                 if testbench:
                     continue
+            # Two model benches have failed to compile. Fall back to the bench we
+            # can write ourselves: it only asserts "no output is X", which is
+            # little, but it is true and it runs.
+            structural = structbench.build(ports, top) if ports and not struct_used else ""
+            if structural:
+                testbench, bench_source, struct_used = structural, "struct", True
+                task.record("testbench_struct", 0.0, True, "compiler kept failing")
+                continue
             result.module = best["module"] or first_module
             result.reason = "testbench_compile_error"
             return result

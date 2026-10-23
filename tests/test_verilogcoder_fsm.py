@@ -227,3 +227,18 @@ def test_a_claim_is_only_acted_on_when_it_reproduces():
 def test_evaluate_reads_state_bits_and_inputs():
     assert fsm.evaluate("state[0] & ~w", 1, {"w": 0}, 8) == 1
     assert fsm.evaluate("state[0] & ~w", 1, {"w": 1}, 8) == 0
+
+
+def test_the_structural_bench_only_checks_for_x():
+    from verilogcoder import structbench
+
+    comb = structbench.build((interface.Port("input", "a", 1),
+                              interface.Port("input", "b", 1),
+                              interface.Port("output", "out", 1)))
+    assert comb.count("=== 1'bx") == 4          # one per input combination
+    assert "TEST PASSED" in comb
+
+    seq = structbench.build(PORTS)
+    assert "always #5 clk = ~clk;" in seq
+    assert "reset = 1;" in seq and "reset = 0;" in seq
+    assert seq.count("=== 1'bx") == 16
