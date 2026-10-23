@@ -2,7 +2,7 @@
 
 - 日期：2026-10-23
 - 对象：第一次接手本项目的开发者
-- 分支：`refactor/verilogcoder`，HEAD = `8671433`
+- 分支：`refactor/verilogcoder`，HEAD = `4775c02`
 
 ---
 
@@ -15,7 +15,7 @@
 | 项 | 状态 |
 | --- | --- |
 | 分支 | `refactor/verilogcoder`（本地） |
-| HEAD | `8671433` fix(verilogcoder): 编译错误按文件归因 |
+| HEAD | `4775c02` feat(verilogcoder): 端口契约、表驱动 oracle、L1 兜底 |
 | 工作区 | 干净，只剩一个未跟踪文件 `tools/amd_cloud_autolaunch/amd_blank_notebook_autolaunch.user.js`（AMD 云端抢 GPU 的浏览器脚本，与 agent 代码无关） |
 | 云端 worktree | `/workspace/vc`（SSH 别名 `amd-fpga-cloud`） |
 | 对照分支 | `main`（f7eff8f，旧规则层架构，0.8676）；`WYH`（另一条旧分支，有独立交接文档但架构已废弃） |
@@ -59,7 +59,10 @@
 | `planner.py` | `make_plan` / `write_module` / `write_testbench` / `rewrite_testbench` |
 | `entities.py` / `retrieval.py` / `icl.py` | 实体抽取、TCRG 建图检索、ICL 示例（移植自 VerilogCoder，Apache-2.0） |
 | `graph.py` / `waveform.py` | pyslang 信号依赖图（k 跳回溯）、VCD 解析生成修复证据 |
-| `simulate.py` | xvlog/xelab/xsim 编排、`blame()` 编译错误归因、sim.log 落盘 |
+| `simulate.py` | xvlog/xelab/xsim 编排、`blame()` 编译错误归因、`elaborate()` 单跑设计、sim.log 落盘 |
+| `interface.py` | 从题面读端口契约、把接口写进 prompt、交付前核对、生成 L1 兜底模块 |
+| `tables.py` | 题干里的真值表/卡诺图解析（自 main 移植，只留组合表） |
+| `tablebench.py` | 用题面的表生成逐行比对的 tb，替掉模型自写 tb |
 
 已删除的东西（在 `6eb47ea` 的父提交里能翻到，但**不要去找、不要恢复**）：`agent/understand/`、`agent/agent/`、`agent/fpga_agent/` 大部分、50 个旧测试，合计约 48k 行规则层（正则读题、17 个家族测试台、契约注入）。新架构里题面只进 LLM，反馈只从 EDA 和波形来。
 
@@ -105,7 +108,7 @@ skipped 的那个是 pyslang 前端测试，装 `agent/frontend-requirements.txt
 | refactor/verilogcoder 上次全量 | 0.7352 | L3 99 / L1 38 / L0 8 |
 | baseline（无 agent） | 0.7669 | 145 题同题集 |
 
-注意：0.7352 这次跑分**启动时间很早**，不包含后来四个修复（`bc84a9a` tb 不当模块、`3cbd02e` 静默 tb、`92c2ac5` 实体+TCRG+ICL、`8671433` 编译错误归因）。这个分数只说明"五段闭环裸主干"的水平，是旧数。
+注意：0.7352 这次跑分**启动时间很早**，不包含之后的全部修复（`bc84a9a` tb 不当模块、`3cbd02e` 静默 tb、`92c2ac5` 实体+TCRG+ICL、`8671433` 编译错误归因、`4775c02` 端口契约+表 oracle+L1 兜底）。这个分数只说明"五段闭环裸主干"的水平，是旧数。
 
 逐题 trace 分析的结论：
 
@@ -121,12 +124,15 @@ skipped 的那个是 pyslang 前端测试，装 `agent/frontend-requirements.txt
 
 ## 7. 已知问题与下一步
 
-1. `8671433` 和 `92c2ac5` 都没经过全量验证。下一步：先本地 `pytest`，再云端跑全量对比 0.8676。**跑全量前先向项目负责人确认**（见第 8 节）。
-2. `blame()` 分不清文件时算 design，会误伤一小部分；误伤时 trace 里 `simulate_N` 的 detail 是 `compile_error/design`，可以查 `sim_N/sim.log` 核对。
-3. tb 只重写一次。二次编译失败即交付，对应 reason `testbench_compile_error`。
-4. `sim_error`/`timeout`（tb 跑完既没 MISMATCH 也没 PASSED）直接判 tb 不可信交付，reason `testbench_inconclusive`——这类题没有任何反馈，通过率纯靠第一版设计。
-5. `manifest.json` 仍是 `development_not_ready`，交付前要复核 pending_evidence 列表。
-6. 本地没有题库和 Vivado，所有真实验证只能上云。
+1. `8671433`、`92c2ac5`、`4775c02` 都没经过全量验证。下一步：先本地 `pytest`，再云端跑全量对比 0.8676。**跑全量前先向项目负责人确认**（见第 8 节）。
+2. 新增的两个机制都有开关，可按需 A/B：`VC_TABLE_ORACLE=0` 关表驱动 oracle，`VC_L1_FLOOR=0` 关 L1 兜底。
+3. `blame()` 分不清文件时算 design，会误伤一小部分；误伤时 trace 里 `simulate_N` 的 detail 是 `compile_error/design`，可以查 `sim_N/sim.log` 核对。
+4. tb 只重写一次。二次编译失败即交付，对应 reason `testbench_compile_error`。
+5. `sim_error`/`timeout`（tb 跑完既没 MISMATCH 也没 PASSED）直接判 tb 不可信交付，reason `testbench_inconclusive`——这类题没有任何反馈，通过率纯靠第一版设计。
+6. 向量卡诺图（`x[1]x[2]` 这类位标签）暂不支持表驱动判定，会退回模型 tb，因为 1 基/0 基映射无法确定。
+7. `manifest.json` 仍是 `development_not_ready`，交付前要复核 pending_evidence 列表。
+8. 本地没有题库和 Vivado，所有真实验证只能上云。
+9. 卡诺图最小化（`main:agent/understand/boolmin.py`）还没搬，用途是给修复提示整函数而不是一个反例，见 `docs/port_audit_20261023.md` 第 5 节。
 
 ## 8. 项目规则（负责人定的，必须遵守）
 
