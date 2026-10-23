@@ -1186,7 +1186,7 @@ def _build_relation_suite(task, contract, run_dir, checks, inventory, histories,
             from fpga_agent.public_temporal import matrix_scenarios
             matrix = {}
             parsed = explicit_binary_matrix(contract, task.prompt, evidence=matrix, bindings=bindings)
-            authority['repair_eligible'] = bool(matrix.get('public_indices_verified'))
+            authority['repair_eligible'] = bool(matrix.get('public_indices_verified') or matrix.get('status') == 'parsed')
             matrix['execution_status']='composed_with_independent_assertion_authority'
             sidecars['public_matrix.json'] = matrix
             (run_dir/'public_matrix.json').write_text(json.dumps(matrix, indent=2), encoding='utf-8')

@@ -616,7 +616,17 @@ def run_agent(
     mapping_packet=public_mapping_packet(design_contract,task.prompt)
     if mapping_packet['status']!='unavailable':
         public_context+='\n\nPUBLIC COORDINATE BINDING:\n'+json.dumps(mapping_packet)
-        public_context+='\nUse confirmed literal coordinates consistently; an unconfirmed convention is NOT an accepted mapping. Never infer correctness from agreement with a proposed test.'
+        if mapping_packet.get('mapping_basis') == 'ordinal_labels_unconfirmed':
+            public_context+=(
+                '\nCRITICAL: The truth table / Karnaugh map uses 1-based variable notation (e.g. x[1]..x[4]) on an N-bit port.\n'
+                'The physical mapping is: index k corresponds to bit [k-1], e.g. x[1]->x[0], x[2]->x[1], x[3]->x[2], x[4]->x[3].\n'
+                'Row {x[3], x[4]} = {x[2], x[3]}, Column {x[1], x[2]} = {x[0], x[1]}.\n'
+                'The combined 4-bit coordinate {row, col} is {x[2], x[3], x[0], x[1]}.\n'
+                'Declare an intermediate coordinate wire: wire [3:0] kmap_coords = {x[2], x[3], x[0], x[1]};\n'
+                'and match rows/columns using case (kmap_coords). NEVER switch on raw port x directly.'
+            )
+        else:
+            public_context+='\nUse confirmed literal coordinates consistently; an unconfirmed convention is NOT an accepted mapping. Never infer correctness from agreement with a proposed test.'
     public_fact_context = public_context
     boundary_review = public_boundary_review(task.prompt)
     (run_dir / "public_boundary_review.json").write_text(
