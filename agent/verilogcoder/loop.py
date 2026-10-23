@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from verilogcoder import entities as entity_stage
-from verilogcoder import interface, planner, prompts, retrieval, simulate, tablebench, waveform
+from verilogcoder import (extract, interface, kmap, planner, prompts, retrieval,
+                          simulate, tablebench, waveform)
 from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
 from verilogcoder.task import Budget, TaskState, env_flag, env_int, extract_module
@@ -127,16 +128,35 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                 any(retrieved.values()),
                 f"{sum(1 for text in retrieved.values() if text)}/{len(plan)} subtasks with context")
 
-    started = time.monotonic()
-    module, steps = planner.write_module(
-        client, spec, plan, top=top, retrieved=retrieved, budget=budget,
-        examples=ICL_EXAMPLES, timeout_each=budget.slice(0.35, 240.0))
-    chars = [step["chars"] for step in steps]
-    errors = [step["error"] for step in steps if step.get("error")]
-    detail = f"{len(steps)} subtasks, chars={chars}"
-    if errors:
-        detail += f", errors={errors[:2]}"
-    task.record("complete", time.monotonic() - started, bool(module), detail)
+    # A K-map is data, not code: transcribe it, check it, emit the minimised
+    # SOP. The model never writes RTL on this path, so a wrong map is the only
+    # way it can fail — and a wrong map is refused rather than used.
+    kmap_spec = None
+    if ports and env_flag("VC_TABLE_PATH") and "karnaugh" in task.prompt.lower():
+        started = time.monotonic()
+        kmap_spec, note = extract.kmap(client, spec, ports,
+                                       timeout=budget.slice(0.35, 180.0))
+        task.record("kmap_spec", time.monotonic() - started, bool(kmap_spec), note)
+
+    module = ""
+    steps: list[dict] = []
+    if kmap_spec:
+        module = kmap.module(kmap_spec, ports, top)
+        task.record("kmap_synth", 0.0, bool(module), kmap_spec.summary())
+        if not module:
+            kmap_spec = None          # synthesis refused, fall through to the model
+
+    if not module:
+        started = time.monotonic()
+        module, steps = planner.write_module(
+            client, spec, plan, top=top, retrieved=retrieved, budget=budget,
+            examples=ICL_EXAMPLES, timeout_each=budget.slice(0.35, 240.0))
+        chars = [step["chars"] for step in steps]
+        errors = [step["error"] for step in steps if step.get("error")]
+        detail = f"{len(steps)} subtasks, chars={chars}"
+        if errors:
+            detail += f", errors={errors[:2]}"
+        task.record("complete", time.monotonic() - started, bool(module), detail)
     if not module:
         result.reason = "no_module"
         return result
@@ -147,17 +167,22 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         return result
 
     # A table in the problem is a better oracle than anything the model can
-    # write, and it is free. Use it when it is unambiguous; otherwise ask.
-    bench = tablebench.build(task.prompt, ports, top=top) if ports else None
-    if bench:
-        testbench, bench_source = bench.text, "table"
-        task.record("testbench_table", 0.0, True, bench.detail)
+    # write, and it is free. When the map was checked, its bench is used
+    # directly: module and bench then share one source of truth.
+    if kmap_spec:
+        testbench, bench_source = tablebench.from_kmap(kmap_spec, ports, top=top), "kmap_spec"
+        task.record("testbench_table", 0.0, bool(testbench), kmap_spec.summary())
     else:
-        started = time.monotonic()
-        testbench, seconds = planner.write_testbench(
-            client, spec, module, top=top, timeout=budget.slice(0.35, 200.0))
-        task.record("testbench", seconds, bool(testbench), f"{len(testbench)} chars")
-        bench_source = "model"
+        bench = tablebench.build(task.prompt, ports, top=top) if ports else None
+        if bench:
+            testbench, bench_source = bench.text, "table"
+            task.record("testbench_table", 0.0, True, bench.detail)
+        else:
+            started = time.monotonic()
+            testbench, seconds = planner.write_testbench(
+                client, spec, module, top=top, timeout=budget.slice(0.35, 200.0))
+            task.record("testbench", seconds, bool(testbench), f"{len(testbench)} chars")
+            bench_source = "model"
     if not testbench:
         result.reason = "no_testbench"
         return result
@@ -200,7 +225,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         ports_match = interface.matches(module, ports, top) if ports else None
 
         if sim.kind == "compile_error" and sim.blame == "testbench" and ports_match is not False:
-            if bench_source == "table":
+            if bench_source in {"table", "kmap_spec"}:
                 # The bench was generated from the same port list it failed
                 # against, so the fault is in the generator, not the design.
                 result.module = best["module"] or first_module

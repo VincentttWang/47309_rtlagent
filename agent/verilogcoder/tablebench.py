@@ -169,3 +169,49 @@ def _render(rows: list[tuple[str, int]],
     lines.append("  end")
     lines.append("endmodule")
     return "\n".join(lines) + "\n"
+
+
+def from_kmap(spec, ports: tuple[interface.Port, ...], *, top: str = "TopModule") -> str:
+    """A bench built from a checked K-map: one stimulus per cell.
+
+    The module and this bench come from the same map, so a mismatch here means
+    the synthesis is wrong, not the design. The grader's own bench is still the
+    only authority on whether the map was read correctly.
+    """
+    from verilogcoder import kmap as kmap_model
+    cases = kmap_model.cases(spec, ports)
+    inputs = [port for port in ports if port.direction == "input"]
+    outputs = [port for port in ports
+               if port.direction == "output" and port.name == spec.output]
+    return render_cases(cases, inputs, outputs, top)
+
+
+def render_cases(cases: list[tuple[dict[str, int], int]],
+                 inputs: list[interface.Port],
+                 outputs: list[interface.Port],
+                 top: str = "TopModule") -> str:
+    """Drive whole signals per case: ``x = 4'd3; #1; if (out !== ...)``."""
+    lines = ["`timescale 1ps/1ps", "module tb();"]
+    for port in inputs + outputs:
+        lines.append(_decl(port.name, port.width))
+    lines.append("  integer errors;")
+    connections = [f".{port.name}({port.name})" for port in inputs + outputs]
+    lines.append(f"  {top} dut (" + ", ".join(connections) + ");")
+    lines.append("  initial begin")
+    lines.append("    errors = 0;")
+    for values, expected in cases:
+        assignments = " ".join(
+            f"{port.name} = {port.width}'d{values.get(port.name, 0)};" for port in inputs)
+        lines.append("    " + assignments)
+        lines.append("    #1;")
+        for port in outputs:
+            lines.append(f"    if ({port.name} !== {port.width}'d{expected}) begin")
+            lines.append(f'      $display("MISMATCH t=%0t signal={port.name} '
+                         f'expected=%0d actual=%0d", $time, {port.width}\'d{expected}, {port.name});')
+            lines.append("      errors = errors + 1;")
+            lines.append("    end")
+    lines.append('    if (errors == 0) $display("TEST PASSED");')
+    lines.append("    $finish;")
+    lines.append("  end")
+    lines.append("endmodule")
+    return "\n".join(lines) + "\n"
