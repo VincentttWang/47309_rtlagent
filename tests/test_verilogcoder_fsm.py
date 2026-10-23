@@ -66,9 +66,12 @@ def test_a_missing_edge_is_refused():
                                 for item in problems)
 
 
-def test_an_unstated_reset_style_is_refused():
-    spec, problems = fsm.parse(machine(reset_style="unknown"), PORTS, PROMPT)
-    assert spec is None and any("reset_style" in item for item in problems)
+def test_an_unstated_reset_style_defaults_to_synchronous():
+    spec, problems = fsm.parse(machine(reset_style="unknown", reset_level="unknown",
+                                       reset_state="unknown"), PORTS, PROMPT)
+    assert problems == [] and spec is not None
+    assert (spec.reset_style, spec.reset_level, spec.reset_state) == ("sync", "high", "A")
+    assert "synchronous reset" in spec.assumed and "reset state" in spec.assumed
 
 
 def test_a_mealy_machine_is_refused():
@@ -114,7 +117,7 @@ def test_the_loop_takes_the_state_machine_path(monkeypatch, tmp_path):
     spec, _ = fsm.parse(machine(), PORTS, PROMPT)
     monkeypatch.setattr(extract, "fsm", lambda *a, **k: (spec, "2 states"))
     from verilogcoder.client import Answer
-    monkeypatch.setattr(extract, "verify", lambda *a, **k: (True, "agrees", 1.0))
+    monkeypatch.setattr(extract, "verify", lambda *a, **k: (True, "agrees", None, 1.0))
     monkeypatch.setattr(extract, "handoff", lambda *a, **k: Answer(text="", ok=False))
     monkeypatch.setattr(planner, "make_plan", lambda *a, **k: ([], 0.0, "0 subtasks"))
     monkeypatch.setattr(entity_stage, "extract", lambda *a, **k: (
@@ -208,3 +211,19 @@ def test_notes_carry_the_reset_and_the_encoding():
     spec, _ = fsm.parse(machine(), PORTS, PROMPT)
     text = fsm.notes(spec, PORTS)
     assert "A=0" in text and "synchronous" in text and "active-high" in text
+
+
+def test_a_claim_is_only_acted_on_when_it_reproduces():
+    from verilogcoder import loop
+
+    spec, _ = fsm.parse(machine(), PORTS, PROMPT)
+    equations = fsm.equations(spec, PORTS)       # next[0] = w, z = state[0]
+    faithful = {"signal": "z", "state": "B", "inputs": {}, "got": 1}
+    invented = {"signal": "z", "state": "B", "inputs": {}, "got": 0}
+    assert loop._reproduces(faithful, equations, spec) is True
+    assert loop._reproduces(invented, equations, spec) is False
+
+
+def test_evaluate_reads_state_bits_and_inputs():
+    assert fsm.evaluate("state[0] & ~w", 1, {"w": 0}, 8) == 1
+    assert fsm.evaluate("state[0] & ~w", 1, {"w": 1}, 8) == 0

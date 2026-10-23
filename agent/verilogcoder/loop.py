@@ -29,6 +29,24 @@ class Result:
     stages: list[dict] = field(default_factory=list)
 
 
+def _reproduces(counter, equations: dict[str, str], machine) -> bool:
+    """Does the claimed counterexample actually come out of our equation?"""
+    if not isinstance(counter, dict):
+        return False
+    signal = str(counter.get("signal") or "").strip()
+    if signal not in equations:
+        return False
+    code = fsm.code_of(machine, str(counter.get("state") or ""))
+    if code is None:
+        return False
+    try:
+        claimed = int(counter.get("got"))
+    except (TypeError, ValueError):
+        return False
+    inputs = counter.get("inputs") if isinstance(counter.get("inputs"), dict) else {}
+    return fsm.evaluate(equations[signal], code, inputs, 8) == claimed
+
+
 def _fsm_hint(prompt: str) -> bool:
     """Cheap gate for the state-machine path; the transcription still decides."""
     text = (prompt or "").lower()
@@ -168,11 +186,24 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         table_eq = fsm.equations(fsm_spec, ports)
         task.record("fsm_equations", 0.0, bool(table_eq), ", ".join(table_eq)[:120])
         if table_eq:
-            agree, why, seconds = extract.verify(client, spec, table_eq,
-                                                 timeout=budget.slice(0.2, 90.0))
+            agree, why, counter, seconds = extract.verify(client, spec, table_eq,
+                                                          timeout=budget.slice(0.2, 90.0))
             task.record("expr_check", seconds, agree, why)
             if not agree:
-                fsm_spec = None      # the table disagrees with the diagram
+                # A complaint only counts if its counterexample really comes out
+                # of our equation. Otherwise the reader misread the expression,
+                # and re-reading the table would throw away a good derivation.
+                if _reproduces(counter, table_eq, fsm_spec):
+                    second, note = extract.fsm(client, spec, ports,
+                                               timeout=budget.slice(0.4, 150.0), retries=1)
+                    if second:
+                        second_eq = fsm.equations(second, ports)
+                        if second_eq and second_eq != table_eq:
+                            fsm_spec, table_eq = second, second_eq
+                            task.record("fsm_reread", 0.0, True, note)
+                else:
+                    task.record("expr_check_dismissed", 0.0, True,
+                                "counterexample does not come out of the equation")
         if fsm_spec and table_eq and env_flag("VC_EXPR_HANDOFF"):
             answer = extract.handoff(client, spec, table_eq, ports, top,
                                      notes=fsm.notes(fsm_spec, ports),

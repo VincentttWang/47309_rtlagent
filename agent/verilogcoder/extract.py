@@ -156,8 +156,12 @@ output should match.
 [Expressions]
 {equations}
 
-Answer with one JSON object and nothing else:
-{{"agree": true or false, "why": "<one sentence naming the first mismatch, if any>"}}
+Answer with one JSON object and nothing else.
+If they agree: {{"agree": true}}
+If one is wrong, name a single point where it is wrong so the claim can be checked:
+{{"agree": false, "signal": "<which expression>", "state": "<state name>",
+  "inputs": {{"<input>": 0}}, "expected": <what the diagram requires>,
+  "got": <what the expression above gives>, "why": "<one sentence>"}}
 """
 
 RETRY = """The transcription you gave does not pass the checks:
@@ -297,12 +301,14 @@ def handoff(client, spec: str, equations: dict[str, str],
 
 
 def verify(client, spec: str, equations: dict[str, str], *,
-           timeout: float | None = None) -> tuple[bool, str, float]:
+           timeout: float | None = None) -> tuple[bool, str, dict | None, float]:
     """Ask the model whether the equations match the diagram.
 
     A one-line expression such as ``z = 1'b0`` next to a diagram that marks two
     states with a 1 is a discrepancy a reader can spot; the same error buried in
-    a twelve-row table is not. This is the cheap independent look at the table.
+    a twelve-row table is not. A complaint is only useful if it names a point,
+    so the reply must carry a counterexample — the caller checks it against the
+    equation before acting on it.
     """
     body = "\n".join(f"  {name} = {expression};" for name, expression in equations.items())
     answer = client.ask(VERIFY.format(spec=spec, equations=body), max_tokens=1024,
@@ -310,5 +316,6 @@ def verify(client, spec: str, equations: dict[str, str], *,
     payload = json_object(answer.text) or {}
     agree = payload.get("agree")
     if not isinstance(agree, bool):
-        return True, "no verdict in the reply", answer.seconds
-    return agree, str(payload.get("why") or "").strip()[:160], answer.seconds
+        return True, "no verdict in the reply", None, answer.seconds
+    counter = payload if agree is False else None
+    return agree, str(payload.get("why") or "").strip()[:160], counter, answer.seconds

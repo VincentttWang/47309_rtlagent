@@ -146,6 +146,7 @@ class Fsm:
     state_input: str = ""                  # set for the "next-state logic" shape
     state_codes: dict[str, int] = field(default_factory=dict)
     output_bits: dict[str, int] = field(default_factory=dict)
+    assumed: tuple[str, ...] = ()          # what was defaulted rather than read
     _clock: str = ""
     _reset: str = ""
 
@@ -162,11 +163,12 @@ class Fsm:
         return bool(self.state_input)
 
     def summary(self) -> str:
+        tail = f" (assumed: {', '.join(self.assumed)})" if self.assumed else ""
         if self.logic:
             return (f"{len(self.states)} states, {len(self.transitions)} edges, "
-                    f"next-state logic on {self.state_input}")
+                    f"next-state logic on {self.state_input}{tail}")
         return (f"{len(self.states)} states, {len(self.transitions)} edges, "
-                f"{'sync' if self.reset_style == 'sync' else 'async'} reset")
+                f"{'sync' if self.reset_style == 'sync' else 'async'} reset{tail}")
 
 
 def quote_has_table(quote: str) -> bool:
@@ -234,6 +236,7 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
 
     codes: dict[str, int] = {}
     bits: dict[str, int] = {}
+    assumed: list[str] = []
     if state_input:
         # The "next-state logic" shape: the state is an input, nothing is clocked.
         if state_input not in by_name:
@@ -262,11 +265,20 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
             problems.append(f"output_bits must be below {width}")
     else:
         if reset_state not in states:
-            problems.append(f"reset_state {reset_state!r} is not one of the states")
+            if not reset_state or reset_state.lower() in {"unknown", "n/a", "none", "?"}:
+                # A reset lands where the diagram starts; that is the entry state.
+                reset_state = states[0] if states else ""
+                assumed.append("reset state")
+            else:
+                problems.append(f"reset_state {reset_state!r} is not one of the states")
         if style not in {"sync", "async"}:
-            problems.append("reset_style is not stated in the problem (sync/async)")
+            # Not stated: use the dataset's usual convention rather than refuse.
+            style = "sync"
+            assumed.append("synchronous reset")
         if level not in {"high", "low"}:
-            problems.append("reset_level is not stated in the problem (high/low)")
+            body = str(payload.get("reset_port") or "").strip().lower()
+            level = "low" if body.endswith("n") or "_n" in body else "high"
+            assumed.append(f"{level}-level reset")
         if payload.get("moore") is not True:
             problems.append("only Moore machines are supported")
         if not clock or clock not in by_name:
@@ -329,7 +341,7 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
     machine = Fsm(states=states, reset_state=reset_state, reset_style=style,
                   reset_level=level, inputs=names, transitions=transitions,
                   outputs=outputs, quote=quote, state_input=state_input,
-                  state_codes=codes, output_bits=bits)
+                  state_codes=codes, output_bits=bits, assumed=tuple(assumed))
     machine._clock, machine._reset = clock, reset
     return machine, []
 
@@ -531,6 +543,22 @@ def machine_equations(machine: Fsm, ports: tuple[interface.Port, ...]) -> dict[s
 
 def equations(machine: Fsm, ports: tuple[interface.Port, ...]) -> dict[str, str]:
     return logic_equations(machine, ports) if machine.logic else machine_equations(machine, ports)
+
+
+def evaluate(expression: str, state_code: int, inputs: dict[str, int],
+             width: int) -> int:
+    """Value of one equation at one point of the table. -1 when it cannot be read."""
+    bits = [(state_code >> bit) & 1 for bit in range(max(width, 8))]
+    env = {"state": bits, **{name: int(value) for name, value in inputs.items()}}
+    text = expression.replace("1'b0", "0").replace("1'b1", "1")
+    try:
+        return int(eval(text, {"__builtins__": {}}, env)) & 1
+    except Exception:
+        return -1
+
+
+def code_of(machine: Fsm, state: str) -> int | None:
+    return _codes(machine).get(str(state).strip())
 
 
 def notes(machine: Fsm, ports: tuple[interface.Port, ...]) -> str:
