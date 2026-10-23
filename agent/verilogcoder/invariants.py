@@ -225,10 +225,17 @@ def build(invariants: Invariants, ports: tuple[interface.Port, ...],
         lines.append(f"      {port.name} = k[{cursor} +: {port.width}];")
     lines.append("      #1;")
     for rule in invariants.rules:
+        tag = re.sub(r"[^\w]", "_", rule.id)[:20]
         lines.append(f"      if (!({rule.text})) begin")
-        lines.append(f'        $display("MISMATCH t=%0t rule={rule.id} invariant=%s", $time, '
-                     f'"{rule.detail[:60].replace(chr(34), chr(39))}");')
-        lines.append(f'        $display("  quote: {rule.quote[:80].replace(chr(34), chr(39))}");')
+        # The mismatch line has to carry the fields the simulator looks for,
+        # otherwise a violated assertion is reported as a simulation error
+        # and the repair stage never sees it.
+        lines.append(f'        $display("MISMATCH t=%0t signal={tag} expected=holds '
+                     f'actual=violated", $time);')
+        lines.append(f'        $display("  invariant: '
+                     f'{rule.detail[:60].replace(chr(34), chr(39))}");')
+        lines.append(f'        $display("  quote: '
+                     f'{rule.quote[:80].replace(chr(34), chr(39))}");')
         lines.append("        errors = errors + 1;")
         lines.append("      end")
     lines.append("    end")
