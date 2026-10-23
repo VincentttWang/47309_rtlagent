@@ -36,6 +36,7 @@ not a proposed implementation. Do not invent clocks, resets or initialization.
 Python port facts identify the interface; Python classification is only a hint
 and may be corrected when your interpretation is supported by the public text.
 Quotes establish provenance, not proof that your interpretation is correct.
+When specification states 'set/reset to 1' for a multi-bit vector, this specifies integer value 1 (LSB=1, other bits=0), not all-ones.
 Also return optional "requirements": up to eight short entries
 {"kind":"state_update|hold|reset|output_relation|priority|boundary|handshake",
 "outputs":["affected public output"], "timing":"combinational|clocked|asynchronous|uncertain",

@@ -312,6 +312,9 @@ def render_spec_markdown(context: ToolContext) -> str:
         "- 组合逻辑优先用 `assign` 直接写出布尔表达式——上面的每一条条件本身就是表达式；"
     )
     lines.append(
+        "- 若条件包含位拼接（如 `{x[2],x[3],x[0],x[1]}`），必须**严格保留该位拼接表达式**（可声明中间 wire/logic），严禁将其随意简写或替换为整端口向量，否则排列错位将直接导致逻辑错误；"
+    )
+    lines.append(
         "- 若改用 `always` 块，被它驱动的**输出端口必须声明为 `output logic`**"
         "（SystemVerilog）或 `output reg`（Verilog-2001），否则无法通过编译；"
     )

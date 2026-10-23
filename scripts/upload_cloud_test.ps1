@@ -1,5 +1,5 @@
 param(
-    [string]$HostAlias = "amd-fpga-cloud",
+    [string]$HostAlias = "amd-cloud",
     [string]$ReleaseName = "gptoss_20261016_164859_a8636bbc",
     [string]$Tasks = "31,35,37,38,40"
 )
@@ -17,7 +17,7 @@ $remoteCode = "/workspace/WYH_FPGA_SocChina/$ReleaseName"
 $guardSource = Get-Content -Raw (Join-Path $PSScriptRoot 'check_cloud_target_idle.py')
 $guardSource | & ssh.exe $HostAlias python3 - $remoteCode
 if ($LASTEXITCODE -ne 0) { throw "Active-job check failed; no files uploaded or overwritten." }
-& py -3.11 (Join-Path $PSScriptRoot 'package_cloud_test.py') --out $archive
+& python (Join-Path $PSScriptRoot 'package_cloud_test.py') --out $archive
 if ($LASTEXITCODE -ne 0) { throw "Packaging failed; no upload attempted." }
 & scp.exe $archive "${HostAlias}:$remoteArchive"
 if ($LASTEXITCODE -ne 0) { throw "Upload failed; no remote code extraction attempted." }

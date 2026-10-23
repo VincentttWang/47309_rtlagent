@@ -53,6 +53,16 @@ Use the derived behavioral checks as mandatory pre-code sanity obligations.
 For index mappings, verify both destination endpoints; for sequential logic,
 verify old-state semantics and control priority; for arithmetic, verify widths
 and signedness. Do not mistake textual concatenation order for bit mapping.
+For bit slicing or concatenated guards (such as {x[2],x[3],x[0],x[1]} == 4'b...),
+preserve the exact concatenated bit sequence or assign it to an intermediate wire;
+NEVER replace a permuted slice concatenation with the raw vector port name directly.
+When the specification states 'set/reset to 1' for a multi-bit vector (e.g. 16-bit or 32-bit),
+it means the numeric integer 1 (e.g. 16'd1 or 32'd1, where only LSB=1 and other bits=0);
+NEVER fill all bits with 1 (such as 16'hFFFF or 32'hFFFFFFFF) unless explicitly described as all-ones.
+For edge detection / sticky event capture circuits with reset: reset clears ONLY the output capture
+register (e.g. out <= 0); intermediate input history/delay registers (e.g. prev_in <= in or d_last <= in)
+must sample the input unconditionally on every clock cycle and must NOT be cleared in the if(reset) branch,
+otherwise transitions during or immediately after reset will be lost.
 Return one complete implementation with no testbench, reference module, Markdown, or explanation.
 Prefer simple, standard constructs supported by Vivado.
 """ + IMPLEMENTATION_COMPLETENESS

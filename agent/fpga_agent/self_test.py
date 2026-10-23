@@ -75,6 +75,8 @@ then check outputs after nonblocking assignments settle. Never drive and check a
 same active-edge time slot. If the public specification requires a registered output, also change inputs
 between clock edges and verify that the output does not change until the next sampling edge.
 On the first failure print a line beginning SELFTEST_FAIL with useful public input/expected/actual values, then finish.
+When verifying reset of a multi-bit vector specified as 'set/reset to 1', expect integer value 1 (e.g. 16'd1 or 32'd1), NEVER all-ones (65535 or ~0) unless the text explicitly states 'all ones'.
+For edge capture circuits, test transitions immediately after reset deassertion to ensure input history is preserved.
 Print SELFTEST_PASS only after every check succeeds. Return only SystemVerilog code, without Markdown or explanation.
 """
 

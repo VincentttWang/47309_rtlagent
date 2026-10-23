@@ -1,0 +1,314 @@
+[
+  {
+    "task_id": "Prob022_bmt_case_0036_register_progression",
+    "level": 0,
+    "mismatches": null,
+    "stages": {
+      "compile": false,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob034_bmt_case_0042_operator_substitution",
+    "level": 1,
+    "mismatches": 94,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule(\n    input  logic a,\n    input  logic b,\n    input  logic c,\n    input  logic d,\n    input  logic e,\n    output logic [24:0] out\n);\n    // 5-bit vector of inputs\n    logic [4:0] vec;\n    assign vec = {a, b, c, d, e};\n\n    // 25-bit repeated vector\n    logic [24:0] rep_vec;\n    assign rep_vec = {vec, vec, vec, vec, vec};\n\n    // Complemented groups of five repeated copies of each input\n    logic [24:0] comp_a, comp_b, comp_c, comp_d, comp_e;\n    assign comp_a = {5{~a}};\n    assign comp_b = {5{~b}};",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob052_bmt_case_0059_branch_selection",
+    "level": 1,
+    "mismatches": 90,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule(\n    input  logic clk,\n    input  logic resetn,\n    input  logic in,\n    output logic out\n);\n    logic [3:0] sr;\n\n    always_ff @(posedge clk) begin\n        if (!resetn) begin\n            sr <= 4'b0;\n        end else begin\n            sr <= {sr[2:0], in};\n        end\n    end\n\n    assign out = sr[3];\nendmodule",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob062_bmt_case_0065_branch_selection",
+    "level": 1,
+    "mismatches": 2,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule(\n    input  logic        clk,\n    input  logic        reset,\n    input  logic [31:0] in,\n    output logic [31:0] out\n);\n    logic [31:0] prev_in;\n    logic [31:0] out_reg;\n\n    // Capture falling edges\n    always_ff @(posedge clk) begin\n        if (!reset) begin\n            out_reg <= 32'b0;\n        end else begin\n            out_reg <= out_reg | (~in & prev_in);\n        end\n        prev_in <= in;\n    end\n\n    assign out = out_reg;",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob081_bmt_case_0072_register_progression",
+    "level": 1,
+    "mismatches": 10,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule (\n    input  logic        clk,\n    input  logic        resetn,\n    input  logic [1:0]  byteena,\n    input  logic [15:0] d,\n    output logic [15:0] q\n);\n    always_ff @(posedge clk) begin\n        if (!resetn) begin\n            q <= 16'hFFFF;\n        end else begin\n            if (byteena[1]) q[15:8] <= d[15:8];\n            if (byteena[0]) q[7:0]  <= d[7:0];\n        end\n    end\nendmodule",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob105_bmt_case_0084_register_progression",
+    "level": 1,
+    "mismatches": 118,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule (\n    input  logic        clk,\n    input  logic        areset,\n    input  logic        load,\n    input  logic        ena,\n    input  logic [3:0]  data,\n    output logic [3:0]  q\n);\n    always_ff @(posedge clk or posedge areset) begin\n        if (areset) begin\n            q <= 4'b1111; // reset to all ones\n        end else if (load) begin\n            q <= data;\n        end else if (ena) begin\n            q <= {1'b0, q[3:1]}; // shift right\n        end\n        // else retain current value\n    end\nendmodule",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob106_bmt_case_0085_branch_selection",
+    "level": 1,
+    "mismatches": 24,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule(\n    input  logic clk,\n    input  logic reset,\n    output logic [4:0] q\n);\n    logic [4:0] next_q;\n\n    // Galois LFSR next state logic\n    assign next_q[0] = q[0] ^ q[4] ^ q[2]; // taps at positions 5 and 3\n    assign next_q[4] = q[3];\n    assign next_q[3] = q[2];\n    assign next_q[2] = q[1];\n    assign next_q[1] = q[0];\n\n    // Sequential logic with active-low synchronous reset\n    always_ff @(posedge clk) begin\n        if (!reset) begin\n            q <= 5'h1; // reset to 1\n        end else begin\n            q <= next_q;",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob107_bmt_case_0085_control_signal_behavior",
+    "level": 1,
+    "mismatches": 24,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule(\n    input  logic clk,\n    input  logic reset,\n    output logic [4:0] q\n);\n    // Galois LFSR with taps at positions 5 and 3 (bits 4 and 2)\n    always_ff @(posedge clk) begin\n        if (!reset) begin\n            q <= 5'b00001; // active low reset sets output to 1\n        end else begin\n            // If LSB is 1, toggle tapped bits\n            if (q[0]) begin\n                q[4] <= q[4] ^ 1'b1; // tap at position 5\n                q[2] <= q[2] ^ 1'b1; // tap at position 3\n            end\n            // Shift right\n            q[4:1] <= q[3:0];\n            q[0]   <= q[0];\n        end\n    end",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob108_bmt_case_0085_register_progression",
+    "level": 1,
+    "mismatches": 4276,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule(\n    input  logic clk,\n    input  logic reset,\n    output logic [4:0] q\n);\n    logic [4:0] next_q;\n\n    // Galois LFSR with taps at positions 5 and 3 (indices 4 and 2)\n    always_comb begin\n        // Feedback bit is the LSB of current state\n        logic feedback = q[0];\n\n        // Compute next state\n        next_q[4] = q[4] ^ feedback;   // tap at position 5\n        next_q[3] = q[3];              // no tap\n        next_q[2] = q[2] ^ feedback;   // tap at position 3\n        next_q[1] = q[1];              // no tap\n        next_q[0] = q[0];              // shift right\n    end\n",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob110_bmt_case_0087_branch_selection",
+    "level": 0,
+    "mismatches": null,
+    "stages": {
+      "compile": false,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob123_bmt_case_0094_branch_selection",
+    "level": 1,
+    "mismatches": 197,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule (\n    input  logic clk,\n    input  logic reset,   // active low synchronous reset\n    output logic shift_ena\n);\n    // 2-bit counter to count up to 4 cycles\n    logic [1:0] cnt;\n\n    // Synchronous active-low reset\n    always_ff @(posedge clk) begin\n        if (!reset) begin\n            cnt <= 2'd0;\n        end else begin\n            if (cnt < 2'd3) begin\n                cnt <= cnt + 2'd1;\n            end else begin\n                cnt <= cnt; // hold value after 4 cycles\n            end\n        end\n    end",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob136_bmt_case_0099_state_transition_behavior",
+    "level": 0,
+    "mismatches": null,
+    "stages": {
+      "compile": false,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob165_bmt_case_0113_branch_selection",
+    "level": 0,
+    "mismatches": null,
+    "stages": {
+      "compile": false,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob166_bmt_case_0113_control_signal_behavior",
+    "level": 0,
+    "mismatches": null,
+    "stages": {
+      "compile": false,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob197_bmt_case_0126_operator_substitution",
+    "level": 0,
+    "mismatches": null,
+    "stages": {
+      "compile": false,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule(\n    input  logic clk,\n    input  logic areset,\n    input  logic bump_left,\n    input  logic bump_right,\n    output logic walk_left,\n    output logic walk_right\n);\n    // State encoding\n    typedef enum logic [0:0] {\n        WALK_LEFT = 1'b0,\n        WALK_RIGHT = 1'b1\n    } state_t;\n\n    state_t state, next_state;\n\n    // State transition logic (Moore)\n    always_comb begin\n        // Default next state is current state\n        next_state = state;",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob201_bmt_case_0127_operator_substitution",
+    "level": 1,
+    "mismatches": 135,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule(\n    input  logic        clk,\n    input  logic        reset,\n    input  logic [7:0]  in,\n    output logic        done\n);\n    typedef enum logic [2:0] {\n        IDLE   = 3'b000,\n        BYTE1  = 3'b001,\n        BYTE2  = 3'b010,\n        BYTE3  = 3'b011,\n        DONE   = 3'b100\n    } state_t;\n\n    state_t state, next_state;\n    logic [1:0] byte_count;\n\n    // Sequential logic\n    always_ff @(posedge clk) begin\n        if (reset) begin",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob211_bmt_case_0132_register_progression",
+    "level": 1,
+    "mismatches": 218,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule(\n    input  logic clk,\n    input  logic reset,\n    input  logic s,\n    input  logic w,\n    output logic z\n);\n    // State encoding\n    typedef enum logic [1:0] {\n        STATE_A  = 2'b00,\n        STATE_B0 = 2'b01,\n        STATE_B1 = 2'b10,\n        STATE_B2 = 2'b11\n    } state_t;\n\n    state_t current_state, next_state;\n\n    // Shift register to hold last three w values\n    logic [2:0] w_shift;\n",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob243_bmt_case_0141_operator_substitution",
+    "level": 1,
+    "mismatches": 154,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule (\n    input  logic clk,\n    input  logic areset,\n    input  logic bump_left,\n    input  logic bump_right,\n    input  logic ground,\n    output logic walk_left,\n    output logic walk_right,\n    output logic aaah\n);\n\n    // State encoding\n    typedef enum logic [1:0] {\n        WALK_LEFT  = 2'b00,\n        WALK_RIGHT = 2'b01,\n        FALL_LEFT  = 2'b10,\n        FALL_RIGHT = 2'b11\n    } state_t;\n\n    state_t state, next_state;",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob244_bmt_case_0141_register_progression",
+    "level": 1,
+    "mismatches": 163,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule (\n    input  logic clk,\n    input  logic areset,\n    input  logic bump_left,\n    input  logic bump_right,\n    input  logic ground,\n    output logic walk_left,\n    output logic walk_right,\n    output logic aaah\n);\n\n    typedef enum logic [1:0] {\n        WALK_LEFT  = 2'b00,\n        WALK_RIGHT = 2'b01,\n        FALL       = 2'b10\n    } state_t;\n\n    state_t state, next_state;\n    state_t prev_dir;\n",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob253_bmt_case_0145_control_signal_behavior",
+    "level": 0,
+    "mismatches": null,
+    "stages": {
+      "compile": false,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule(\n    input  logic clk,\n    input  logic in,\n    input  logic reset,\n    output logic [7:0] out_byte,\n    output logic done\n);\n    typedef enum logic [2:0] {\n        IDLE,\n        START,\n        DATA0,\n        DATA1,\n        DATA2,\n        DATA3,\n        DATA4,\n        DATA5,\n        DATA6,\n        DATA7,\n        STOP\n    } state_t;",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob268_bmt_case_0149_state_transition_behavior",
+    "level": 0,
+    "mismatches": null,
+    "stages": {
+      "compile": false,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule(\n    input  logic d,\n    input  logic done_counting,\n    input  logic ack,\n    input  logic [9:0] state, // one-hot: S=0, S1=1, S11=2, S110=3, B0=4, B1=5, B2=6, B3=7, Count=8, Wait=9\n    output logic B3_next,\n    output logic S_next,\n    output logic S1_next,\n    output logic Count_next,\n    output logic Wait_next,\n    output logic done,\n    output logic counting,\n    output logic shift_ena\n);\n    // One-hot encoding constants\n    localparam logic [9:0] S     = 10'b0000000001;\n    localparam logic [9:0] S1    = 10'b0000000010;\n    localparam logic [9:0] S11   = 10'b0000000100;\n    localparam logic [9:0] S110  = 10'b0000001000;\n    localparam logic [9:0] B0    = 10'b0000010000;",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob276_bmt_case_0151_operator_substitution",
+    "level": 1,
+    "mismatches": 56,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule (\n    input  logic clk,\n    input  logic areset,\n    input  logic bump_left,\n    input  logic bump_right,\n    input  logic ground,\n    input  logic dig,\n    output logic walk_left,\n    output logic walk_right,\n    output logic aaah,\n    output logic digging\n);\n\n    // State encoding\n    typedef enum logic [1:0] {\n        WALK_LEFT = 2'b00,\n        WALK_RIGHT = 2'b01,\n        FALL = 2'b10,\n        DIG = 2'b11\n    } state_t;",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob277_bmt_case_0151_register_progression",
+    "level": 1,
+    "mismatches": 52,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule(\n    input  logic clk,\n    input  logic areset,\n    input  logic bump_left,\n    input  logic bump_right,\n    input  logic ground,\n    input  logic dig,\n    output logic walk_left,\n    output logic walk_right,\n    output logic aaah,\n    output logic digging\n);\n\n    typedef enum logic [1:0] {\n        WALK_LEFT = 2'b00,\n        WALK_RIGHT = 2'b01,\n        FALL = 2'b10,\n        DIG = 2'b11\n    } state_t;\n",
+    "error_snippet": "",
+    "reading_reason": ""
+  },
+  {
+    "task_id": "Prob278_bmt_case_0151_state_transition_behavior",
+    "level": 1,
+    "mismatches": 289,
+    "stages": {
+      "compile": true,
+      "simulate": false,
+      "synth": false
+    },
+    "sol_snippet": "module TopModule(\n    input  logic clk,\n    input  logic areset,\n    input  logic bump_left,\n    input  logic bump_right,\n    input  logic ground,\n    input  logic dig,\n    output logic walk_left,\n    output logic walk_right,\n    output logic aaah,\n    output logic digging\n);\n\n    typedef enum logic [2:0] {\n        WALK_L   = 3'd0,\n        WALK_R   = 3'd1,\n        FALL_L   = 3'd2,\n        FALL_R   = 3'd3,\n        DIG_L    = 3'd4,\n        DIG_R    = 3'd5",
+    "error_snippet": "",
+    "reading_reason": ""
+  }
+]
