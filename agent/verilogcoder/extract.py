@@ -122,6 +122,10 @@ def _transcribe(client, prompt: str, spec: str, ports: tuple[interface.Port, ...
                         label=label)
     problems: list[str] = []
     payload = json_object(answer.text)
+    if payload is not None and str(payload.get("kind", "")).lower() == "none":
+        # A deliberate "there is no table here" is an answer, not a failure:
+        # re-asking only burns a call.
+        return None, "the problem has no table of this kind"
     if payload is not None:
         parsed, problems = parser(payload, ports, spec)
         if parsed:
@@ -142,6 +146,8 @@ def _transcribe(client, prompt: str, spec: str, ports: tuple[interface.Port, ...
         if payload is None:
             note = "retry returned no JSON"
             continue
+        if str(payload.get("kind", "")).lower() == "none":
+            return None, "the problem has no table of this kind"
         parsed, problems = parser(payload, ports, spec)
         if parsed:
             return parsed, parsed.summary()
