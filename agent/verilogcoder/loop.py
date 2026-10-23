@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from verilogcoder import entities as entity_stage
-from verilogcoder import (extract, interface, kmap, planner, prompts, retrieval,
+from verilogcoder import (extract, fsm, interface, kmap, planner, prompts, retrieval,
                           simulate, tablebench, waveform)
 from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
@@ -27,6 +27,13 @@ class Result:
     reason: str = "unknown"
     rounds: int = 0
     stages: list[dict] = field(default_factory=list)
+
+
+def _fsm_hint(prompt: str) -> bool:
+    """Cheap gate for the state-machine path; the transcription still decides."""
+    text = (prompt or "").lower()
+    return any(word in text for word in ("state machine", "state transition",
+                                         "state diagram", "finite state"))
 
 
 def input_ports(module: str) -> tuple[str, ...]:
@@ -132,11 +139,18 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     # SOP. The model never writes RTL on this path, so a wrong map is the only
     # way it can fail — and a wrong map is refused rather than used.
     kmap_spec = None
-    if ports and env_flag("VC_TABLE_PATH") and "karnaugh" in task.prompt.lower():
-        started = time.monotonic()
-        kmap_spec, note = extract.kmap(client, spec, ports,
-                                       timeout=budget.slice(0.35, 180.0))
-        task.record("kmap_spec", time.monotonic() - started, bool(kmap_spec), note)
+    fsm_spec = None
+    if ports and env_flag("VC_TABLE_PATH"):
+        if "karnaugh" in task.prompt.lower():
+            started = time.monotonic()
+            kmap_spec, note = extract.kmap(client, spec, ports,
+                                           timeout=budget.slice(0.35, 180.0))
+            task.record("kmap_spec", time.monotonic() - started, bool(kmap_spec), note)
+        elif _fsm_hint(task.prompt):
+            started = time.monotonic()
+            fsm_spec, note = extract.fsm(client, spec, ports,
+                                         timeout=budget.slice(0.35, 180.0))
+            task.record("fsm_spec", time.monotonic() - started, bool(fsm_spec), note)
 
     module = ""
     steps: list[dict] = []
@@ -145,6 +159,11 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         task.record("kmap_synth", 0.0, bool(module), kmap_spec.summary())
         if not module:
             kmap_spec = None          # synthesis refused, fall through to the model
+    elif fsm_spec:
+        module = fsm.module(fsm_spec, ports, top)
+        task.record("fsm_synth", 0.0, bool(module), fsm_spec.summary())
+        if not module:
+            fsm_spec = None
 
     if not module:
         started = time.monotonic()
@@ -172,6 +191,9 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     if kmap_spec:
         testbench, bench_source = tablebench.from_kmap(kmap_spec, ports, top=top), "kmap_spec"
         task.record("testbench_table", 0.0, bool(testbench), kmap_spec.summary())
+    elif fsm_spec:
+        testbench, bench_source = fsm.bench(fsm_spec, ports, top=top), "fsm_spec"
+        task.record("testbench_table", 0.0, bool(testbench), fsm_spec.summary())
     else:
         bench = tablebench.build(task.prompt, ports, top=top) if ports else None
         if bench:
@@ -225,7 +247,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         ports_match = interface.matches(module, ports, top) if ports else None
 
         if sim.kind == "compile_error" and sim.blame == "testbench" and ports_match is not False:
-            if bench_source in {"table", "kmap_spec"}:
+            if bench_source in {"table", "kmap_spec", "fsm_spec"}:
                 # The bench was generated from the same port list it failed
                 # against, so the fault is in the generator, not the design.
                 result.module = best["module"] or first_module
