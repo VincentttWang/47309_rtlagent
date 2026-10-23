@@ -27,11 +27,8 @@ from dataclasses import dataclass, field
 
 from verilogcoder import boolmin, interface
 
-CLOCK = {"clk", "clock", "clk_i", "clock_i"}
-RESET = {"reset", "rst", "rst_n", "resetn", "reset_n", "areset", "aresetn"}
 STATE_NAME = re.compile(r"[^A-Za-z0-9_]")
 KIND = {"fsm", "state_machine", "state machine", "moore", "state machine (moore)"}
-
 
 @dataclass
 class Fsm:
@@ -76,14 +73,6 @@ def quote_has_table(quote: str) -> bool:
     return any(line.count("|") >= 2 for line in (quote or "").splitlines())
 
 
-def _roles(ports: tuple[interface.Port, ...]) -> tuple[str, str]:
-    clock = next((port.name for port in ports
-                  if port.direction == "input" and port.name.lower() in CLOCK), "")
-    reset = next((port.name for port in ports
-                  if port.direction == "input" and port.name.lower() in RESET), "")
-    return clock, reset
-
-
 def _combo_values(inputs: list[interface.Port]) -> list[tuple[int, ...]]:
     width = sum(port.width for port in inputs)
     values = []
@@ -124,7 +113,10 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
     by_name = {port.name: port for port in ports if port.direction == "input"}
     names = tuple(str(item).strip() for item in payload.get("inputs") or ())
     state_input = str(payload.get("state_input") or "").strip()
-    clock, reset = _roles(ports)
+    # The ports are read from the interface by the transcription, not guessed
+    # from a list of conventional names: "rst_async_n" is a reset too.
+    clock = str(payload.get("clock_port") or "").strip()
+    reset = str(payload.get("reset_port") or "").strip()
 
     if not names:
         problems.append("inputs are missing")
@@ -173,10 +165,10 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
             problems.append("reset_level is not stated in the problem (high/low)")
         if payload.get("moore") is not True:
             problems.append("only Moore machines are supported")
-        if not clock:
-            problems.append("the design has no clock port")
-        if not reset:
-            problems.append("the design has no reset port")
+        if not clock or clock not in by_name:
+            problems.append("clock_port is not one of the input ports")
+        if not reset or reset not in by_name:
+            problems.append("reset_port is not one of the input ports")
         if set(names) & {clock, reset}:
             problems.append("inputs must not include the clock or reset")
 

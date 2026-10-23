@@ -37,6 +37,7 @@ def machine(**overrides):
         "kind": "fsm", "quote": QUOTE,
         "states": ["A", "B"], "reset_state": "A",
         "reset_style": "sync", "reset_level": "high", "moore": True,
+        "clock_port": "clk", "reset_port": "reset",
         "inputs": ["w"],
         "transitions": [
             {"from": "A", "when": {"w": 0}, "to": "A"},

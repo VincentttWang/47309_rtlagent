@@ -22,6 +22,13 @@ def has_table_text(spec: str) -> bool:
     return bool(DIAGRAM.search(spec or "")) or any(
         line.count("|") >= 2 for line in (spec or "").splitlines())
 
+
+def evidence_lines(spec: str) -> str:
+    """The lines that look tabular, quoted back verbatim for the retry."""
+    lines = [line.rstrip() for line in (spec or "").splitlines()
+             if DIAGRAM.search(line) or line.count("|") >= 2]
+    return "\n".join(lines[:8]) or "(none found)"
+
 KMAP_PROMPT = """Read the Karnaugh map in the problem below and transcribe it as JSON.
 
 [Problem]
@@ -66,6 +73,8 @@ FSM_PROMPT = """Read the state machine in the problem below and transcribe it as
   "inputs": ["w"],
   "transitions": [{{"from": "A", "when": {{"w": 0}}, "to": "A"}}],
   "state_outputs": {{"A": {{"z": 0}}}},
+  "clock_port": "clk",
+  "reset_port": "reset",
   "state_input": null,
   "state_codes": {{}},
   "output_bits": {{}}}}
@@ -73,6 +82,8 @@ FSM_PROMPT = """Read the state machine in the problem below and transcribe it as
 [Rules]
 - quote: copy the diagram lines or the table rows exactly as printed. Do not paraphrase.
 - states in the order they first appear.
+- clock_port / reset_port: copy the port names from the interface list above. If the
+  module has no clock (the state arrives on an input port), set both to null.
 - reset_state, reset_style (sync/async) and reset_level (high/low) come from the
   problem text only. If the text does not say, write "unknown" - do not guess.
 - inputs: only the data input ports the transitions test, never clk or reset.
@@ -111,6 +122,11 @@ HANDOFF = """Write the SystemVerilog module for the problem below.
 RETRY = """The transcription you gave does not pass the checks:
 
 {problems}
+
+These lines of the problem look like a table or diagram. Check them against what
+you wrote:
+
+{evidence}
 
 [Problem]
 {spec}
@@ -177,7 +193,7 @@ def _transcribe(client, prompt: str, spec: str, ports: tuple[interface.Port, ...
         if answer.finish == "timeout":
             break                      # out of budget, not out of care
         prompt_text = RETRY.format(problems="\n".join(f"- {item}" for item in problems[:6]),
-                                   spec=spec)
+                                   evidence=evidence_lines(spec), spec=spec)
         answer = client.ask(prompt_text, max_tokens=3072, timeout=timeout,
                             label=f"{label}_retry{attempt + 1}")
         payload = json_object(answer.text)
@@ -194,14 +210,14 @@ def _transcribe(client, prompt: str, spec: str, ports: tuple[interface.Port, ...
 
 
 def kmap(client, spec: str, ports: tuple[interface.Port, ...], *,
-         timeout: float | None = None, retries: int = 2):
+         timeout: float | None = None, retries: int = 3):
     """``(map, note)``; ``map`` is ``None`` when the model did not produce a usable one."""
     return _transcribe(client, KMAP_PROMPT, spec, ports, kmap_model.parse,
                        "kmap_spec", timeout, retries)
 
 
 def fsm(client, spec: str, ports: tuple[interface.Port, ...], *,
-        timeout: float | None = None, retries: int = 2):
+        timeout: float | None = None, retries: int = 3):
     """``(machine, note)``; ``machine`` is ``None`` when nothing usable came back."""
     return _transcribe(client, FSM_PROMPT, spec, ports, fsm_model.parse,
                        "fsm_spec", timeout, retries)
