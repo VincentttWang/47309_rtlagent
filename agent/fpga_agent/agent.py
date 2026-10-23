@@ -56,6 +56,11 @@ and signedness. Do not mistake textual concatenation order for bit mapping.
 For bit slicing or concatenated guards (such as {x[2],x[3],x[0],x[1]} == 4'b...),
 preserve the exact concatenated bit sequence or assign it to an intermediate wire;
 NEVER replace a permuted slice concatenation with the raw vector port name directly.
+For Karnaugh maps / truth tables using 1-based variable notation (e.g. x[1]x[2] columns, x[3]x[4] rows for a 4-bit port x):
+x[1] maps to physical bit x[0], x[2] to x[1], x[3] to x[2], and x[4] to x[3].
+The row label x[3]x[4] has MSB x[3] (bit 2) and LSB x[4] (bit 3), so row bits are {x[2], x[3]}.
+The column label x[1]x[2] has MSB x[1] (bit 0) and LSB x[2] (bit 1), so column bits are {x[0], x[1]}.
+The combined grid coordinate {row, col} is {x[2], x[3], x[0], x[1]}. Double-check each cell value against this coordinate.
 When the specification states 'set/reset to 1' for a multi-bit vector (e.g. 16-bit or 32-bit),
 it means the numeric integer 1 (e.g. 16'd1 or 32'd1, where only LSB=1 and other bits=0);
 NEVER fill all bits with 1 (such as 16'hFFFF or 32'hFFFFFFFF) unless explicitly described as all-ones.

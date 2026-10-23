@@ -7,6 +7,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # ==============================================================================
 # 0. 载入持久盘环境变量 (跨开机保留官方令牌与持久化配置)
 # ==============================================================================
+if [ -d "/opt/python/bin" ]; then
+    export PATH="/opt/python/bin:$PATH"
+fi
+
 if [ -f "/workspace/env.sh" ]; then
     # shellcheck disable=SC1091
     source "/workspace/env.sh"
