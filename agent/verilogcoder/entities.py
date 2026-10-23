@@ -57,6 +57,6 @@ def parse(text: str) -> dict:
 
 def extract(client: Client, spec: str, *, timeout: float | None = None
             ) -> tuple[dict, float]:
-    answer = client.ask(PROMPT.format(spec=spec), max_tokens=768, timeout=timeout,
+    answer = client.ask(PROMPT.format(spec=spec), max_tokens=1024, timeout=timeout,
                         label="entities")
     return parse(answer.text), answer.seconds

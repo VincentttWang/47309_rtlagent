@@ -14,7 +14,7 @@ from verilogcoder import entities as entity_stage
 from verilogcoder import interface, planner, prompts, retrieval, simulate, tablebench, waveform
 from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
-from verilogcoder.task import Budget, TaskState, env_flag, extract_module
+from verilogcoder.task import Budget, TaskState, env_flag, env_int, extract_module
 
 _INPUTS = re.compile(r"\binput\b[^,;)\n]*", re.I)
 
@@ -109,8 +109,9 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                 f"{len(ports)} ports" if ports else "题面没有可解析的端口列表")
 
     started = time.monotonic()
-    plan, seconds, note = planner.make_plan(client, spec, max_subtasks=6,
-                                            timeout=budget.slice(0.25, 120.0))
+    max_subtasks = env_int("VC_MAX_SUBTASKS", 2)
+    plan, seconds, note = planner.make_plan(client, spec, max_subtasks=max_subtasks,
+                                            timeout=budget.slice(0.3, 220.0))
     task.record("plan", seconds, bool(plan), note)
 
     started = time.monotonic()
@@ -128,8 +129,8 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
 
     started = time.monotonic()
     module, steps = planner.write_module(
-        client, spec, plan, top=top, retrieved=retrieved,
-        examples=ICL_EXAMPLES, timeout_each=budget.slice(0.5, 120.0))
+        client, spec, plan, top=top, retrieved=retrieved, budget=budget,
+        examples=ICL_EXAMPLES, timeout_each=budget.slice(0.35, 240.0))
     chars = [step["chars"] for step in steps]
     errors = [step["error"] for step in steps if step.get("error")]
     detail = f"{len(steps)} subtasks, chars={chars}"
@@ -154,7 +155,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     else:
         started = time.monotonic()
         testbench, seconds = planner.write_testbench(
-            client, spec, module, top=top, timeout=budget.slice(0.4, 120.0))
+            client, spec, module, top=top, timeout=budget.slice(0.35, 200.0))
         task.record("testbench", seconds, bool(testbench), f"{len(testbench)} chars")
         bench_source = "model"
     if not testbench:
@@ -245,7 +246,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                                      inputs=input_ports(module))
         prompt = prompts.DEBUG.format(spec=spec, module=module,
                                       diagnosis=diagnosis, evidence=evidence or "(no waveform)")
-        answer = client.ask(prompt, max_tokens=2048, timeout=budget.slice(0.6, 180.0),
+        answer = client.ask(prompt, max_tokens=4096, timeout=budget.slice(0.7, 220.0),
                             label=f"repair_{round_index}")
         repaired = extract_module(answer.text, top)
         task.record(f"repair_{round_index}", answer.seconds, bool(repaired), answer.error)

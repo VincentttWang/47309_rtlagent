@@ -52,7 +52,7 @@ def solve(input_dir: Path, output_dir: Path) -> int:
     # which stage it died in, instead of leaving an empty directory.
     task.trace_path = trace_path
     events.append({"event": "start", "model": model, "budget_s": budget.total_seconds,
-                   "max_subtasks": env_int("VC_MAX_SUBTASKS", 6)})
+                   "max_subtasks": env_int("VC_MAX_SUBTASKS", 2)})
     trace_path.write_text(json.dumps(events[-1], ensure_ascii=False) + "\n", encoding="utf-8")
 
     # Artifacts are written where they are wanted: copying a scratch directory

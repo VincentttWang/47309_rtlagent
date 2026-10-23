@@ -44,38 +44,55 @@ def make_plan(client: Client, spec: str, *, max_subtasks: int = 6,
               timeout: float | None = None) -> tuple[list[dict], float, str]:
     """``(plan, seconds, note)`` — the note says why a plan came back empty."""
     prompt = prompts.PLAN.format(spec=spec, max_subtasks=max_subtasks)
-    answer = client.ask(prompt, max_tokens=1024, timeout=timeout, label="plan")
+    # A reasoning model spends most of its budget thinking before it writes the
+    # JSON; 1024 tokens produced an empty reply on every task in the last run.
+    answer = client.ask(prompt, max_tokens=2048, timeout=timeout, label="plan")
     plan = parse_plan(answer.text, max_subtasks=max_subtasks)
     if plan:
         return plan, answer.seconds, f"{len(plan)} subtasks"
     reason = f", {answer.error}" if answer.error else ""
+    if answer.finish == "length" and not answer.text.strip():
+        reason = ", output cap consumed by reasoning"
     return plan, answer.seconds, f"0 subtasks (reply {len(answer.text)} chars{reason})"
 
 
 def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "TopModule",
                  timeout_each: float | None = None, examples: str = "",
-                 retrieved: dict[str, str] | None = None) -> tuple[str, list[dict]]:
+                 retrieved: dict[str, str] | None = None,
+                 budget=None, tail_needed: float = 260.0) -> tuple[str, list[dict]]:
     """Complete the module subtask by subtask, feeding the previous code forward.
 
     A subtask that returns no code block is skipped rather than aborting: partial
     progress is still a compilable module and beats an empty file.
+
+    ``budget`` bounds the number of calls: once the time left is only enough for
+    the testbench, one simulation and one repair, another rewrite of the module
+    would cost the verification it needs.
     """
     steps: list[dict] = []
     code = ""
     retrieved = retrieved or {}
     if not plan:
         plan = [{"id": "1", "content": f"Implement {top} fully.", "source": spec}]
-    for item in plan:
+    for index, item in enumerate(plan):
+        if index and budget is not None and budget.remaining() < tail_needed:
+            steps.append({"id": item["id"], "seconds": 0.0, "chars": 0, "ok": False,
+                          "error": f"skipped: {budget.remaining():.0f}s left"})
+            break
         prompt = prompts.COMPLETE.format(
             spec=spec, previous=code or "(nothing yet)",
             task=item["content"], source=item.get("source") or "",
             examples=examples or "(none)", retrieved=retrieved.get(item["id"]) or "(none)")
-        answer = client.ask(prompt, max_tokens=2048, timeout=timeout_each,
+        # 4096 is the declared output cap; anything smaller truncates the reply
+        # mid-module on a reasoning model, and an unclosed fence yields nothing.
+        answer = client.ask(prompt, max_tokens=4096, timeout=timeout_each,
                             label=f"complete_{item['id']}")
         candidate = extract_module(answer.text, top, allow_any=True) or ""
         step = {"id": item["id"], "seconds": round(answer.seconds, 2),
                 "chars": len(candidate), "ok": bool(candidate.strip()),
-                "error": answer.error or ("" if candidate.strip() else "no module block")}
+                "error": answer.error or ("" if candidate.strip() else
+                                          "output cap consumed by reasoning"
+                                          if answer.finish == "length" else "no module block")}
         if candidate.strip():
             code = candidate
         steps.append(step)
@@ -89,7 +106,7 @@ def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "Top
             spec=spec, previous="(nothing yet)",
             task=f"Write the complete {top} module now.", source="(the whole problem above)",
             examples=examples or "(none)", retrieved="(none)")
-        answer = client.ask(prompt, max_tokens=2048, timeout=timeout_each,
+        answer = client.ask(prompt, max_tokens=4096, timeout=timeout_each,
                             label="complete_retry")
         candidate = extract_module(answer.text, top, allow_any=True) or ""
         steps.append({"id": "retry", "seconds": round(answer.seconds, 2),
@@ -103,7 +120,7 @@ def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "Top
 def write_testbench(client: Client, spec: str, module: str, *, top: str = "TopModule",
                     timeout: float | None = None) -> tuple[str, float]:
     prompt = prompts.TESTBENCH.format(spec=spec, module=module, top=top)
-    answer = client.ask(prompt, max_tokens=1536, timeout=timeout, label="testbench")
+    answer = client.ask(prompt, max_tokens=3072, timeout=timeout, label="testbench")
     blocks = extract_fences(answer.text)
     return (blocks[0] if blocks else ""), answer.seconds
 
@@ -114,6 +131,6 @@ def rewrite_testbench(client: Client, spec: str, module: str, error: str, *,
     """Ask for a simpler testbench after the first one failed to compile."""
     prompt = prompts.TESTBENCH_RETRY.format(error=error[-1500:], spec=spec,
                                             module=module, top=top)
-    answer = client.ask(prompt, max_tokens=1200, timeout=timeout, label="testbench_retry")
+    answer = client.ask(prompt, max_tokens=3072, timeout=timeout, label="testbench_retry")
     blocks = extract_fences(answer.text)
     return (blocks[0] if blocks else ""), answer.seconds
