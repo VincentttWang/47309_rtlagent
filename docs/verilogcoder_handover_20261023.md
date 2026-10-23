@@ -133,6 +133,7 @@ skipped 的那个是 pyslang 前端测试，装 `agent/frontend-requirements.txt
 7. `manifest.json` 仍是 `development_not_ready`，交付前要复核 pending_evidence 列表。
 8. 本地没有题库和 Vivado，所有真实验证只能上云。
 9. 卡诺图最小化（`main:agent/understand/boolmin.py`）还没搬，用途是给修复提示整函数而不是一个反例，见 `docs/port_audit_20261023.md` 第 5 节。
+10. **推理模型的输出上限是硬约束**：gpt-oss-20b 每个请求先产推理 token，`max_tokens=1024` 时 48 秒全花在推理上、`finish=length`、正文为空。上一轮 3 道空输出和大量 L0/L1 都是这个原因。现在是 plan 2048 / complete 4096 / testbench 3072 / repair 4096，4096 是 `manifest.json` 声明的输出上限，不要再往小改。`diagnostics/llm/*.txt` 第一行有 `finish` 和 `tokens_out`，先看它。
 
 ## 8. 项目规则（负责人定的，必须遵守）
 
