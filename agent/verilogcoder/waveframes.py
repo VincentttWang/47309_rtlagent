@@ -41,6 +41,12 @@ class Frames:
         return [index for index in range(1, len(self.clock))
                 if self.clock[index] == 1 and self.clock[index - 1] == 0]
 
+    def summary(self) -> str:
+        rows = len(self.clock) or (len(next(iter(self.values.values())))
+                                   if self.values else 0)
+        return (f"{rows} rows, step {self.step}ns, {len(self.rising())} rising "
+                f"edges, {len(self.values)} signals")
+
 
 @dataclass
 class WaveMachine:
