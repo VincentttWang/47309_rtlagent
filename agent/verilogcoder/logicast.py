@@ -33,6 +33,11 @@ BITWISE = {"and", "or", "xor", "not", "nand", "nor", "xnor", "buf"}
 WORD = {"add", "sub", "mul", "shl", "shr", "eq", "ne", "lt", "le", "gt", "ge",
         "and_reduce", "or_reduce", "xor_reduce", "mux"}
 OPS = BITWISE | WORD
+# Names the model reaches for when it is thinking about the written form rather
+# than the gate: 070 answered "sop" and "pos" for the OR of minterms and the AND
+# of maxterms. They are the same two operators, so they are read, not refused.
+ALIASES = {"sop": "or", "sum": "or", "pos": "and", "product": "and",
+           "inv": "not", "band": "and", "bor": "or", "bxor": "xor"}
 UNARY = {"not", "buf", "and_reduce", "or_reduce", "xor_reduce"}
 
 MAX_BITS = 12          # 4096 rows: exhaustive, and small enough to minimise
@@ -145,6 +150,7 @@ def parse(payload, ports: tuple[interface.Port, ...], prompt: str
             continue
         node_id = str(item.get("id") or "").strip()
         op = str(item.get("op") or "").strip().lower()
+        op = ALIASES.get(op, op)
         args = item.get("args")
         quote = str(item.get("quote") or "").strip()
         if not node_id or node_id in nodes:

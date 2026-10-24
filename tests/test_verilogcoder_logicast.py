@@ -189,3 +189,12 @@ def test_an_apostrophe_is_read_as_a_not_node():
     stimuli, values = logicast.evaluate(spec, TWO_LEVEL_PORTS)
     text = logicast.module(spec, TWO_LEVEL_PORTS, stimuli, values)
     assert "~a & b" in text or "b & ~a" in text
+
+
+def test_sop_and_pos_are_read_as_or_and_and():
+    """070 labelled the minterm OR "sop" and the maxterm AND "pos"."""
+    data = two_level_payload()
+    data["nodes"][1]["op"] = "sop"
+    spec, problems = logicast.parse(data, TWO_LEVEL_PORTS, TWO_LEVEL_PROMPT)
+    assert problems == [] and spec is not None
+    assert spec.nodes["n2"].op == "or"
