@@ -56,9 +56,25 @@ def _confirmed(module: str, testbench: str, workdir: Path, index: int,
     return bool(named & repeat)
 
 
-def _specific(counter, equations: dict[str, str]) -> bool:
-    """Does the doubt point at one of our own equations?"""
-    return isinstance(counter, dict) and str(counter.get("signal") or "").strip() in equations
+def _specific(counter, equations: dict[str, str], why: str = "") -> bool:
+    """Does the doubt point at one of our own equations?
+
+    A structured counterexample is the preferred answer, but the reader often
+    answers in prose — 100_fsm3comb produced "Expression outputs 1 for state B
+    when in=0, but diagram requires 0", which is a precise objection about the
+    table's output column. Dropping it because it is not JSON is how a wrong
+    transcription survived. Prose counts when it names a signal we emitted and
+    says what the diagram requires.
+    """
+    if isinstance(counter, dict) and str(counter.get("signal") or "").strip() in equations:
+        return True
+    text = " ".join(str(why or "").split()).lower()
+    if not text:
+        return False
+    # "outputs 1 for state B" names the port ``out`` with a plural on the end
+    names = [name for name in equations
+             if re.search(rf"\b{re.escape(name)}\w*\b", text)]
+    return bool(names) and any(word in text for word in ("requires", "should be", "but "))
 
 
 def _reproduces(counter, equations: dict[str, str], machine) -> bool:
@@ -304,7 +320,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                 # A complaint only counts if its counterexample really comes out
                 # of our equation. Otherwise the reader misread the expression,
                 # and re-reading the table would throw away a good derivation.
-                if _specific(counter, table_eq):
+                if _specific(counter, table_eq, why):
                     # Naming a real signal is enough to look again: re-reading is
                     # cheap and the table is only replaced if the equations change.
                     second, note = extract.fsm(client, spec, ports,

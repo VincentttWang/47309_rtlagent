@@ -238,3 +238,14 @@ def test_an_output_that_is_the_whole_next_state_takes_a_bit_per_lane():
     assert "next_state = 2'd" in bench or "next_state" in bench
     assert "if (out !==" in bench
 
+
+
+def test_a_prose_objection_about_a_signal_counts():
+    """100_fsm3comb answered the check in prose and the objection was dropped."""
+    from verilogcoder import loop
+
+    eq = {"next_state": "in", "out": "1'b0"}
+    assert loop._specific(None, eq, "Expression outputs 1 for state B when in=0, "
+                                    "but diagram requires 0.")
+    assert not loop._specific(None, eq, "I could not check this.")
+    assert loop._specific({"signal": "out"}, eq, "")
