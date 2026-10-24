@@ -196,3 +196,33 @@ def test_a_module_that_cannot_elaborate_is_replaced_by_a_stub(monkeypatch, tmp_p
     assert out.reason.endswith("/l1_stub")
     assert "l1_stub" in [stage.name for stage in task.attempts]
 
+
+
+def test_only_a_reproducing_named_mismatch_earns_a_repair(monkeypatch, tmp_path):
+    """031/080/133/144 were correct before repair and wrong after it."""
+    from verilogcoder import loop, simulate
+    from verilogcoder.task import Budget
+
+    class Sim:
+        def __init__(self, kind, items):
+            self.kind, self.mismatches = kind, items
+
+        @property
+        def ok(self):
+            return self.kind == "passed"
+
+    budget = Budget(total_seconds=600)
+    named = [{"signal": "q", "expected": "3", "actual": "5"}]
+    vague = [{"time": "10", "signal": None, "expected": None, "actual": None}]
+
+    assert not loop._confirmed("m", "tb", tmp_path, 0, Sim("mismatch", vague), "TopModule", budget)
+
+    monkeypatch.setattr(simulate, "run", lambda *a, **k: Sim("mismatch", named))
+    assert loop._confirmed("m", "tb", tmp_path, 0, Sim("mismatch", named), "TopModule", budget)
+
+    monkeypatch.setattr(simulate, "run", lambda *a, **k: Sim("passed", []))
+    assert not loop._confirmed("m", "tb", tmp_path, 1, Sim("mismatch", named), "TopModule", budget)
+
+    other = [{"signal": "q", "expected": "1", "actual": "0"}]
+    monkeypatch.setattr(simulate, "run", lambda *a, **k: Sim("mismatch", other))
+    assert not loop._confirmed("m", "tb", tmp_path, 2, Sim("mismatch", named), "TopModule", budget)

@@ -30,6 +30,32 @@ class Result:
     stages: list[dict] = field(default_factory=list)
 
 
+def _confirmed(module: str, testbench: str, workdir: Path, index: int,
+               sim, top: str, budget) -> bool:
+    """Is this failure worth repairing?
+
+    Two conditions, both cheap: the bench must have printed a signal together
+    with the value it expected and the value it saw, and the same triple must
+    come back when the run is repeated. A bench that only prints "failed", or a
+    failure caused by uninitialised state, says nothing about the design.
+    """
+    named = {(item.get("signal"), item.get("expected"), item.get("actual"))
+             for item in sim.mismatches
+             if item.get("signal") and item.get("expected") is not None
+             and item.get("actual") is not None}
+    if not named:
+        return False
+    if budget.remaining() < 60:
+        return True            # no time to re-run; the named failure stands
+    again = simulate.run(module, testbench, workdir / f"sim_{index}_recheck",
+                         top=top, timeout=min(120.0, max(20.0, budget.remaining() - 20)))
+    if again.kind != "mismatch":
+        return False
+    repeat = {(item.get("signal"), item.get("expected"), item.get("actual"))
+              for item in again.mismatches}
+    return bool(named & repeat)
+
+
 def _specific(counter, equations: dict[str, str]) -> bool:
     """Does the doubt point at one of our own equations?"""
     return isinstance(counter, dict) and str(counter.get("signal") or "").strip() in equations
@@ -398,6 +424,19 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
             result.module = module
             result.reason = "passed"
             return result
+
+        # A model-written bench reports what it *expected*. In the last full run
+        # four problems were correct before repair and wrong after, because that
+        # expectation was wrong — 031, 080, 133, 144 all passed on a single shot
+        # in the baseline. Repair only a failure that names a signal with both
+        # values and comes back the same on a second run.
+        if sim.kind == "mismatch" and bench_source == "model":
+            if not _confirmed(module, testbench, workdir, round_index, sim, top, budget):
+                task.record("mismatch_unconfirmed", 0.0, False,
+                            "no named signal, or it did not reproduce")
+                result.module = best["module"] or first_module
+                result.reason = "unconfirmed_mismatch"
+                return result
 
         if sim.kind in {"sim_error", "timeout"}:
             # The testbench ran but printed neither a mismatch nor a pass. That
