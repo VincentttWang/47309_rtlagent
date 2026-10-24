@@ -311,6 +311,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     # implementation. When no such assertion can be extracted, the honest answer
     # is to deliver without a verdict rather than to invent one.
     checked = None
+    attempted = False
     if (ports and env_flag("VC_INVARIANTS") and not kmap_spec
             and not wave_spec and not wave_table and not fsm_spec
             and _invariant_hint(task.prompt, ports)):
@@ -340,12 +341,12 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         if bench:
             testbench, bench_source = bench.text, "table"
             task.record("testbench_table", 0.0, True, bench.detail)
-        elif not env_flag("VC_MODEL_TB", False):
-            # Third route: the problem states nothing a check could stand on, so
-            # a bench here would only restate the model's reading of it. Deliver
-            # without a verdict and say so, instead of passing ourselves.
+        elif attempted and not env_flag("VC_MODEL_TB", False):
+            # Assertions were asked for and none could be tied to the problem,
+            # so there is nothing a check could stand on. A bench here would only
+            # restate the model's own reading — deliver without a verdict and say
+            # so, instead of passing ourselves.
             testbench, bench_source = "", "none"
-            unverified = True
             task.record("testbench_skipped", 0.0, True,
                         "no checkable requirement in the problem")
         else:
