@@ -294,6 +294,11 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
         for state in states:
             seen: set[tuple[int, ...]] = set()
             for edge in payload.get("transitions") or ():
+                if not isinstance(edge, dict):
+                    # 143 answered with a list of strings such as "A -> B"; the
+                    # normaliser let them through and this used to raise.
+                    problems.append(f"transition {edge!r} is not an object")
+                    continue
                 if str(edge.get("from", "")).strip() != state:
                     continue
                 condition = edge.get("when")

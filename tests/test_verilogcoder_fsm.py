@@ -243,3 +243,11 @@ def test_the_structural_bench_only_checks_for_x():
     assert "always #5 clk = ~clk;" in seq
     assert "reset = 1;" in seq and "reset = 0;" in seq
     assert seq.count("=== 1'bx") == 16
+
+
+def test_string_edges_are_refused_instead_of_crashing():
+    """143 answered transitions as ["A -> B", ...]; parse used to raise."""
+    payload = machine()
+    payload["transitions"] = ["A -> B", "B -> A"]
+    spec, problems = fsm.parse(payload, PORTS, PROMPT)
+    assert spec is None and any("not an object" in item for item in problems)
