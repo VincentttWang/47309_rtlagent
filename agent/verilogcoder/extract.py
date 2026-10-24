@@ -389,16 +389,20 @@ def _wave_parser(payload, ports, prompt):
     return waveframes.parse(payload, ports, prompt)
 
 
-LOGIC_RETRY = """The graph did not pass the checks:
+LOGIC_RETRY = """The graph was refused:
 
 {problems}
+
+Draw it again as a graph of operations, not as expressions and not as Verilog.
+"nodes" must contain at least one node, and each entry of "outputs" must name a
+node id — an expression in "outputs" is not a graph.
 
 [Problem]
 {spec}
 
-Answer with one JSON object: {{"kind": "logic", "nodes": [...], "outputs": {{...}},
-"sentences": [{{"text": "...", "used_by": [...]}}]}}. Every sentence of the problem
-must appear in "sentences", copied verbatim.
+One JSON object: {{"kind": "logic", "nodes": [{{"id", "op", "args", "quote"}}],
+"outputs": {{"port": "node id"}}, "sentences": [{{"text", "used_by"}}]}}.
+Every sentence of the problem must appear in "sentences", copied verbatim.
 """
 
 

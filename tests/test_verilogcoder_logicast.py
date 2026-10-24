@@ -178,3 +178,14 @@ def test_a_clocked_problem_is_not_drawn(monkeypatch, tmp_path):
 
     ports = interface.parse(" - input clk\n - input a\n - output q\n")
     assert not loop._logic_hint("q follows a on the clock edge.", ports)
+
+
+def test_an_apostrophe_is_read_as_a_not_node():
+    """The first real attempt wrote ["a'", "b'", "c", "d'"]: right logic, wrong notation."""
+    data = two_level_payload()
+    data["nodes"][0]["args"] = ["a'", "b"]
+    spec, problems = logicast.parse(data, TWO_LEVEL_PORTS, TWO_LEVEL_PROMPT)
+    assert problems == [] and spec is not None
+    stimuli, values = logicast.evaluate(spec, TWO_LEVEL_PORTS)
+    text = logicast.module(spec, TWO_LEVEL_PORTS, stimuli, values)
+    assert "~a & b" in text or "b & ~a" in text

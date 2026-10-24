@@ -58,6 +58,8 @@ each node pointing at the sentence it comes from.
 - args are input port names or node ids. A whole port is used as one value; for a
   single bit write port[3]. mux takes three args: sel, then the value when sel=1,
   then the value when sel=0.
+- A negation is its own node: {"id": "n2", "op": "not", "args": ["a"]}. Never write
+  a', ~a or !a as an argument.
 - outputs maps every output port to a node id. A port may not be left out.
 - Every sentence of the problem must appear in "sentences" with the ids of the nodes
   it produced, or with [] and a reason in "note" when it states no logic (an
@@ -172,6 +174,8 @@ def parse(payload, ports: tuple[interface.Port, ...], prompt: str
     if not nodes:
         return None, problems[:6] or ["no usable node"]
 
+    _expand_negations(nodes, inputs)
+
     # Resolve operands: a port, a bit select, or another node.
     for node in nodes.values():
         for arg in node.args:
@@ -223,6 +227,38 @@ def parse(payload, ports: tuple[interface.Port, ...], prompt: str
         return None, problems[:6]
     return Logic(nodes=nodes, order=order, outputs=mapping,
                  sentences=tuple(sentences)), []
+
+
+def _expand_negations(nodes: dict[str, Node], inputs: dict[str, int]) -> None:
+    """Rewrite ``a'``, ``~a`` and ``!a`` as a ``not`` node.
+
+    The first real attempt at a problem wrote ``["a'", "b'", "c", "d'"]``: correct
+    logic, wrong notation. Refusing that costs a whole retry, and the retry is
+    where the model started improvising, so the notation is accepted here instead.
+    The implicit node borrows the quote of the node that used it — the sentence is
+    already accounted for by its parent.
+    """
+    for node in list(nodes.values()):
+        expanded = []
+        for arg in node.args:
+            base_text, negated = arg, False
+            if arg.endswith("'") and len(arg) > 1:
+                base_text, negated = arg[:-1], True
+            elif arg[:1] in {"~", "!"}:
+                base_text, negated = arg[1:], True
+            if not negated:
+                expanded.append(arg)
+                continue
+            base = base_text.split("[", 1)[0]
+            if base not in inputs and base not in nodes:
+                expanded.append(arg)          # left for the error message
+                continue
+            created = "not@" + base_text
+            if created not in nodes:
+                nodes[created] = Node(id=created, op="not", args=(base_text,),
+                                      quote=node.quote)
+            expanded.append(created)
+        node.args = tuple(expanded)
 
 
 def _topological(nodes: dict[str, Node]) -> tuple[str, ...] | None:
