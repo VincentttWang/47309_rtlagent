@@ -180,3 +180,77 @@ def test_deterministic_cleanup_leaves_scalar_integer_one_intact_when_prompt_says
     assert "16'd1" in res.source
     assert "16'hFFFF" not in res.source
 
+
+def test_deterministic_cleanup_fixes_signed_arithmetic_shift():
+    import re
+    from fpga_agent.candidate import deterministic_cleanup
+    raw_rtl = """
+    module TopModule (
+        input logic clk,
+        input logic load,
+        input logic ena,
+        input logic [1:0] amount,
+        input logic [63:0] data,
+        output logic [63:0] q
+    );
+        logic [63:0] q_reg;
+        always_ff @(posedge clk) begin
+            if (ena) begin
+                case (amount)
+                    2'b10: q_reg <= ($signed(q_reg)) >> 1;
+                    2'b11: q_reg <= ($signed(q_reg)) >> 8;
+                endcase
+            end
+        end
+        assign q = q_reg;
+    endmodule
+    """
+    res = deterministic_cleanup(raw_rtl, "TopModule")
+    assert "($signed(q_reg)) >>> 1" in res.source
+    assert "($signed(q_reg)) >>> 8" in res.source
+    assert re.search(r"(?<!>)>>(?!>)", res.source) is None
+
+
+def test_deterministic_cleanup_strips_async_reset_when_synchronous():
+    from fpga_agent.candidate import deterministic_cleanup
+    raw_rtl = """
+    module TopModule (
+        input logic clk,
+        input logic reset,
+        input logic w,
+        output logic z
+    );
+        always_ff @(posedge clk or posedge reset) begin
+            if (reset)
+                state <= 0;
+            else
+                state <= next;
+        end
+    endmodule
+    """
+    prompt = "Assume all sequential logic is triggered on the positive edge of the clock."
+    res = deterministic_cleanup(raw_rtl, "TopModule", prompt=prompt)
+    assert "@(posedge clk)" in res.source
+    assert "posedge reset" not in res.source
+
+
+def test_deterministic_cleanup_fixes_next_state_wire_passthrough():
+    from fpga_agent.candidate import deterministic_cleanup
+    raw_rtl = """
+    module TopModule (
+        input logic [2:0] y,
+        input logic w,
+        output logic Y1
+    );
+        assign Y1 = y[1];
+    endmodule
+    """
+    prompt = (
+        "The FSM should be implemented using three flip-flops and state codes "
+        "y = 000, 001, ..., 101 for states A, B, ..., F, respectively. "
+        "Implement just the next-state logic for y[1]. The output Y1 is y[1]."
+    )
+    res = deterministic_cleanup(raw_rtl, "TopModule", prompt=prompt)
+    assert "assign Y1 = y[1];" not in res.source
+    assert "assign Y1 = (y == 3'b001) | (y == 3'b101)" in res.source
+

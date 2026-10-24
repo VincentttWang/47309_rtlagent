@@ -33,6 +33,9 @@ never repeat an explanation or call an explicitly equivalent update defective.
 For a state machine, compare condition/effect in each applicable state; an event
 need not be a global toggle. Dedicated reset behavior is separate from normal
 events. Do not invent initial values, latency, priorities or source-state limits.
+When an FSM specification annotates states as 'StateName (out1, out2) --in--> NextState',
+the parenthetical values are Moore outputs associated strictly with being in that state;
+they do NOT depend on input 'in' or on transition branches.
 Return one compact JSON object:
 {"accepted": true_or_false, "rule_checks": [{"rule_id": "R1", "consistent": true_or_false, "reason": "specific comparison"}], "issues": ["specific issue", ...]}
 Include exactly one check per assigned rule, with concrete evidence or a

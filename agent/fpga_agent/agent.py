@@ -647,6 +647,47 @@ def run_agent(
                     f"\n\nSPECIFICATION GUIDANCE: When setting/resetting vector '{p.name}' to 1, assign the numeric integer value 1 "
                     f"(e.g., {p.name} <= {p.width}'d1 or 1'b1, where only LSB is 1 and upper bits are 0)."
                 )
+
+    # Dynamic guidance: next-state logic excitation variable
+    m_ns = re.search(r"\bImplement\s+just\s+the\s+next-state\s+logic\s+for\s+([A-Za-z_]\w*(?:\[\d+\])?)\.?\s*The\s+output\s+([A-Za-z_]\w*)\s+is\s+\1", task.prompt, re.I)
+    if m_ns:
+        target_bit = m_ns.group(1)
+        out_bit = m_ns.group(2)
+        public_context += (
+            f"\n\nSPECIFICATION GUIDANCE: In this state machine, '{out_bit}' represents the NEXT-STATE logic of state bit '{target_bit}'. "
+            f"Compute '{out_bit}' as a combinational Boolean equation or truth-table case evaluation from the current state vector "
+            f"and input(s), determining when the transition leads to a next state where {target_bit}=1. "
+            f"Do NOT assign '{out_bit} = {target_bit}' (it is not a trivial wire passthrough)."
+        )
+
+    # Dynamic guidance: BCD counter rollover and cascade enable
+    if re.search(r"\b(?:BCD|binary[- ]coded decimal)\b", task.prompt, re.I) and re.search(r"\bcounter\b", task.prompt, re.I):
+        public_context += (
+            "\n\nSPECIFICATION GUIDANCE: BCD (binary-coded decimal) 4-digit counter rules:\n"
+            "1. Each 4-bit nibble counts decimal 0 to 9. Upon reaching 9, when enabled to increment, it must roll over to 0 (e.g. q[k] <= (q[k] == 4'd9) ? 4'd0 : q[k] + 1).\n"
+            "2. Digit 0 (q[3:0]) increments every clock cycle when not in reset.\n"
+            "3. ena[1] indicates when digit 1 (q[7:4]) should increment: ena[1] = (q[3:0] == 4'd9).\n"
+            "4. ena[2] indicates when digit 2 (q[11:8]) should increment: ena[2] = (q[7:0] == 8'h99).\n"
+            "5. ena[3] (or ena[2] if 0-indexed) indicates when digit 3 (q[15:12]) should increment: ena[3] = (q[11:0] == 12'h999).\n"
+            "6. Higher digits only increment when their respective enable is active."
+        )
+
+    # Dynamic guidance: PS/2 mouse packet boundary detection
+    if re.search(r"\b(?:PS/2|mouse protocol)\b", task.prompt, re.I) and re.search(r"\bthree\s+byte\b", task.prompt, re.I):
+        public_context += (
+            "\n\nSPECIFICATION GUIDANCE: PS/2 3-byte message boundary FSM:\n"
+            "1. Use 4 states: BYTE1 (wait for in[3]==1), BYTE2 (byte 2 received), BYTE3 (byte 3 received), DONE (message done).\n"
+            "2. State transitions: In BYTE1, if in[3]==1 next is BYTE2, else BYTE1. In BYTE2, next is unconditionally BYTE3. In BYTE3, next is unconditionally DONE.\n"
+            "3. In the 4th state (DONE cycle): 'done' is an unclocked Moore output (assign done = (state == DONE);). In this same cycle, the input byte 'in' may already be byte 1 of the next packet: if in[3]==1, next is BYTE2; otherwise next is BYTE1."
+        )
+
+    # Dynamic guidance: Explicit synchronous clocking without async reset
+    if re.search(r"\ball\s+sequential\s+logic\s+is\s+triggered\s+on\s+the\s+(?:positive|rising|negative|falling)\s+edge\s+of\s+the\s+clock\b", task.prompt, re.I) and not re.search(r"\b(?:asynchronous(?:ly)?|async)\b", task.prompt, re.I):
+        public_context += (
+            "\n\nSPECIFICATION GUIDANCE: All sequential logic is strictly clocked on the clock edge. "
+            "Implement synchronous reset inside the clocked always block (e.g., always_ff @(posedge clk) begin if (reset) ...). "
+            "Do NOT include reset in the sensitivity list (no '@(posedge clk or posedge reset)')."
+        )
     public_fact_context = public_context
     boundary_review = public_boundary_review(task.prompt)
     (run_dir / "public_boundary_review.json").write_text(
