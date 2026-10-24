@@ -28,6 +28,62 @@ from dataclasses import dataclass, field
 from verilogcoder import boolmin, interface
 
 STATE_NAME = re.compile(r"[^A-Za-z0-9_]")
+
+
+def _code_value(raw, width: int) -> int | None:
+    """A state code, however it was written.
+
+    091 answered one-hot codes as bit strings: ``{"A": "000001", "F": "100000"}``.
+    ``int("000010")`` is ten, which is why the table was refused as "does not fit
+    y (6 bits)" even though every code was right. When a string is all bits and
+    has the width of the state port, it is binary — that reading is the only one
+    the port can hold.
+    """
+    text = str(raw).strip().lower()
+    if text.startswith("0b"):
+        text = text[2:]
+    if re.fullmatch(r"[01]+", text):
+        if len(text) == width:
+            return int(text, 2)
+        if int(text) >= (1 << width) or (len(text) > 1 and text.startswith("0")):
+            return int(text, 2)
+    try:
+        return int(text, 0)
+    except ValueError:
+        return None
+
+
+def _port_width(name: str, ports: tuple[interface.Port, ...]) -> int:
+    for port in ports:
+        if port.name == name:
+            return port.width
+    return 0
+
+
+def _bit_spec(raw, port_width: int) -> int | tuple[int, ...] | None:
+    """``output_bits`` for one port: a bit index, or one index per port bit.
+
+    100_fsm3comb exposes ``next_state`` as a 2-bit output — the whole next state,
+    not one bit of it. The old schema only allowed a single index, so the model
+    left the field empty and a correct transcription was thrown away.
+    """
+    if isinstance(raw, (list, tuple)):
+        values = []
+        for item in raw:
+            value = _code_value(item, 8)
+            if value is None:
+                return None
+            values.append(value)
+        if port_width and len(values) != port_width:
+            return None
+        return tuple(values)
+    value = _code_value(raw, 8)
+    return value
+
+
+def _spec_bits(spec: int | tuple[int, ...]) -> tuple[int, ...]:
+    return spec if isinstance(spec, tuple) else (spec,)
+
 KIND = {"fsm", "state_machine", "state machine", "moore", "state machine (moore)"}
 ASSIGN = re.compile(r"^\s*([A-Za-z_]\w*)\s*(?:==|=|is)?\s*(\d+)\s*$")
 
@@ -145,7 +201,7 @@ class Fsm:
     quote: str = ""
     state_input: str = ""                  # set for the "next-state logic" shape
     state_codes: dict[str, int] = field(default_factory=dict)
-    output_bits: dict[str, int] = field(default_factory=dict)
+    output_bits: dict[str, int | tuple[int, ...]] = field(default_factory=dict)
     assumed: tuple[str, ...] = ()          # what was defaulted rather than read
     _clock: str = ""
     _reset: str = ""
@@ -245,23 +301,29 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
             problems.append("state_input must not be listed as a data input")
         width = by_name[state_input].width if state_input in by_name else 0
         raw = payload.get("state_codes")
-        codes = ({str(key): int(value) for key, value in raw.items()}
+        codes = ({str(key): _code_value(value, width) for key, value in raw.items()}
                  if isinstance(raw, dict) else {})
         if not codes:
             codes = {state: index for index, state in enumerate(states)}
         if set(codes) != set(states):
             problems.append("state_codes must give a code for every state")
+        elif None in codes.values():
+            problems.append("state_codes has a value that is neither a number nor a bit string")
         elif len(set(codes.values())) != len(codes):
             problems.append("state_codes repeat")
         elif any(not 0 <= value < (1 << width) for value in codes.values()):
             problems.append(f"state codes do not fit {state_input} ({width} bits)")
         raw_bits = payload.get("output_bits")
-        bits = ({str(key): int(value) for key, value in raw_bits.items()}
+        bits = ({str(key): _bit_spec(value, _port_width(key, ports))
+                 for key, value in raw_bits.items()}
                 if isinstance(raw_bits, dict) else {})
         wanted = {port.name for port in ports if port.direction == "output"}
         if set(bits) != wanted:
             problems.append("output_bits must map every output port to a next-state bit")
-        elif any(not 0 <= value < width for value in bits.values()):
+        elif any(value is None for value in bits.values()):
+            problems.append("output_bits has a value that is neither a bit index nor a list")
+        elif any(any(not 0 <= bit < width for bit in _spec_bits(value))
+                 for value in bits.values()):
             problems.append(f"output_bits must be below {width}")
     else:
         if reset_state not in states:
@@ -484,12 +546,16 @@ def logic_equations(machine: Fsm, ports: tuple[interface.Port, ...]) -> dict[str
     rows, dont_cares, width, widths = _logic_rows(machine, ports)
     names = _var_names(machine, width, widths)
     equations: dict[str, str] = {}
-    for port_name, bit in machine.output_bits.items():
-        ones = {index for index, code in rows.items() if (code >> bit) & 1}
-        expression = _minimise(ones, dont_cares, names)
-        if not expression:
-            return {}
-        equations[port_name] = expression
+    for port_name, spec in machine.output_bits.items():
+        lanes = []
+        for bit in _spec_bits(spec):
+            ones = {index for index, code in rows.items() if (code >> bit) & 1}
+            expression = _minimise(ones, dont_cares, names)
+            if not expression:
+                return {}
+            lanes.append(expression)
+        equations[port_name] = (lanes[0] if len(lanes) == 1
+                                else "{" + ", ".join(lanes) + "}")
     return equations
 
 
@@ -607,8 +673,13 @@ def logic_bench(machine: Fsm, ports: tuple[interface.Port, ...], *,
             stimulus = {machine.state_input: code}
             for name, value in zip(machine.inputs, values):
                 stimulus[name] = value
-            cases.append((stimulus, {name: (next_code >> bit) & 1
-                                     for name, bit in machine.output_bits.items()}))
+            expected = {}
+            for name, spec in machine.output_bits.items():
+                value = 0
+                for bit in _spec_bits(spec):
+                    value = (value << 1) | ((next_code >> bit) & 1)
+                expected[name] = value
+            cases.append((stimulus, expected))
     return tablebench.render_cases(cases, inputs, outputs, top)
 
 

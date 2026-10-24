@@ -117,7 +117,10 @@ module only computes the next-state bits it exposes. Transcribe the state machin
 - state_input: the input port that carries the current state.
 - state_codes: the assignment the problem states (a one-hot code is 1, 2, 4, ...).
   If the problem gives none, use 0, 1, 2, ... in state order.
-- output_bits: map each output port to the next-state bit index it exposes
+- output_bits: map each output port to the next-state bit index it exposes. A port
+  that carries a single bit gets one index: {"Y1": 1}. A port that carries the whole
+  next state gets one index per bit, most significant first: {"next_state": [1, 0]}.
+  Every output port must appear.
   (for example Y1 -> 1). The bits are of the NEXT state, not of the current one.
 - inputs: only the data input ports the transitions test, never the state input.
 - Every state needs exactly one transition for every combination of those inputs.

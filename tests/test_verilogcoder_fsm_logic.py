@@ -157,3 +157,73 @@ def test_an_empty_handoff_falls_back_to_the_computed_module(monkeypatch, tmp_pat
     task = TaskState(task_id="t", prompt=PROMPT)
     result = loop.solve(task, object(), Budget(total_seconds=300), tmp_path, max_debug=0)
     assert result.passed is True and "fsm_synth" in [stage.name for stage in task.attempts]
+
+
+# --- how the model happens to write a code or a bit index --------------------
+
+ONEHOT_PORTS = (interface.Port("input", "y", 6), interface.Port("input", "w", 1),
+                interface.Port("output", "Y1", 1))
+ONEHOT_PROMPT = PROMPT.replace("y (3 bits)", "y (6 bits)")
+
+
+def test_bit_string_state_codes_are_read_as_binary():
+    """091 wrote {"A": "000001", "F": "100000"}; int("000010") is ten, not two."""
+    data = payload()
+    data["state_codes"] = {"A": "000001", "B": "000010", "C": "000100",
+                           "D": "001000", "E": "010000", "F": "100000"}
+    spec, problems = fsm.parse(data, ONEHOT_PORTS, ONEHOT_PROMPT)
+    assert problems == [] and spec is not None
+    assert spec.state_codes["B"] == 2 and spec.state_codes["F"] == 32
+    assert fsm.logic_equations(spec, ONEHOT_PORTS)
+
+
+WIDE_PROMPT = """ - input  state (2 bits)
+ - input  in
+ - output next_state (2 bits)
+
+  State | Next state in=0 | Next in=1
+  A     | A              | B
+  B     | C              | B
+  C     | A              | D
+  D     | C              | B
+"""
+
+WIDE_QUOTE = """  State | Next state in=0 | Next in=1
+  A     | A              | B
+  B     | C              | B
+  C     | A              | D
+  D     | C              | B"""
+
+WIDE_PORTS = (interface.Port("input", "state", 2), interface.Port("input", "in", 1),
+              interface.Port("output", "next_state", 2))
+
+
+def wide_payload(output_bits):
+    return {
+        "kind": "fsm", "quote": WIDE_QUOTE,
+        "states": ["A", "B", "C", "D"], "reset_state": "A", "moore": True,
+        "inputs": ["in"], "state_input": "state",
+        "state_codes": {"A": 0, "B": 1, "C": 2, "D": 3},
+        "output_bits": output_bits,
+        "transitions": [
+            {"from": "A", "when": {"in": 0}, "to": "A"},
+            {"from": "A", "when": {"in": 1}, "to": "B"},
+            {"from": "B", "when": {"in": 0}, "to": "C"},
+            {"from": "B", "when": {"in": 1}, "to": "B"},
+            {"from": "C", "when": {"in": 0}, "to": "A"},
+            {"from": "C", "when": {"in": 1}, "to": "D"},
+            {"from": "D", "when": {"in": 0}, "to": "C"},
+            {"from": "D", "when": {"in": 1}, "to": "B"}],
+    }
+
+
+def test_an_output_that_is_the_whole_next_state_takes_a_bit_per_lane():
+    """100_fsm3comb exposes next_state as a 2-bit port; one index cannot say that."""
+    spec, problems = fsm.parse(wide_payload({"next_state": [1, 0]}), WIDE_PORTS, WIDE_PROMPT)
+    assert problems == [] and spec is not None
+    assert spec.output_bits["next_state"] == (1, 0)
+    text = fsm.logic_module(spec, WIDE_PORTS)
+    assert "assign next_state = {" in text
+    bench = fsm.logic_bench(spec, WIDE_PORTS)
+    assert "next_state = 2'd" in bench or "next_state" in bench
+
