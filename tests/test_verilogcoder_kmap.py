@@ -153,15 +153,12 @@ def test_the_bench_drives_whole_signals_and_checks_every_cell():
 
 
 def test_the_loop_uses_the_map_instead_of_asking_for_rtl(monkeypatch, tmp_path):
-    from verilogcoder import entities as entity_stage
     from verilogcoder import extract, loop, planner, simulate
     from verilogcoder.task import Budget, TaskState
 
     spec, _ = kmap.parse(table_2x2(), PORTS, PROMPT)
     monkeypatch.setattr(extract, "kmap", lambda *a, **k: (spec, "2x2 map"))
     monkeypatch.setattr(planner, "make_plan", lambda *a, **k: ([], 0.0, "0 subtasks"))
-    monkeypatch.setattr(entity_stage, "extract", lambda *a, **k: (
-        {"signals": [], "state_transitions": "", "examples": ""}, 0.0))
     monkeypatch.setattr(planner, "write_module", lambda *a, **k: (_ for _ in ()).throw(
         AssertionError("the model must not write RTL for a checked map")))
     monkeypatch.setattr(simulate, "run", lambda *a, **k: simulate.SimResult(kind="passed"))

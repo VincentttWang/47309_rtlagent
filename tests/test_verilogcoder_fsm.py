@@ -110,7 +110,6 @@ def test_the_bench_clocks_and_checks_the_delayed_output():
 
 
 def test_the_loop_takes_the_state_machine_path(monkeypatch, tmp_path):
-    from verilogcoder import entities as entity_stage
     from verilogcoder import extract, loop, planner, simulate
     from verilogcoder.task import Budget, TaskState
 
@@ -121,8 +120,6 @@ def test_the_loop_takes_the_state_machine_path(monkeypatch, tmp_path):
     monkeypatch.setattr(extract, "verify", lambda *a, **k: (True, "agrees", None, 1.0))
     monkeypatch.setattr(extract, "handoff", lambda *a, **k: Answer(text="", ok=False))
     monkeypatch.setattr(planner, "make_plan", lambda *a, **k: ([], 0.0, "0 subtasks"))
-    monkeypatch.setattr(entity_stage, "extract", lambda *a, **k: (
-        {"signals": [], "state_transitions": "", "examples": ""}, 0.0))
     monkeypatch.setattr(planner, "write_module", lambda *a, **k: (_ for _ in ()).throw(
         AssertionError("the model must not write RTL for a checked table")))
     monkeypatch.setattr(simulate, "run", lambda *a, **k: simulate.SimResult(kind="passed"))

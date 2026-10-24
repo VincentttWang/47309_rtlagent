@@ -58,7 +58,6 @@ def make_plan(client: Client, spec: str, *, max_subtasks: int = 6,
 
 def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "TopModule",
                  timeout_each: float | None = None, examples: str = "",
-                 retrieved: dict[str, str] | None = None,
                  budget=None, tail_needed: float = 260.0) -> tuple[str, list[dict]]:
     """Complete the module subtask by subtask, feeding the previous code forward.
 
@@ -71,7 +70,6 @@ def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "Top
     """
     steps: list[dict] = []
     code = ""
-    retrieved = retrieved or {}
     if not plan:
         plan = [{"id": "1", "content": f"Implement {top} fully.", "source": spec}]
     for index, item in enumerate(plan):
@@ -82,7 +80,7 @@ def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "Top
         prompt = prompts.COMPLETE.format(
             spec=spec, previous=code or "(nothing yet)",
             task=item["content"], source=item.get("source") or "",
-            examples=examples or "(none)", retrieved=retrieved.get(item["id"]) or "(none)")
+            examples=examples or "(none)")
         # 4096 is the declared output cap; anything smaller truncates the reply
         # mid-module on a reasoning model, and an unclosed fence yields nothing.
         answer = client.ask(prompt, max_tokens=4096, timeout=timeout_each,
@@ -105,7 +103,7 @@ def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "Top
         prompt = prompts.COMPLETE.format(
             spec=spec, previous="(nothing yet)",
             task=f"Write the complete {top} module now.", source="(the whole problem above)",
-            examples=examples or "(none)", retrieved="(none)")
+            examples=examples or "(none)")
         answer = client.ask(prompt, max_tokens=4096, timeout=timeout_each,
                             label="complete_retry")
         candidate = extract_module(answer.text, top, allow_any=True) or ""

@@ -108,7 +108,6 @@ def test_the_bench_drives_each_state_code():
 
 
 def test_the_loop_hands_the_equations_to_the_model(monkeypatch, tmp_path):
-    from verilogcoder import entities as entity_stage
     from verilogcoder import extract, loop, planner, simulate
     from verilogcoder.client import Answer
     from verilogcoder.task import Budget, TaskState
@@ -126,8 +125,6 @@ def test_the_loop_hands_the_equations_to_the_model(monkeypatch, tmp_path):
     monkeypatch.setattr(extract, "verify", lambda *a, **k: (True, "agrees", None, 1.0))
     monkeypatch.setattr(extract, "handoff", fake_handoff)
     monkeypatch.setattr(planner, "make_plan", lambda *a, **k: ([], 0.0, "0 subtasks"))
-    monkeypatch.setattr(entity_stage, "extract", lambda *a, **k: (
-        {"signals": [], "state_transitions": "", "examples": ""}, 0.0))
     monkeypatch.setattr(planner, "write_module", lambda *a, **k: (_ for _ in ()).throw(
         AssertionError("the model must not write the logic from scratch")))
     monkeypatch.setattr(simulate, "run", lambda *a, **k: simulate.SimResult(kind="passed"))
@@ -143,7 +140,6 @@ def test_the_loop_hands_the_equations_to_the_model(monkeypatch, tmp_path):
 
 
 def test_an_empty_handoff_falls_back_to_the_computed_module(monkeypatch, tmp_path):
-    from verilogcoder import entities as entity_stage
     from verilogcoder import extract, loop, planner, simulate
     from verilogcoder.client import Answer
     from verilogcoder.task import Budget, TaskState
@@ -153,8 +149,6 @@ def test_an_empty_handoff_falls_back_to_the_computed_module(monkeypatch, tmp_pat
     monkeypatch.setattr(extract, "verify", lambda *a, **k: (True, "agrees", None, 1.0))
     monkeypatch.setattr(extract, "handoff", lambda *a, **k: Answer(text="", ok=False))
     monkeypatch.setattr(planner, "make_plan", lambda *a, **k: ([], 0.0, "0 subtasks"))
-    monkeypatch.setattr(entity_stage, "extract", lambda *a, **k: (
-        {"signals": [], "state_transitions": "", "examples": ""}, 0.0))
     monkeypatch.setattr(planner, "write_module", lambda *a, **k: (_ for _ in ()).throw(
         AssertionError("fallback should be the computed module")))
     monkeypatch.setattr(simulate, "run", lambda *a, **k: simulate.SimResult(kind="passed"))

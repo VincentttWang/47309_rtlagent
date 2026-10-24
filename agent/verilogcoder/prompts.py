@@ -49,9 +49,6 @@ COMPLETE = """You are a Verilog RTL designer writing SystemVerilog for Vivado 20
 [Source from the problem]
 {source}
 
-[Related signals and notes]
-{retrieved}
-
 [Rules]
 - Output the COMPLETE module, not a diff: keep the finished parts exactly as they are.
 - Only ports listed in the problem. No extra reset/clock. No typedef enum.

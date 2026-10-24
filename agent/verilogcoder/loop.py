@@ -10,8 +10,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from verilogcoder import entities as entity_stage
-from verilogcoder import (extract, fsm, interface, kmap, planner, prompts, retrieval,
+from verilogcoder import (extract, fsm, interface, kmap, planner, prompts,
                           invariants as inv_model, simulate, structbench, tablebench, wavecombo,
                           waveframes, waveform)
 from verilogcoder.icl import ICL_EXAMPLES
@@ -198,19 +197,6 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                                             timeout=budget.slice(0.3, 220.0))
     task.record("plan", seconds, bool(plan), note)
 
-    started = time.monotonic()
-    entities, seconds = entity_stage.extract(client, spec,
-                                             timeout=budget.slice(0.2, 90.0))
-    task.record("entities", seconds, bool(entities.get("signals")),
-                f"{len(entities.get('signals') or [])} signals")
-
-    started = time.monotonic()
-    graph = retrieval.build(plan, entities)
-    retrieved = {item["id"]: retrieval.query(graph, item["id"]) for item in plan}
-    task.record("retrieval", time.monotonic() - started,
-                any(retrieved.values()),
-                f"{sum(1 for text in retrieved.values() if text)}/{len(plan)} subtasks with context")
-
     # A K-map is data, not code: transcribe it, check it, emit the minimised
     # SOP. The model never writes RTL on this path, so a wrong map is the only
     # way it can fail — and a wrong map is refused rather than used.
@@ -310,7 +296,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     if not module:
         started = time.monotonic()
         module, steps = planner.write_module(
-            client, spec, plan, top=top, retrieved=retrieved, budget=budget,
+            client, spec, plan, top=top, budget=budget,
             examples=ICL_EXAMPLES, timeout_each=budget.slice(0.35, 240.0))
         chars = [step["chars"] for step in steps]
         errors = [step["error"] for step in steps if step.get("error")]
