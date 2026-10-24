@@ -218,6 +218,10 @@ SystemVerilog and do not describe the module — only the assertions.
   implies — whenever <when> holds, <then> must hold
   equals  — <signal> must equal <expr>
   range   — <signal> is between min and max
+  after   — once <trigger> happens, <hold> must stay true until reset. Use it for
+            anything that happens over cycles ("stays high until reset",
+            "remains 1 after a 1-to-0 transition"). Give trigger and hold; the
+            hold is first checked one cycle after the trigger.
 - Expressions use only port names, bit selects (in[3]), the operators
   & | ^ ~ ! == != < > <= >= and ?:, and numeric literals such as 3'd5.
   No assignments, no if, no $, no function calls.

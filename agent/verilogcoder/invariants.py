@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 
 from verilogcoder import interface
 
-KINDS = {"implies", "equals", "range"}
+KINDS = {"implies", "equals", "range", "after"}
 MAX_BITS = 10
 
 # Only operators, signal references and literals. A statement, a comment or a
@@ -46,6 +46,8 @@ class Rule:
     text: str                      # the verilog predicate, already negated-safe
     quote: str
     detail: str = ""
+    trigger: str = ""              # ``after`` only
+    hold: str = ""
 
 
 @dataclass
@@ -61,7 +63,7 @@ class Invariants:
 
 def _predicate(check: dict) -> str | None:
     kind = str(check.get("kind") or "").strip().lower()
-    if kind not in KINDS:
+    if kind not in KINDS or kind == "after":
         return None
     if kind == "implies":
         when, then = check.get("when"), check.get("then")
@@ -143,6 +145,9 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
 
     problems: list[str] = []
     known = {port.name for port in ports}
+    # "changes from 1 in one clock cycle to 0 the next" can only be said with the
+    # previous sample in hand, and the bench provides it as ``prev_<port>``.
+    known |= {f"prev_{port.name}" for port in ports if port.direction == "input"}
     outputs = {port.name for port in ports if port.direction == "output"}
     rules: list[Rule] = []
     touched: set[str] = set()
@@ -155,6 +160,48 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
         if not isinstance(check, dict):
             problems.append(f"rule {index} has no check")
             continue
+        quote = str(item.get("quote") or "").strip()
+        kind = str(check.get("kind") or "").strip().lower()
+
+        if kind == "after":
+            # "after the trigger, the hold must stay true until reset" — the one
+            # shape that needs a cycle, not an expression.
+            trigger = str(check.get("trigger") or "").strip()
+            hold = str(check.get("hold") or "").strip()
+            if not trigger or not hold:
+                problems.append(f"rule {index}: after needs both trigger and hold")
+                continue
+            bad = ""
+            for label, expr in (("trigger", trigger), ("hold", hold)):
+                if not ALLOWED.match(expr):
+                    bad = f"rule {index}: {label} has characters outside the alphabet"
+                elif not _balanced(expr):
+                    bad = f"rule {index}: {label} has unbalanced parentheses"
+                elif _signals(expr) - known:
+                    bad = f"rule {index}: {label} uses unknown signals {sorted(_signals(expr) - known)}"
+                if bad:
+                    break
+            if bad:
+                problems.append(bad)
+                continue
+            resets = {port.name for port in ports if port.direction == "input"
+                      and any(key in port.name.lower() for key in ("reset", "rst"))}
+            if _signals(trigger) & resets:
+                # The armed flag is cleared by reset, so a rule that also fires on
+                # it can never be checked. "reset clears the output" belongs in an
+                # implies rule, where it is one condition on one cycle.
+                problems.append(f"rule {index}: after must not trigger on the reset signal")
+                continue
+            if not quote or not passage_appears(quote, prompt):
+                problems.append(f"rule {index}: the quote does not appear in the problem")
+                continue
+            touched |= _signals(hold) & outputs
+            rules.append(Rule(id=str(item.get("id") or f"r{index + 1}"), kind="after",
+                              text="", quote=quote,
+                              detail=str(item.get("invariant") or "")[:120],
+                              trigger=trigger, hold=hold))
+            continue
+
         text = _predicate(check)
         if not text:
             problems.append(f"rule {index}: unsupported check {check.get('kind')!r}")
@@ -170,7 +217,6 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
         if unknown:
             problems.append(f"rule {index}: unknown signals {sorted(unknown)}")
             continue
-        quote = str(item.get("quote") or "").strip()
         if not quote or not passage_appears(quote, prompt):
             problems.append(f"rule {index}: the quote does not appear in the problem")
             continue
@@ -200,9 +246,50 @@ def _bits(ports: tuple[interface.Port, ...]) -> tuple[list[interface.Port], int]
     return inputs, sum(port.width for port in inputs)
 
 
+def _tag(name: str) -> str:
+    return re.sub(r"[^\w]", "_", str(name))[:20]
+
+
+def _clock_port(ports: tuple[interface.Port, ...]) -> str:
+    for port in ports:
+        if port.direction == "input" and port.name.lower() in {"clk", "clock", "clk_i"}:
+            return port.name
+    return ""
+
+
+def _reset_port(ports: tuple[interface.Port, ...]) -> str:
+    for port in ports:
+        if port.direction == "input" and any(key in port.name.lower()
+                                            for key in ("reset", "rst")):
+            return port.name
+    return ""
+
+
+def _mismatch(rule: Rule) -> list[str]:
+    tag = _tag(rule.id)
+    clean = lambda text: text.replace(chr(34), chr(39))
+    return [
+        f"        $display(\"MISMATCH t=%0t signal={tag} expected=holds "
+        f"actual=violated\", $time);",
+        f'        $display("  invariant: {clean(rule.detail)[:60]}");',
+        f'        $display("  quote: {clean(rule.quote)[:80]}");',
+        "        errors = errors + 1;",
+    ]
+
+
 def build(invariants: Invariants, ports: tuple[interface.Port, ...],
           top: str = "TopModule") -> str:
-    """Exhaustive stimulus; every invariant is one ``if`` in the loop."""
+    """The bench that fits the rules: a sweep for combinational, cycles for after."""
+    if any(rule.kind == "after" for rule in invariants.rules):
+        clock = _clock_port(ports)
+        if not clock:
+            return ""                 # an ``after`` rule without a clock cannot run
+        return _sequential(invariants, ports, clock, top)
+    return _combinational(invariants, ports, top)
+
+
+def _combinational(invariants: Invariants, ports: tuple[interface.Port, ...],
+                   top: str) -> str:
     inputs, bits = _bits(ports)
     if not inputs or bits > MAX_BITS:
         return ""
@@ -225,18 +312,77 @@ def build(invariants: Invariants, ports: tuple[interface.Port, ...],
         lines.append(f"      {port.name} = k[{cursor} +: {port.width}];")
     lines.append("      #1;")
     for rule in invariants.rules:
-        tag = re.sub(r"[^\w]", "_", rule.id)[:20]
         lines.append(f"      if (!({rule.text})) begin")
-        # The mismatch line has to carry the fields the simulator looks for,
-        # otherwise a violated assertion is reported as a simulation error
-        # and the repair stage never sees it.
-        lines.append(f'        $display("MISMATCH t=%0t signal={tag} expected=holds '
-                     f'actual=violated", $time);')
-        lines.append(f'        $display("  invariant: '
-                     f'{rule.detail[:60].replace(chr(34), chr(39))}");')
-        lines.append(f'        $display("  quote: '
-                     f'{rule.quote[:80].replace(chr(34), chr(39))}");')
-        lines.append("        errors = errors + 1;")
+        lines.extend(_mismatch(rule))
+        lines.append("      end")
+    lines.append("    end")
+    lines.append('    if (errors == 0) $display("TEST PASSED");')
+    lines.append("    $finish;")
+    lines.append("  end")
+    lines.append("endmodule")
+    return "\n".join(lines) + "\n"
+
+
+def _sequential(invariants: Invariants, ports: tuple[interface.Port, ...],
+                clock: str, top: str) -> str:
+    """Cycles, not vectors: ``after`` needs a trigger to be seen, then held.
+
+    The armed flag is set on the clock edge that sees the trigger, so the hold
+    is first checked one cycle later — the design gets a cycle to react, and a
+    rule that needs two would be written as a later trigger.
+    """
+    inputs, bits = _bits(ports)
+    outputs = [port for port in ports if port.direction == "output"]
+    reset = _reset_port(ports)
+    after = [rule for rule in invariants.rules if rule.kind == "after"]
+    combo = [rule for rule in invariants.rules if rule.kind != "after"]
+    steps = max(64, 4 * (1 << min(bits, 5))) if bits else 64
+
+    lines = ["`timescale 1ps/1ps", "module tb();", f"  logic {clock};"]
+    for port in inputs + outputs:
+        lines.append(f"  logic [{port.width - 1}:0] {port.name};"
+                     if port.width > 1 else f"  logic {port.name};")
+    if reset:
+        lines.append(f"  logic {reset};")
+    lines.append("  integer errors;")
+    lines.append("  integer k;")
+    for port in inputs:
+        lines.append(f"  logic [{port.width - 1}:0] prev_{port.name};")
+    for rule in after:
+        lines.append(f"  logic armed_{_tag(rule.id)};")
+    connections = [f".{port.name}({port.name})" for port in ports
+                   if port.direction in {"input", "output"}]
+    lines.append(f"  {top} dut (" + ", ".join(connections) + ");")
+    lines.append(f"  initial begin {clock} = 0; forever #5 {clock} = ~{clock}; end")
+    for port in inputs:
+        lines.append(f"  always_ff @(posedge {clock}) prev_{port.name} <= {port.name};")
+    for rule in after:
+        tag = _tag(rule.id)
+        lines.append(f"  always_ff @(posedge {clock}) begin")
+        head_line = (f"    if ({reset}) armed_{tag} <= 1'b0;\n    else if "
+                     if reset else "    if ")
+        lines.append(head_line + f"({rule.trigger}) armed_{tag} <= 1'b1;")
+        lines.append("  end")
+    lines.append("  initial begin")
+    lines.append("    errors = 0;")
+    if reset:
+        lines.append(f"    {reset} = 1; #12; {reset} = 0;")
+    for port in inputs:
+        lines.append(f"    {port.name} = '0;")
+    lines.append(f"    for (k = 0; k < {steps}; k = k + 1) begin")
+    # Counting up covers every value with no width arithmetic; a bit slice of
+    # ``k`` would run off the end as soon as the input is wider than the counter.
+    for port in inputs:
+        lines.append(f"      {port.name} = {port.name} + 1'b1;")
+    lines.append(f"      @(posedge {clock}); #1;")
+    for rule in after:
+        tag = _tag(rule.id)
+        lines.append(f"      if (armed_{tag} && !({rule.hold})) begin")
+        lines.extend(_mismatch(rule))
+        lines.append("      end")
+    for rule in combo:
+        lines.append(f"      if (!({rule.text})) begin")
+        lines.extend(_mismatch(rule))
         lines.append("      end")
     lines.append("    end")
     lines.append('    if (errors == 0) $display("TEST PASSED");')

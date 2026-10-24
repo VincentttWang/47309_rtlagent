@@ -70,11 +70,13 @@ def _invariant_hint(prompt: str, ports) -> bool:
         return False
     if "karnaugh" in text.lower():
         return False
+    _, bits = inv_model._bits(ports)
+    if bits == 0:
+        return False
     if any(port.name.lower() in {"clk", "clock"}
            for port in ports if port.direction == "input"):
-        return False
-    _, bits = inv_model._bits(ports)
-    return 0 < bits <= inv_model.MAX_BITS
+        return True      # clocked: the bench counts cycles, width does not matter
+    return bits <= inv_model.MAX_BITS
 
 
 def _fsm_hint(prompt: str) -> bool:
@@ -302,9 +304,12 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     # A table in the problem is a better oracle than anything the model can
     # write, and it is free. When the map was checked, its bench is used
     # directly: module and bench then share one source of truth.
-    # A prose problem has no data to check against, so the model's own testbench
-    # is a restatement of its own reading. One assertion per sentence is not:
-    # it comes from the problem and it runs against any implementation.
+    # A prose problem has no data to check against, so a testbench the model
+    # writes is a restatement of its own reading — 17 problems passed their own
+    # bench and failed the grader this round. One assertion per sentence is
+    # different: the quote ties it to the problem, and it runs against any
+    # implementation. When no such assertion can be extracted, the honest answer
+    # is to deliver without a verdict rather than to invent one.
     checked = None
     if (ports and env_flag("VC_INVARIANTS") and not kmap_spec
             and not wave_spec and not wave_table and not fsm_spec
@@ -327,14 +332,22 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     elif fsm_spec:
         testbench, bench_source = fsm.bench(fsm_spec, ports, top=top), "fsm_spec"
         task.record("testbench_table", 0.0, bool(testbench), fsm_spec.summary())
-    elif checked:
+    elif checked and inv_model.build(checked, ports, top=top):
         testbench, bench_source = inv_model.build(checked, ports, top=top), "invariants"
-        task.record("testbench_invariants", 0.0, bool(testbench), checked.summary())
+        task.record("testbench_invariants", 0.0, True, checked.summary())
     else:
         bench = tablebench.build(task.prompt, ports, top=top) if ports else None
         if bench:
             testbench, bench_source = bench.text, "table"
             task.record("testbench_table", 0.0, True, bench.detail)
+        elif not env_flag("VC_MODEL_TB", False):
+            # Third route: the problem states nothing a check could stand on, so
+            # a bench here would only restate the model's reading of it. Deliver
+            # without a verdict and say so, instead of passing ourselves.
+            testbench, bench_source = "", "none"
+            unverified = True
+            task.record("testbench_skipped", 0.0, True,
+                        "no checkable requirement in the problem")
         else:
             started = time.monotonic()
             testbench, seconds = planner.write_testbench(
@@ -348,11 +361,14 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                     top=top, timeout=budget.slice(0.3, 150.0))
                 task.record("testbench_retry", seconds, bool(testbench), "empty bench")
             bench_source = "model"
-    if not testbench and ports:
+    if not testbench and ports and bench_source != "none":
         testbench, bench_source = structbench.build(ports, top), "struct"
         task.record("testbench_struct", 0.0, bool(testbench), "no model testbench")
     if not testbench:
-        result.reason = "no_testbench"
+        # "none" is a decision, not a failure: the problem offered nothing a
+        # check could stand on, so the module ships on its own and the trace says
+        # so. Anything else really did fail to produce a bench.
+        result.reason = "unverified" if bench_source == "none" else "no_testbench"
         return result
 
     diagnosis = ""

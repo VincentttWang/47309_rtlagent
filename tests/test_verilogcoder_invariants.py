@@ -95,3 +95,55 @@ def test_the_bench_drives_every_input_bit():
     spec, _ = invariants.parse(payload(rules), PORTS, PROMPT)
     bench = invariants.build(spec, PORTS)
     assert "in = k[0 +: 8];" in bench
+
+
+SEQ_PROMPT = """ - input  clk
+ - input  reset
+ - input  in  (8 bits)
+ - output pedge (8 bits)
+
+The output bit should be set the cycle after a 0 to 1 transition occurs.
+It stays set until the register is reset with the active high synchronous reset.
+"""
+
+
+def seq_ports():
+    return interface.parse(SEQ_PROMPT)
+
+
+def test_an_after_rule_needs_a_trigger_and_a_hold():
+    payload = {"kind": "invariants", "quote": "- output pedge (8 bits)",
+               "rules": [{"id": "r1", "quote": "stays set until the register is reset",
+                          "check": {"kind": "after", "trigger": "prev_in & ~in"}}],
+               "ambiguities": []}
+    spec, problems = invariants.parse(payload, seq_ports(), SEQ_PROMPT)
+    assert spec is None and any("trigger and hold" in item for item in problems)
+
+
+def test_a_clocked_problem_gets_a_cycle_bench_not_a_sweep():
+    payload = {"kind": "invariants", "quote": "- output pedge (8 bits)",
+               "rules": [{"id": "hold", "quote": "stays set until the register is reset",
+                          "invariant": "pedge holds until reset",
+                          "check": {"kind": "after",
+                                    "trigger": "prev_in & ~in", "hold": "pedge"}}],
+               "ambiguities": []}
+    spec, problems = invariants.parse(payload, seq_ports(), SEQ_PROMPT)
+    assert problems == [] and spec is not None
+    bench = invariants.build(spec, seq_ports())
+    assert "forever #5 clk" in bench or "forever #5" in bench
+    assert "always_ff @(posedge clk)" in bench and "armed_hold" in bench
+    assert "@(posedge clk); #1;" in bench
+    assert "reset = 1;" in bench
+
+
+def test_an_after_rule_without_a_clock_is_refused():
+    prompt = " - input  in\n - output out\n\nThe output stays high until reset.\n"
+    ports = interface.parse(prompt)
+    payload = {"kind": "invariants", "quote": "- output out",
+               "rules": [{"id": "r1", "quote": "the output stays high until reset",
+                          "check": {"kind": "after", "trigger": "in", "hold": "out"}}],
+               "ambiguities": []}
+    spec, problems = invariants.parse(payload, ports, prompt)
+    # parse accepts it; build is where the missing clock shows up
+    assert spec is not None
+    assert invariants.build(spec, ports) == ""
