@@ -279,11 +279,18 @@ def _mismatch(rule: Rule) -> list[str]:
 
 def build(invariants: Invariants, ports: tuple[interface.Port, ...],
           top: str = "TopModule") -> str:
-    """The bench that fits the rules: a sweep for combinational, cycles for after."""
-    if any(rule.kind == "after" for rule in invariants.rules):
+    """The bench that fits the rules: a sweep for combinational, cycles otherwise.
+
+    A rule that mentions ``prev_<port>`` needs a clock even when it is written as
+    an implies: the shadow register only exists in the cycle bench. 054 produced
+    exactly that and the sweep bench failed to compile on an undeclared prev_in.
+    """
+    needs_cycle = any(rule.kind == "after" or "prev_" in (rule.text + rule.trigger + rule.hold)
+                      for rule in invariants.rules)
+    if needs_cycle:
         clock = _clock_port(ports)
         if not clock:
-            return ""                 # an ``after`` rule without a clock cannot run
+            return ""                 # nothing here can be observed over cycles
         return _sequential(invariants, ports, clock, top)
     return _combinational(invariants, ports, top)
 

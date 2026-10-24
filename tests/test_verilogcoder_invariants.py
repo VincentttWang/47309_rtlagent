@@ -147,3 +147,17 @@ def test_an_after_rule_without_a_clock_is_refused():
     # parse accepts it; build is where the missing clock shows up
     assert spec is not None
     assert invariants.build(spec, ports) == ""
+
+
+def test_a_rule_that_mentions_prev_forces_the_cycle_bench():
+    """054 wrote implies rules over prev_in; the sweep bench had no such signal."""
+    payload = {"kind": "invariants", "quote": "- output pedge (8 bits)",
+               "rules": [{"id": "r1", "quote": "set the cycle after a 0 to 1 transition occurs",
+                          "invariant": "pedge marks a 0->1",
+                          "check": {"kind": "implies",
+                                    "when": "prev_in[0]==0 && in[0]==1", "then": "pedge[0]"}}],
+               "ambiguities": []}
+    spec, problems = invariants.parse(payload, seq_ports(), SEQ_PROMPT)
+    assert problems == []
+    bench = invariants.build(spec, seq_ports())
+    assert "prev_in" in bench and "@(posedge clk)" in bench
