@@ -214,6 +214,12 @@ SystemVerilog and do not describe the module — only the assertions.
 
 [Rules]
 - One rule per requirement. Every output port must be mentioned by at least one rule.
+- Use "equals" whenever the problem fixes the value, and put the condition in the
+  expression: {"kind":"equals","signal":"pedge[0]","expr":"(prev_in[0]==0 && in[0]==1) ? 1'b1 : 1'b0"}.
+  "implies" states one direction only and a wrong design slips through it: the rule
+  "on a 0-to-1 edge pedge is 1" is satisfied by a design that simply outputs
+  pedge = in. Only use "implies" when the problem really says nothing about the
+  other case.
 - check.kind is exactly one of:
   implies — whenever <when> holds, <then> must hold
   equals  — <signal> must equal <expr>
