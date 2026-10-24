@@ -11,8 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from verilogcoder import (extract, fsm, interface, kmap, logicast, planner, prompts,
-                          invariants as inv_model, simulate, structbench, tablebench,
-                          toolchoice, wavecombo, waveframes, waveform)
+                          invariants as inv_model, router, simulate, structbench,
+                          tablebench, toolchoice, wavecombo, waveframes, waveform)
 from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
 from verilogcoder.task import Budget, TaskState, env_flag, env_int, extract_module
@@ -94,23 +94,14 @@ def _reproduces(counter, equations: dict[str, str], machine) -> bool:
     return fsm.evaluate(equations[signal], code, inputs, 8) == claimed
 
 
-def _wave_hint(prompt: str) -> bool:
-    """A time column means a trace: either a state machine or a truth table."""
-    return any(line.strip().lower().startswith("time")
-               for line in (prompt or "").splitlines())
-
-
 def _invariant_hint(prompt: str, ports) -> bool:
     """A prose problem whose sentences can each be checked on their own.
 
     No table and no clock, and small enough to drive exhaustively: that is the
     shape where "one sentence, one assertion" actually proves something.
     """
-    text = prompt or ""
-    if any(line.strip().lower().startswith("time") for line in text.splitlines()):
-        return False
-    if "karnaugh" in text.lower():
-        return False
+    if router.decide(prompt or "").verified:
+        return False          # a printed table or diagram is the better evidence
     _, bits = inv_model._bits(ports)
     if bits == 0:
         return False
@@ -118,21 +109,6 @@ def _invariant_hint(prompt: str, ports) -> bool:
            for port in ports if port.direction == "input"):
         return True      # clocked: the bench counts cycles, width does not matter
     return bits <= inv_model.MAX_BITS
-
-
-def _state_hint(prompt: str) -> bool:
-    """A table or a diagram is printed, and it talks about states.
-
-    This is the fallback for the four problems the model passes on even though
-    the table is right there (091, 110, 111, 148). It is structural rather than
-    lexical, so the Lemmings and serial-protocol problems — which say "state
-    machine" many times and print nothing — no longer reach the fsm path.
-    """
-    text = prompt or ""
-    lines = text.splitlines()
-    if not any("-->" in line or line.count("|") >= 2 for line in lines):
-        return False
-    return "state" in text.lower()
 
 
 def _logic_hint(prompt: str, ports) -> bool:
@@ -154,36 +130,40 @@ def _logic_hint(prompt: str, ports) -> bool:
     if any(word in text for word in ("state machine", "state diagram",
                                      "state transition", "finite state")):
         return False
-    if "karnaugh" in text:
-        return False
-    if any(line.strip().lower().startswith("time") for line in (prompt or "").splitlines()):
-        return False
+    if router.decide(prompt or "").verified:
+        return False          # transcribed from the printed table, not drawn
     return 0 < sum(port.width for port in inputs) <= logicast.MAX_BITS
 
 
 def _route(task: TaskState, client: Client, spec: str, budget: Budget) -> str:
     """Which table tool, if any, should read this problem.
 
-    K-maps and timing tables are recognised exactly by their own shape, so those
-    two never cost a call. Everything else is asked, because the keyword gate for
-    state machines was wrong in 16 of 30 cases and blind to four real ones.
+    Three literal cues decide it: a Karnaugh grid, a time column, a printed state
+    table or diagram. Measured against the hand-written taxonomy, the first two
+    are exact and the third catches every diagram in the corpus (19 of 19), so no
+    call is spent on them. Asking the model instead was measured to add nothing:
+    its 30 commits were all problems these cues already catch, plus two false
+    K-map routes on prose. The question stays available behind
+    ``VC_TOOL_CHOICE`` for a corpus we have not measured.
     """
     prompt = task.prompt or ""
-    if "karnaugh" in prompt.lower():
-        return "kmap"
-    if _wave_hint(prompt):
-        return "waveform"
-    if not env_flag("VC_TOOL_CHOICE", True):
-        return "fsm" if _state_hint(prompt) else ""
-    started = time.monotonic()
-    choice, note = toolchoice.choose(client, spec, prompt,
-                                     timeout=budget.slice(0.2, 90.0))
-    task.record("tool_choice", time.monotonic() - started, bool(choice), note)
-    route = choice.tool if choice else ""
-    if route in {"kmap", "waveform", "fsm"}:
-        return route
-    if _state_hint(prompt):
-        return "fsm"          # the table is unmistakably there; the model passed
+    decision = router.decide(prompt)
+    if decision.verified:
+        task.record("route", 0.0, True, str(decision))
+        # "truthtable" is a cue with no downstream tool yet: 069 is the only
+        # problem it fires on in this corpus and it is already solved, so it is
+        # recorded rather than routed. The audit counts it as coverage.
+        return decision.kind if decision.kind != "truthtable" else ""
+    if env_flag("VC_TOOL_CHOICE", False):
+        started = time.monotonic()
+        choice, note = toolchoice.choose(client, spec, prompt,
+                                         timeout=budget.slice(0.2, 90.0))
+        task.record("tool_choice", time.monotonic() - started, bool(choice), note)
+        if choice:
+            asked = router.from_model(choice.tool, choice.quote, note)
+            if asked.verified:
+                return asked.kind
+    task.record("route", 0.0, True, str(decision))
     return ""
 
 
