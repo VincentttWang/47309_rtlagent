@@ -213,17 +213,18 @@ def test_every_prompt_template_formats():
     """
     from string import Formatter
 
-    from verilogcoder import extract
+    from verilogcoder import extract, logicast
 
     values = {"spec": "x", "problems": "p", "evidence": "e", "equations": "q",
               "error": "err", "module": "m", "top": "T", "max_subtasks": 2,
               "previous": "p", "task": "t", "source": "s", "examples": "e",
               "header": "h", "notes": "n"}
-    for name in dir(extract):
-        text = getattr(extract, name)
-        if not isinstance(text, str) or "{" not in text:
-            continue
-        fields = {field for _, field, _, _ in Formatter().parse(text) if field}
-        missing = fields - set(values)
-        assert not missing, (name, sorted(missing))
-        text.format(**{field: values[field] for field in fields})
+    for module in (extract, logicast):
+        for name in dir(module):
+            text = getattr(module, name)
+            if not isinstance(text, str) or "{" not in text:
+                continue
+            fields = {field for _, field, _, _ in Formatter().parse(text) if field}
+            missing = fields - set(values)
+            assert not missing, (module.__name__, name, sorted(missing))
+            text.format(**{field: values[field] for field in fields})

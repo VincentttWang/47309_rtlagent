@@ -58,7 +58,7 @@ each node pointing at the sentence it comes from.
 - args are input port names or node ids. A whole port is used as one value; for a
   single bit write port[3]. mux takes three args: sel, then the value when sel=1,
   then the value when sel=0.
-- A negation is its own node: {"id": "n2", "op": "not", "args": ["a"]}. Never write
+- A negation is its own node: {{"id": "n2", "op": "not", "args": ["a"]}}. Never write
   a', ~a or !a as an argument.
 - outputs maps every output port to a node id. A port may not be left out.
 - Every sentence of the problem must appear in "sentences" with the ids of the nodes
