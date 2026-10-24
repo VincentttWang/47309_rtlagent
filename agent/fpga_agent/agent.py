@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import hashlib
 import shutil
 import time
@@ -58,11 +59,6 @@ or assign it to an intermediate wire; never replace a permuted slice concatenati
 the raw vector port name directly.
 When truth tables or Karnaugh maps use 1-based variable notation (e.g. x[1]..x[N] for an N-bit vector x),
 map x[k] to physical bit x[k-1], preserving the specified row/column variable order.
-When the specification states 'set/reset to 1' for a multi-bit vector (e.g. 'set q to 1' or 'resets to 1'),
-it means the numeric integer 1 (e.g. 16'd1 or 32'd1, where only LSB=1 and other bits=0).
-NEVER fill all bits with 1 (such as 16'hFFFF) unless the specification explicitly says 'all bits' or 'all-ones'.
-Conversely, when the specification explicitly asks to set 'all bits to 1' or 'every bit to 1',
-assign the replicated all-ones mask (e.g. 16'hFFFF or '1).
 Return one complete implementation with no testbench, reference module, Markdown, or explanation.
 Prefer simple, standard constructs supported by Vivado.
 """ + IMPLEMENTATION_COMPLETENESS
@@ -622,6 +618,35 @@ def run_agent(
             )
         else:
             public_context+='\nUse confirmed literal coordinates consistently; an unconfirmed convention is NOT an accepted mapping. Never infer correctness from agreement with a proposed test.'
+    # Dynamic vector constant context: orthogonal decoupling between all-ones bitmask and scalar integer 1
+    if re.search(r"\b(?:all\s+(?:output\s+)?bits\s+to\s+['\"]?1['\"]?|every\s+bit\s+to\s+['\"]?1['\"]?|all\s+bits\s+['\"]?1['\"]?|all-ones)\b", task.prompt, re.I):
+        public_context += (
+            "\n\nSPECIFICATION GUIDANCE: The requirement to set all bits to '1' means an all-ones bitmask "
+            "(e.g., replicate 1'b1 across all bits, such as 16'hFFFF or ~16'd0 or {WIDTH{1'b1}}), NOT the integer 1."
+        )
+    elif re.search(r"\b(?:set|reset|resets)\s+([A-Za-z_]\w*)\s+to\s+1\b", task.prompt, re.I) or re.search(r"\b(?:set|reset|resets)\s+to\s+1\b", task.prompt, re.I):
+        m = re.search(r"\b(?:set|reset|resets)\s+([A-Za-z_]\w*)\s+to\s+1\b", task.prompt, re.I)
+        target_name = m.group(1) if m else None
+        target_port = None
+        if target_name:
+            for p in design_contract.ports:
+                if p.name == target_name:
+                    target_port = p
+                    break
+        if target_port and target_port.width and target_port.width > 1:
+            w = target_port.width
+            public_context += (
+                f"\n\nSPECIFICATION GUIDANCE: When setting/resetting vector '{target_port.name}' to 1, assign the numeric integer value 1 "
+                f"(e.g., {target_port.name} <= {w}'d1 or 1'b1, where only LSB is 1 and other {w-1} bits are 0)."
+            )
+        else:
+            out_vectors = [p for p in design_contract.ports if p.direction == 'output' and p.width and p.width > 1]
+            if out_vectors:
+                p = out_vectors[0]
+                public_context += (
+                    f"\n\nSPECIFICATION GUIDANCE: When setting/resetting vector '{p.name}' to 1, assign the numeric integer value 1 "
+                    f"(e.g., {p.name} <= {p.width}'d1 or 1'b1, where only LSB is 1 and upper bits are 0)."
+                )
     public_fact_context = public_context
     boundary_review = public_boundary_review(task.prompt)
     (run_dir / "public_boundary_review.json").write_text(

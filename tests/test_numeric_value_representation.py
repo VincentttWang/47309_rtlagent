@@ -135,3 +135,48 @@ def test_bound_review_disambiguates_with_evidence_spans():
     assert result is not None
     assert result['verdict'] == 'rtl_defect'
     assert int(result['expected']) == 1
+
+
+def test_deterministic_cleanup_fixes_vector_all_ones_default():
+    from fpga_agent.candidate import deterministic_cleanup
+    raw_rtl = """
+    module TopModule (
+        input logic [15:0] a,
+        input logic [3:0] sel,
+        output logic [15:0] out
+    );
+        always_comb begin
+            case (sel)
+                4'd0: out = a;
+                default: out = 16'h0001;
+            endcase
+        end
+    endmodule
+    """
+    prompt = "For the unused cases (sel=9 to 15), set all output bits to '1'."
+    res = deterministic_cleanup(raw_rtl, "TopModule", prompt=prompt)
+    assert "16'hFFFF" in res.source
+    assert "normalized fallback default assignment" in " ".join(res.transformations)
+
+
+def test_deterministic_cleanup_leaves_scalar_integer_one_intact_when_prompt_says_set_to_1():
+    from fpga_agent.candidate import deterministic_cleanup
+    raw_rtl = """
+    module TopModule (
+        input logic clk,
+        input logic resetn,
+        output logic [15:0] q
+    );
+        always_ff @(posedge clk) begin
+            if (!resetn)
+                q <= 16'd1;
+            else
+                q <= q + 1;
+        end
+    endmodule
+    """
+    prompt = "When resetn is low, set q to 1."
+    res = deterministic_cleanup(raw_rtl, "TopModule", prompt=prompt)
+    assert "16'd1" in res.source
+    assert "16'hFFFF" not in res.source
+

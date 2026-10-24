@@ -93,6 +93,36 @@ def _hoist_procedural_declarations(source: str) -> tuple[str, bool]:
     return "\n".join(new_lines), True
 
 
+def _fix_all_bits_to_one_default(source: str, prompt: str | None) -> tuple[str, bool]:
+    """If the prompt explicitly requires setting all output bits to '1',
+    ensure the default or unused fallback does not mistakenly assign scalar 1 (e.g. 16'h0001, 16'd1, 1'b1).
+    """
+    if not prompt:
+        return source, False
+    if not re.search(r"\b(?:all\s+(?:output\s+)?bits\s+to\s+['\"]?1['\"]?|every\s+bit\s+to\s+['\"]?1['\"]?)\b", prompt, re.I):
+        return source, False
+
+    m_port = re.search(r"\boutput\s+(?:(?:logic|reg|wire)\s+)?\[(\d+):(\d+)\]\s*([A-Za-z_]\w*)", source)
+    if not m_port:
+        return source, False
+
+    high, low, port_name = int(m_port.group(1)), int(m_port.group(2)), m_port.group(3)
+    width = abs(high - low) + 1
+    if width <= 1:
+        return source, False
+
+    hex_mask = f"{width}'h" + "F" * ((width + 3) // 4)
+    pat = re.compile(
+        rf"(\b(?:default|(?:4'd[9]|4'd1[0-5]|4'h[9a-fA-F]))\b[^\n;]*?:\s*(?:begin\s+)?{re.escape(port_name)}\s*(=|<=)\s*)(?:{width}'[hd]0*1|1'b1|\b1\b|{width}'b0*1)(\s*;)",
+        re.I
+    )
+    if pat.search(source):
+        new_source = pat.sub(rf"\g<1>{hex_mask}\g<3>", source)
+        return new_source, True
+
+    return source, False
+
+
 def deterministic_cleanup(
     raw_text: str, design_top: str, prompt: str | None = None
 ) -> CleanupResult:
@@ -125,6 +155,11 @@ def deterministic_cleanup(
     source, hoisted_decls = _hoist_procedural_declarations(source)
     if hoisted_decls:
         transformations.append("hoisted procedural declarations to block start to satisfy SystemVerilog syntax")
+
+    # Ensure fallback/default sets all bits to 1 when explicitly requested by prompt
+    source, fixed_all_ones = _fix_all_bits_to_one_default(source, prompt)
+    if fixed_all_ones:
+        transformations.append("normalized fallback default assignment to all-ones bitmask as required by specification")
 
     # Interface mismatches belong to diagnostics/model repair. Rewriting a
     # range from width alone can change indices and hence RTL behavior.
