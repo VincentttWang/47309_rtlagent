@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from verilogcoder import (extract, fsm, interface, kmap, planner, prompts,
-                          invariants as inv_model, simulate, structbench, tablebench, wavecombo,
+                          invariants as inv_model, simulate, structbench, tablebench, toolchoice,
+                          wavecombo,
                           waveframes, waveform)
 from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
@@ -78,7 +79,7 @@ def _reproduces(counter, equations: dict[str, str], machine) -> bool:
     return fsm.evaluate(equations[signal], code, inputs, 8) == claimed
 
 
-def _wave_hint(prompt: str, ports) -> bool:
+def _wave_hint(prompt: str) -> bool:
     """A time column means a trace: either a state machine or a truth table."""
     return any(line.strip().lower().startswith("time")
                for line in (prompt or "").splitlines())
@@ -104,11 +105,45 @@ def _invariant_hint(prompt: str, ports) -> bool:
     return bits <= inv_model.MAX_BITS
 
 
-def _fsm_hint(prompt: str) -> bool:
-    """Cheap gate for the state-machine path; the transcription still decides."""
-    text = (prompt or "").lower()
-    return any(word in text for word in ("state machine", "state transition",
-                                         "state diagram", "finite state"))
+def _state_hint(prompt: str) -> bool:
+    """A table or a diagram is printed, and it talks about states.
+
+    This is the fallback for the four problems the model passes on even though
+    the table is right there (091, 110, 111, 148). It is structural rather than
+    lexical, so the Lemmings and serial-protocol problems — which say "state
+    machine" many times and print nothing — no longer reach the fsm path.
+    """
+    text = prompt or ""
+    lines = text.splitlines()
+    if not any("-->" in line or line.count("|") >= 2 for line in lines):
+        return False
+    return "state" in text.lower()
+
+
+def _route(task: TaskState, client: Client, spec: str, budget: Budget) -> str:
+    """Which table tool, if any, should read this problem.
+
+    K-maps and timing tables are recognised exactly by their own shape, so those
+    two never cost a call. Everything else is asked, because the keyword gate for
+    state machines was wrong in 16 of 30 cases and blind to four real ones.
+    """
+    prompt = task.prompt or ""
+    if "karnaugh" in prompt.lower():
+        return "kmap"
+    if _wave_hint(prompt):
+        return "waveform"
+    if not env_flag("VC_TOOL_CHOICE", True):
+        return "fsm" if _state_hint(prompt) else ""
+    started = time.monotonic()
+    choice, note = toolchoice.choose(client, spec, prompt,
+                                     timeout=budget.slice(0.2, 90.0))
+    task.record("tool_choice", time.monotonic() - started, bool(choice), note)
+    route = choice.tool if choice else ""
+    if route in {"kmap", "waveform", "fsm"}:
+        return route
+    if _state_hint(prompt):
+        return "fsm"          # the table is unmistakably there; the model passed
+    return ""
 
 
 def input_ports(module: str) -> tuple[str, ...]:
@@ -206,12 +241,13 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     wave_spec = None
     wave_table = None
     if ports and env_flag("VC_TABLE_PATH"):
-        if "karnaugh" in task.prompt.lower():
+        route = _route(task, client, spec, budget)
+        if route == "kmap":
             started = time.monotonic()
             kmap_spec, note = extract.kmap(client, spec, ports,
                                            timeout=budget.slice(0.35, 180.0))
             task.record("kmap_spec", time.monotonic() - started, bool(kmap_spec), note)
-        elif _wave_hint(task.prompt, ports):
+        elif route == "waveform":
             started = time.monotonic()
             parsed, note = extract.waveform(client, spec, ports,
                                             timeout=budget.slice(0.35, 180.0))
@@ -226,7 +262,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                 wave_spec, problems = waveframes.derive(parsed, ports)
                 task.record("wave_frames", 0.0, bool(wave_spec),
                             wave_spec.summary() if wave_spec else "; ".join(problems))
-        elif _fsm_hint(task.prompt):
+        elif route == "fsm":
             started = time.monotonic()
             fsm_spec, note = extract.fsm(client, spec, ports,
                                          timeout=budget.slice(0.35, 180.0))

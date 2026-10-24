@@ -108,7 +108,7 @@ def test_the_bench_drives_each_state_code():
 
 
 def test_the_loop_hands_the_equations_to_the_model(monkeypatch, tmp_path):
-    from verilogcoder import extract, loop, planner, simulate
+    from verilogcoder import extract, loop, planner, simulate, toolchoice
     from verilogcoder.client import Answer
     from verilogcoder.task import Budget, TaskState
 
@@ -123,6 +123,8 @@ def test_the_loop_hands_the_equations_to_the_model(monkeypatch, tmp_path):
 
     monkeypatch.setattr(extract, "fsm", lambda *a, **k: (spec, "next-state logic"))
     monkeypatch.setattr(extract, "verify", lambda *a, **k: (True, "agrees", None, 1.0))
+    monkeypatch.setattr(toolchoice, "choose", lambda *a, **k: (
+        toolchoice.Choice(tool="none", why="stub"), "stub"))
     monkeypatch.setattr(extract, "handoff", fake_handoff)
     monkeypatch.setattr(planner, "make_plan", lambda *a, **k: ([], 0.0, "0 subtasks"))
     monkeypatch.setattr(planner, "write_module", lambda *a, **k: (_ for _ in ()).throw(
@@ -140,13 +142,15 @@ def test_the_loop_hands_the_equations_to_the_model(monkeypatch, tmp_path):
 
 
 def test_an_empty_handoff_falls_back_to_the_computed_module(monkeypatch, tmp_path):
-    from verilogcoder import extract, loop, planner, simulate
+    from verilogcoder import extract, loop, planner, simulate, toolchoice
     from verilogcoder.client import Answer
     from verilogcoder.task import Budget, TaskState
 
     spec, _ = fsm.parse(payload(), PORTS, PROMPT)
     monkeypatch.setattr(extract, "fsm", lambda *a, **k: (spec, "next-state logic"))
     monkeypatch.setattr(extract, "verify", lambda *a, **k: (True, "agrees", None, 1.0))
+    monkeypatch.setattr(toolchoice, "choose", lambda *a, **k: (
+        toolchoice.Choice(tool="none", why="stub"), "stub"))
     monkeypatch.setattr(extract, "handoff", lambda *a, **k: Answer(text="", ok=False))
     monkeypatch.setattr(planner, "make_plan", lambda *a, **k: ([], 0.0, "0 subtasks"))
     monkeypatch.setattr(planner, "write_module", lambda *a, **k: (_ for _ in ()).throw(

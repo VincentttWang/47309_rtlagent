@@ -153,10 +153,12 @@ def test_kmap_bench_follows_the_table_not_the_port_order():
 
 
 def test_a_table_in_the_prompt_replaces_the_model_bench(monkeypatch, tmp_path):
-    from verilogcoder import extract, loop, planner, simulate
+    from verilogcoder import extract, loop, planner, simulate, toolchoice
     from verilogcoder.task import Budget, TaskState
 
     monkeypatch.setattr(extract, "invariants", lambda *a, **k: (None, "unused here"))
+    monkeypatch.setattr(toolchoice, "choose", lambda *a, **k: (
+        toolchoice.Choice(tool="none", why="stub"), "stub"))
     monkeypatch.setattr(planner, "make_plan", lambda *a, **k: (
         [{"id": "1", "content": "gate", "source": "table"}], 0.0, "1 subtasks"))
     monkeypatch.setattr(planner, "write_module", lambda *a, **k: (
