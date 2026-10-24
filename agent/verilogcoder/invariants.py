@@ -230,6 +230,25 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
     missing = sorted(outputs - touched)
     if missing:
         problems.append(f"no invariant mentions {', '.join(missing)}")
+
+    # "pedge is mentioned" is too weak: 054 wrote one rule about pedge[0] and the
+    # other seven bits went unchecked, so a design that only got bit 0 right
+    # passed. A vector output has to be covered bit by bit, or as a whole.
+    for port in ports:
+        if port.direction != "output" or port.width == 1:
+            continue
+        whole, seen = False, set()
+        for rule in rules:
+            text = " ".join((rule.text, rule.trigger, rule.hold))
+            if re.search(rf"\b{re.escape(port.name)}\b(?!\[)", text):
+                whole = True
+            seen |= {int(bit) for bit in
+                     re.findall(rf"\b{re.escape(port.name)}\[(\d+)\]", text)}
+        if whole:
+            continue
+        if seen != set(range(port.width)):
+            gaps = sorted(set(range(port.width)) - seen)
+            problems.append(f"{port.name}: no rule covers bits {gaps[:6]}")
     if problems:
         return None, problems[:6]
 

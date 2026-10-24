@@ -155,7 +155,7 @@ def test_a_rule_that_mentions_prev_forces_the_cycle_bench():
                "rules": [{"id": "r1", "quote": "set the cycle after a 0 to 1 transition occurs",
                           "invariant": "pedge marks a 0->1",
                           "check": {"kind": "implies",
-                                    "when": "prev_in[0]==0 && in[0]==1", "then": "pedge[0]"}}],
+                                    "when": "prev_in[0]==0 && in[0]==1", "then": "pedge"}}],
                "ambiguities": []}
     spec, problems = invariants.parse(payload, seq_ports(), SEQ_PROMPT)
     assert problems == []
@@ -169,3 +169,36 @@ def test_the_prompts_survive_formatting():
 
     assert "equals" in extract.INVARIANT_PROMPT.format(spec="x")
     assert "quote" in extract.INVARIANT_RETRY.format(problems="p", spec="x", evidence="e")
+
+
+VEC_PROMPT = """ - input  clk
+ - input  reset
+ - input  in  (4 bits)
+ - output pedge (4 bits)
+
+The output bit should be set the cycle after a 0 to 1 transition occurs.
+"""
+
+
+def test_a_vector_output_must_be_covered_bit_by_bit():
+    """054 named pedge[0] and left the other bits unchecked; the sweep passed."""
+    ports = interface.parse(VEC_PROMPT)
+    payload = {"kind": "invariants", "quote": "- output pedge (4 bits)",
+               "rules": [{"id": "b0", "quote": "set the cycle after a 0 to 1 transition occurs",
+                          "check": {"kind": "equals", "signal": "pedge[0]",
+                                    "expr": "(prev_in[0]==0 && in[0]==1) ? 1'b1 : 1'b0"}}],
+               "ambiguities": []}
+    spec, problems = invariants.parse(payload, ports, VEC_PROMPT)
+    assert spec is None
+    assert any("covers bits" in item for item in problems)
+
+
+def test_naming_the_whole_port_covers_every_bit():
+    ports = interface.parse(VEC_PROMPT)
+    payload = {"kind": "invariants", "quote": "- output pedge (4 bits)",
+               "rules": [{"id": "all", "quote": "set the cycle after a 0 to 1 transition occurs",
+                          "check": {"kind": "equals", "signal": "pedge",
+                                    "expr": "in & ~prev_in"}}],
+               "ambiguities": []}
+    spec, problems = invariants.parse(payload, ports, VEC_PROMPT)
+    assert problems == [] and spec is not None
