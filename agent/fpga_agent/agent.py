@@ -53,21 +53,16 @@ Use the derived behavioral checks as mandatory pre-code sanity obligations.
 For index mappings, verify both destination endpoints; for sequential logic,
 verify old-state semantics and control priority; for arithmetic, verify widths
 and signedness. Do not mistake textual concatenation order for bit mapping.
-For bit slicing or concatenated guards (such as {x[2],x[3],x[0],x[1]} == 4'b...),
-preserve the exact concatenated bit sequence or assign it to an intermediate wire;
-NEVER replace a permuted slice concatenation with the raw vector port name directly.
-For Karnaugh maps / truth tables using 1-based variable notation (e.g. x[1]x[2] columns, x[3]x[4] rows for a 4-bit port x):
-x[1] maps to physical bit x[0], x[2] to x[1], x[3] to x[2], and x[4] to x[3].
-The row label x[3]x[4] has MSB x[3] (bit 2) and LSB x[4] (bit 3), so row bits are {x[2], x[3]}.
-The column label x[1]x[2] has MSB x[1] (bit 0) and LSB x[2] (bit 1), so column bits are {x[0], x[1]}.
-The combined grid coordinate {row, col} is {x[2], x[3], x[0], x[1]}. Double-check each cell value against this coordinate.
-When the specification states 'set/reset to 1' for a multi-bit vector (e.g. 16-bit or 32-bit),
-it means the numeric integer 1 (e.g. 16'd1 or 32'd1, where only LSB=1 and other bits=0);
-NEVER fill all bits with 1 (such as 16'hFFFF or 32'hFFFFFFFF) unless explicitly described as all-ones.
-For edge detection / sticky event capture circuits with reset: reset clears ONLY the output capture
-register (e.g. out <= 0); intermediate input history/delay registers (e.g. prev_in <= in or d_last <= in)
-must sample the input unconditionally on every clock cycle and must NOT be cleared in the if(reset) branch,
-otherwise transitions during or immediately after reset will be lost.
+For bit slicing or concatenated guards, preserve the exact concatenated bit sequence
+or assign it to an intermediate wire; never replace a permuted slice concatenation with
+the raw vector port name directly.
+When truth tables or Karnaugh maps use 1-based variable notation (e.g. x[1]..x[N] for an N-bit vector x),
+map x[k] to physical bit x[k-1], preserving the specified row/column variable order.
+When the specification states 'set/reset to 1' for a multi-bit vector (e.g. 'set q to 1' or 'resets to 1'),
+it means the numeric integer 1 (e.g. 16'd1 or 32'd1, where only LSB=1 and other bits=0).
+NEVER fill all bits with 1 (such as 16'hFFFF) unless the specification explicitly says 'all bits' or 'all-ones'.
+Conversely, when the specification explicitly asks to set 'all bits to 1' or 'every bit to 1',
+assign the replicated all-ones mask (e.g. 16'hFFFF or '1).
 Return one complete implementation with no testbench, reference module, Markdown, or explanation.
 Prefer simple, standard constructs supported by Vivado.
 """ + IMPLEMENTATION_COMPLETENESS
@@ -664,7 +659,8 @@ def run_agent(
                 has_public_clock=bool(design_contract.clock_ports) and not bool(state_binding_context)),
             client=client, config=generation_config, run_dir=initial_dir,
             recovery_budget=recovery_budget,
-            timeout_seconds=min(60.0, max(0.0, controller_config.total_timeout_seconds
+            timeout_seconds=min(75.0 if (("time " in task.prompt or "0ns" in task.prompt) and task.prompt.count("\n") > 25) else 60.0,
+                                max(0.0, controller_config.total_timeout_seconds
                                         - (time.monotonic() - started))),
         )
         if reading_context:

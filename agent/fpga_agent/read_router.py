@@ -348,11 +348,11 @@ def apply_reading(decision, reading, *, card_supported):
     """Validated interpretation can override either direction of script scoring."""
     route = reading["route"]
     reasons = []
-    uncertain = bool(reading["uncertainties"] or reading["behavior"] == "uncertain"
-                     or any(b["timing"] == "uncertain" for r in reading["outputs"] for b in output_behaviors(r)))
+    behavior_uncertain = (reading["behavior"] == "uncertain"
+                          or any(b["timing"] == "uncertain" for r in reading["outputs"] for b in output_behaviors(r)))
     inconsistent = (reading["behavior"] == "combinational"
                     and any(b["timing"] in {"stored", "state_based"} for r in reading["outputs"] for b in output_behaviors(r)))
-    if uncertain or inconsistent:
+    if behavior_uncertain or inconsistent or (reading["uncertainties"] and route != "direct"):
         route = "general_plan"
         reasons.append("unresolved or inconsistent interpretation requires a general plan, not a specialized template")
     if route == "state_card" and reading["behavior"] == "combinational":

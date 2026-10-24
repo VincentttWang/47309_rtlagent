@@ -30,6 +30,69 @@ class CleanupResult:
     transformations: list[str]
 
 
+def _prune_redundant_whole_vector_assigns(source: str) -> tuple[str, bool]:
+    """Prune illegal multi-driver whole-vector assign when all bits are individually driven."""
+    from collections import defaultdict
+    bit_assigns = re.findall(r"^[ \t]*assign\s+([A-Za-z_]\w*)\[(\d+)\]\s*=", source, flags=re.MULTILINE)
+    groups = defaultdict(set)
+    for ident, idx in bit_assigns:
+        groups[ident].add(int(idx))
+
+    modified = False
+    for ident, indices in groups.items():
+        if len(indices) > 1 and min(indices) == 0 and max(indices) == len(indices) - 1:
+            pattern = rf"^[ \t]*assign\s+{ident}\s*=[^;]+;[ \t]*\n?"
+            new_source = re.sub(pattern, "", source, flags=re.MULTILINE)
+            if new_source != source:
+                source = new_source
+                modified = True
+    return source, modified
+
+
+def _hoist_procedural_declarations(source: str) -> tuple[str, bool]:
+    """Hoist uninitialized procedural declarations to block start to satisfy IEEE 1800-2017."""
+    lines = source.splitlines()
+    stack: list[dict] = []
+    hoisted_indices: set[int] = set()
+    hoist_insertions: dict[int, list[str]] = {}
+
+    decl_pat = re.compile(r"^[ \t]*(?:logic|reg|wire|integer)\s+(?:\[[^]]+\]\s+)?[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*\s*;[ \t]*(?://.*)?$")
+    stmt_pat = re.compile(r"(?:<=|(?<![+\-*/%&|^])=(?!=)).*;")
+
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        tokens = re.findall(r"\b(?:begin|end)\b", stripped)
+        for tok in tokens:
+            if tok == "begin":
+                stack.append({"line": i, "saw_stmt": False, "decls": []})
+            elif tok == "end" and stack:
+                top = stack.pop()
+                if top["decls"]:
+                    hoist_insertions[top["line"]] = top["decls"]
+
+        if stack and decl_pat.match(stripped):
+            if stack[-1]["saw_stmt"]:
+                stack[-1]["decls"].append(line)
+                hoisted_indices.add(i)
+        elif stack and stmt_pat.search(stripped) and not decl_pat.match(stripped):
+            stack[-1]["saw_stmt"] = True
+
+    if not hoisted_indices:
+        return source, False
+
+    new_lines: list[str] = []
+    for i, line in enumerate(lines):
+        if i in hoisted_indices:
+            continue
+        new_lines.append(line)
+        if i in hoist_insertions:
+            indent = " " * (len(line) - len(line.lstrip()) + 4)
+            for decl in hoist_insertions[i]:
+                new_lines.append(indent + decl.strip())
+
+    return "\n".join(new_lines), True
+
+
 def deterministic_cleanup(
     raw_text: str, design_top: str, prompt: str | None = None
 ) -> CleanupResult:
@@ -52,6 +115,17 @@ def deterministic_cleanup(
         transformations.append(
             f"renamed sole module {match.group(1)} to required top {design_top}"
         )
+
+    # Prune redundant continuous assign when all bits are covered by slice assignments
+    source, pruned_assigns = _prune_redundant_whole_vector_assigns(source)
+    if pruned_assigns:
+        transformations.append("pruned redundant whole-vector assign to avoid multi-driver conflict")
+
+    # Hoist procedural declarations positioned after statements inside begin..end blocks
+    source, hoisted_decls = _hoist_procedural_declarations(source)
+    if hoisted_decls:
+        transformations.append("hoisted procedural declarations to block start to satisfy SystemVerilog syntax")
+
     # Interface mismatches belong to diagnostics/model repair. Rewriting a
     # range from width alone can change indices and hence RTL behavior.
     return CleanupResult(source=source.rstrip() + "\n", transformations=transformations)
