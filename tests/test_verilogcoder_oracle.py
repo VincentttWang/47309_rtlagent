@@ -157,6 +157,7 @@ def test_a_table_in_the_prompt_replaces_the_model_bench(monkeypatch, tmp_path):
     from verilogcoder.task import Budget, TaskState
 
     monkeypatch.setattr(extract, "invariants", lambda *a, **k: (None, "unused here"))
+    monkeypatch.setattr(extract, "logic", lambda *a, **k: (None, "unused here"))
     monkeypatch.setattr(toolchoice, "choose", lambda *a, **k: (
         toolchoice.Choice(tool="none", why="stub"), "stub"))
     monkeypatch.setattr(planner, "make_plan", lambda *a, **k: (

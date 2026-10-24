@@ -14,6 +14,7 @@ from verilogcoder import fsm as fsm_model
 from verilogcoder import interface
 from verilogcoder import kmap as kmap_model
 from verilogcoder import invariants as inv_model
+from verilogcoder import logicast
 from verilogcoder import wavecombo
 from verilogcoder import waveframes
 
@@ -386,6 +387,50 @@ def _wave_parser(payload, ports, prompt):
     if clock in {"", "null", "none"}:
         return wavecombo.parse(payload, ports, prompt)
     return waveframes.parse(payload, ports, prompt)
+
+
+LOGIC_RETRY = """The graph did not pass the checks:
+
+{problems}
+
+[Problem]
+{spec}
+
+Answer with one JSON object: {{"kind": "logic", "nodes": [...], "outputs": {{...}},
+"sentences": [{{"text": "...", "used_by": [...]}}]}}. Every sentence of the problem
+must appear in "sentences", copied verbatim.
+"""
+
+
+def logic(client, spec: str, ports: tuple[interface.Port, ...], prompt: str, *,
+          timeout: float | None = None, retries: int = 1):
+    """``(graph, note)`` — the described circuit as a graph of operations.
+
+    The quotes and the sentence list are checked against ``prompt`` (the problem
+    as printed), not against ``spec`` (which carries the interface block too).
+    """
+    answer = client.ask(logicast.LOGIC_PROMPT.format(spec=spec), max_tokens=4096,
+                        timeout=timeout, label="logic_spec")
+    payload = json_object(answer.text)
+    graph, problems = ((logicast.parse(payload, ports, prompt)) if payload
+                       else (None, ["no JSON in the reply"]))
+    if graph:
+        return graph, graph.summary()
+    note = "; ".join(problems[:4])
+    for attempt in range(retries):
+        text = LOGIC_RETRY.format(
+            problems="\n".join(f"- {item}" for item in problems[:6]), spec=spec)
+        answer = client.ask(text, max_tokens=4096, timeout=timeout,
+                            label=f"logic_spec_retry{attempt + 1}")
+        payload = json_object(answer.text)
+        if not payload:
+            note = "retry returned no JSON"
+            continue
+        graph, problems = logicast.parse(payload, ports, prompt)
+        if graph:
+            return graph, graph.summary()
+        note = "; ".join(problems[:4])
+    return None, note
 
 
 def invariants(client, spec: str, ports: tuple[interface.Port, ...], *,

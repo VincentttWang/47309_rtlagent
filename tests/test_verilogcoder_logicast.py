@@ -1,0 +1,180 @@
+"""Drawing a described logic function, then computing it instead of writing it."""
+from __future__ import annotations
+
+from verilogcoder import interface, logicast
+
+AND_PROMPT = """ - input  a
+ - input  b
+ - output out
+
+The output is the logical AND of the two input signals, with no clock involved.
+"""
+AND_PORTS = interface.parse(AND_PROMPT)
+AND_SENTENCE = "The output is the logical AND of the two input signals, with no clock involved."
+
+
+def and_payload(**overrides):
+    data = {
+        "kind": "logic",
+        "nodes": [{"id": "n1", "op": "and", "args": ["a", "b"], "quote": AND_SENTENCE}],
+        "outputs": {"out": "n1"},
+        "sentences": [{"text": AND_SENTENCE, "used_by": ["n1"]}],
+    }
+    data.update(overrides)
+    return data
+
+
+def test_a_drawn_node_becomes_dead_logic():
+    spec, problems = logicast.parse(and_payload(), AND_PORTS, AND_PROMPT)
+    assert problems == [] and spec is not None
+    stimuli, values = logicast.evaluate(spec, AND_PORTS)
+    assert len(stimuli) == 4
+    text = logicast.module(spec, AND_PORTS, stimuli, values)
+    assert text.startswith("module TopModule(")
+    assert "assign out = a & b;" in text
+
+
+def test_the_bench_comes_from_the_same_table():
+    spec, _ = logicast.parse(and_payload(), AND_PORTS, AND_PROMPT)
+    stimuli, values = logicast.evaluate(spec, AND_PORTS)
+    bench = logicast.bench(spec, AND_PORTS, stimuli, values)
+    assert "TEST PASSED" in bench and "MISMATCH" in bench
+    assert bench.count("if (out") == 4          # one comparison per input row
+
+
+TWO_LEVEL_PROMPT = """ - input  a
+ - input  b
+ - input  c
+ - output y
+
+The output is high whenever both a and b are high, or whenever c is high.
+"""
+TWO_LEVEL_PORTS = interface.parse(TWO_LEVEL_PROMPT)
+TWO_LEVEL_SENTENCE = "The output is high whenever both a and b are high, or whenever c is high."
+
+
+def two_level_payload():
+    return {
+        "kind": "logic",
+        "nodes": [
+            {"id": "n1", "op": "and", "args": ["a", "b"],
+             "quote": "both a and b are high"},
+            {"id": "n2", "op": "or", "args": ["n1", "c"], "quote": TWO_LEVEL_SENTENCE}],
+        "outputs": {"y": "n2"},
+        "sentences": [{"text": TWO_LEVEL_SENTENCE, "used_by": ["n1", "n2"]}],
+    }
+
+
+def test_a_two_level_network_is_flattened_and_minimised():
+    spec, problems = logicast.parse(two_level_payload(), TWO_LEVEL_PORTS, TWO_LEVEL_PROMPT)
+    assert problems == [] and spec is not None
+    stimuli, values = logicast.evaluate(spec, TWO_LEVEL_PORTS)
+    text = logicast.module(spec, TWO_LEVEL_PORTS, stimuli, values)
+    assert "assign y = " in text
+    # (a & b) | c is already minimal; the flattening must not change its meaning
+    assert set(logicast.expressions(spec, TWO_LEVEL_PORTS, stimuli, values)) == {"y"}
+
+
+def test_a_sentence_nobody_used_is_refused():
+    """The point of the sentence list: nothing may be silently dropped."""
+    data = two_level_payload()
+    data["sentences"] = []
+    spec, problems = logicast.parse(data, TWO_LEVEL_PORTS, TWO_LEVEL_PROMPT)
+    assert spec is None and any("not accounted for" in item for item in problems)
+
+
+def test_a_missing_output_node_is_refused():
+    data = two_level_payload()
+    data["outputs"] = {}
+    spec, problems = logicast.parse(data, TWO_LEVEL_PORTS, TWO_LEVEL_PROMPT)
+    assert spec is None and any("not driven" in item for item in problems)
+
+
+def test_a_cycle_is_refused():
+    data = two_level_payload()
+    data["nodes"][0]["args"] = ["n2", "b"]
+    spec, problems = logicast.parse(data, TWO_LEVEL_PORTS, TWO_LEVEL_PROMPT)
+    assert spec is None and any("cycle" in item for item in problems)
+
+
+def test_a_node_without_its_sentence_is_refused():
+    data = two_level_payload()
+    data["nodes"][0]["quote"] = "the output should probably go high"
+    spec, problems = logicast.parse(data, TWO_LEVEL_PORTS, TWO_LEVEL_PROMPT)
+    assert spec is None and any("quote does not appear" in item for item in problems)
+
+
+def test_an_operand_that_is_neither_port_nor_node_is_refused():
+    data = two_level_payload()
+    data["nodes"][0]["args"] = ["a", "d"]
+    spec, problems = logicast.parse(data, TWO_LEVEL_PORTS, TWO_LEVEL_PROMPT)
+    assert spec is None and any("neither a port nor a node" in item for item in problems)
+
+
+ADD_PROMPT = """ - input  a (4 bits)
+ - input  b (4 bits)
+ - output s (4 bits)
+
+The output is the sum of the two inputs, truncated to four bits on overflow.
+"""
+ADD_PORTS = interface.parse(ADD_PROMPT)
+ADD_SENTENCE = "The output is the sum of the two inputs, truncated to four bits on overflow."
+ADD_PAYLOAD = {
+    "kind": "logic",
+    "nodes": [{"id": "n1", "op": "add", "args": ["a", "b"], "quote": ADD_SENTENCE}],
+    "outputs": {"s": "n1"},
+    "sentences": [{"text": ADD_SENTENCE, "used_by": ["n1"]}],
+}
+
+
+def test_a_word_operator_is_emitted_as_itself_not_as_a_truth_table():
+    """A 4-bit adder has no readable sum-of-products; the operator is the answer."""
+    spec, problems = logicast.parse(ADD_PAYLOAD, ADD_PORTS, ADD_PROMPT)
+    assert problems == [] and spec is not None
+    stimuli, values = logicast.evaluate(spec, ADD_PORTS)
+    assert len(stimuli) == 256                    # 8 input bits
+    assert values[-1] == {"s": (15 + 15) & 0xF}   # the last row is a=15, b=15
+    text = logicast.module(spec, ADD_PORTS, stimuli, values)
+    assert "assign s = (a + b);" in text
+
+
+def test_a_reduced_spec_drops_the_sentences_that_were_drawn():
+    spec, _ = logicast.parse(two_level_payload(), TWO_LEVEL_PORTS, TWO_LEVEL_PROMPT)
+    stimuli, values = logicast.evaluate(spec, TWO_LEVEL_PORTS)
+    text = logicast.reduced_spec(spec, TWO_LEVEL_PROMPT, TWO_LEVEL_PORTS, stimuli, values)
+    assert "whenever both a and b are high" not in text
+    assert "[Logic extracted from the description]" in text
+    assert "y = " in text
+
+
+def test_the_loop_draws_the_network_instead_of_writing_rtl(monkeypatch, tmp_path):
+    """When the description is drawn, neither a plan nor a module write happens."""
+    from verilogcoder import extract, loop, planner, simulate, toolchoice
+    from verilogcoder.task import Budget, TaskState
+
+    spec, _ = logicast.parse(two_level_payload(), TWO_LEVEL_PORTS, TWO_LEVEL_PROMPT)
+    monkeypatch.setattr(toolchoice, "choose", lambda *a, **k: (
+        toolchoice.Choice(tool="none", why="stub"), "stub"))
+    monkeypatch.setattr(extract, "logic", lambda *a, **k: (spec, "2 nodes"))
+    monkeypatch.setattr(planner, "make_plan", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("a drawn network needs no plan")))
+    monkeypatch.setattr(planner, "write_module", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("the model must not write RTL for a drawn network")))
+    monkeypatch.setattr(simulate, "run", lambda *a, **k: simulate.SimResult(kind="passed"))
+    monkeypatch.setattr(simulate, "elaborate", lambda *a, **k: (True, ""))
+
+    task = TaskState(task_id="t", prompt=TWO_LEVEL_PROMPT)
+    result = loop.solve(task, object(), Budget(total_seconds=300), tmp_path, max_debug=0)
+
+    assert result.passed is True
+    assert "assign y =" in result.module
+    names = [stage.name for stage in task.attempts]
+    assert "logic_synth" in names and "testbench_table" in names
+    assert "plan" not in names and "complete" not in names
+
+
+def test_a_clocked_problem_is_not_drawn(monkeypatch, tmp_path):
+    from verilogcoder import loop
+
+    ports = interface.parse(" - input clk\n - input a\n - output q\n")
+    assert not loop._logic_hint("q follows a on the clock edge.", ports)

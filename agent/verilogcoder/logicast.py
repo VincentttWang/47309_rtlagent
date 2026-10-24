@@ -1,0 +1,492 @@
+"""A described logic function, drawn as a graph, then computed instead of written.
+
+A prose problem that describes pure combinational logic — "the heater is on when
+mode is 1 and it is too cold; the fan runs whenever the heater or the aircon
+runs, or when it is switched on manually" — is a boolean network written in
+English. The model can read it but writes the RTL wrong in ways that are hard to
+see: a reversed priority, a missing term, a width that silently truncates.
+
+So the model does not write RTL here. It draws the network: one node per
+operation, each carrying the sentence it came from. The script then evaluates the
+network over every input combination, minimises each output, and emits the module
+and the bench from that one truth table. The model never has a chance to make an
+RTL mistake, and the artefact it does produce is small enough to read.
+
+The graph is the same shape as the K-map path: model supplies data, script does
+the algebra. What is different is where the data comes from — a K-map is printed,
+a sentence is not, so every node has to point at the sentence it encodes and
+every sentence has to be accounted for. A sentence nobody accounted for is a
+refusal, not a guess.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from verilogcoder import boolmin, interface
+
+# Bitwise operators: the whole network can be flattened into a truth table and
+# minimised, which is what makes the result short enough to read.
+BITWISE = {"and", "or", "xor", "not", "nand", "nor", "xnor", "buf"}
+# Word operators: evaluated exactly, but emitted as the operator. A 16-bit adder
+# has no useful sum-of-products, and nobody wants to read one.
+WORD = {"add", "sub", "mul", "shl", "shr", "eq", "ne", "lt", "le", "gt", "ge",
+        "and_reduce", "or_reduce", "xor_reduce", "mux"}
+OPS = BITWISE | WORD
+UNARY = {"not", "buf", "and_reduce", "or_reduce", "xor_reduce"}
+
+MAX_BITS = 12          # 4096 rows: exhaustive, and small enough to minimise
+
+LOGIC_PROMPT = """The problem below describes a combinational circuit in words. Do not
+write SystemVerilog. Draw the circuit as a graph instead: one node per operation,
+each node pointing at the sentence it comes from.
+
+[Problem]
+{spec}
+
+[Output]
+{{"kind": "logic",
+  "nodes": [
+    {{"id": "n1", "op": "and", "args": ["mode", "too_cold"], "quote": "<sentence>"}},
+    {{"id": "n2", "op": "or", "args": ["n1", "fan_on"], "quote": "<sentence>"}}],
+  "outputs": {{"heater": "n1", "fan": "n2"}},
+  "sentences": [{{"text": "<a sentence of the problem>", "used_by": ["n1"]}}]}}
+
+[Rules]
+- op is one of: and or xor not nand nor xnor buf add sub mul shl shr eq ne lt le gt ge
+  and_reduce or_reduce xor_reduce mux.
+- args are input port names or node ids. A whole port is used as one value; for a
+  single bit write port[3]. mux takes three args: sel, then the value when sel=1,
+  then the value when sel=0.
+- outputs maps every output port to a node id. A port may not be left out.
+- Every sentence of the problem must appear in "sentences" with the ids of the nodes
+  it produced, or with [] and a reason in "note" when it states no logic (an
+  example, a hint, a restatement). Copy the sentence verbatim.
+- quote must be copied from the problem word for word.
+- One JSON object and nothing else.
+"""
+
+
+@dataclass
+class Node:
+    id: str
+    op: str
+    args: tuple[str, ...]
+    quote: str = ""
+
+
+@dataclass
+class Logic:
+    nodes: dict[str, Node]
+    order: tuple[str, ...]              # topological order
+    outputs: dict[str, str]             # port -> node id
+    sentences: tuple[dict, ...] = ()
+    assumed: tuple[str, ...] = ()
+
+    def summary(self) -> str:
+        return (f"{len(self.nodes)} nodes, {len(self.outputs)} outputs: "
+                + ", ".join(self.outputs))
+
+
+def _flat(text: str) -> str:
+    return " ".join((text or "").split()).lower()
+
+
+def quote_appears(quote: str, prompt: str) -> bool:
+    body = _flat(quote)
+    if len(body) < 12:
+        return False
+    return body in _flat(prompt)
+
+
+def sentences_of(prompt: str) -> list[str]:
+    """The problem's sentences, as the coverage check counts them.
+
+    Wrapped prose is split at full stops rather than at line ends, because the
+    problems wrap at 70 columns and a sentence routinely spans three lines.
+    """
+    # The port list is checked separately; counting it as a sentence only makes
+    # the first prose sentence look like it was never accounted for.
+    kept = [line for line in (prompt or "").splitlines()
+            if not re.match(r"\s*-\s*(input|output|inout)\b", line)]
+    body = " ".join(" ".join(kept).split())
+    parts = [part.strip() for part in re.split(r"(?<=[.:;])\s+", body) if part.strip()]
+    return [part for part in parts if len(part) >= 24]
+
+
+def _width(name: str, ports: tuple[interface.Port, ...]) -> int:
+    for port in ports:
+        if port.name == name:
+            return port.width
+    return 0
+
+
+def parse(payload, ports: tuple[interface.Port, ...], prompt: str
+          ) -> tuple[Logic | None, list[str]]:
+    if not isinstance(payload, dict):
+        return None, ["the reply is not a JSON object"]
+    if str(payload.get("kind") or "").strip().lower() != "logic":
+        return None, [f"kind is {payload.get('kind')!r}, not logic"]
+
+    inputs = {port.name: port.width for port in ports if port.direction == "input"}
+    outputs = {port.name: port.width for port in ports if port.direction == "output"}
+    problems: list[str] = []
+
+    raw_nodes = payload.get("nodes")
+    if not isinstance(raw_nodes, list) or not raw_nodes:
+        return None, ["nodes are missing"]
+
+    nodes: dict[str, Node] = {}
+    for index, item in enumerate(raw_nodes):
+        if not isinstance(item, dict):
+            problems.append(f"node {index} is not an object")
+            continue
+        node_id = str(item.get("id") or "").strip()
+        op = str(item.get("op") or "").strip().lower()
+        args = item.get("args")
+        quote = str(item.get("quote") or "").strip()
+        if not node_id or node_id in nodes:
+            problems.append(f"node {index} has no id or repeats one")
+            continue
+        if op not in OPS:
+            problems.append(f"node {node_id}: op {op!r} is not in the menu")
+            continue
+        if not isinstance(args, list) or not args:
+            problems.append(f"node {node_id}: args are missing")
+            continue
+        names = tuple(str(arg).strip() for arg in args)
+        if op in UNARY and len(names) != 1:
+            problems.append(f"node {node_id}: {op} takes one argument")
+            continue
+        if op == "mux" and len(names) != 3:
+            problems.append(f"node {node_id}: mux takes sel, then, else")
+            continue
+        if op in {"and", "or", "xor", "nand", "nor", "xnor"} and len(names) < 2:
+            problems.append(f"node {node_id}: {op} takes at least two arguments")
+            continue
+        if not quote or not quote_appears(quote, prompt):
+            problems.append(f"node {node_id}: the quote does not appear in the problem")
+            continue
+        nodes[node_id] = Node(id=node_id, op=op, args=names, quote=quote)
+
+    if not nodes:
+        return None, problems[:6] or ["no usable node"]
+
+    # Resolve operands: a port, a bit select, or another node.
+    for node in nodes.values():
+        for arg in node.args:
+            base = arg.split("[", 1)[0]
+            if base in nodes:
+                continue
+            if base in inputs:
+                if "[" in arg:
+                    bit = re.findall(r"\[(\d+)\]", arg)
+                    if not bit or not 0 <= int(bit[0]) < inputs[base]:
+                        problems.append(f"node {node.id}: {arg} is out of range")
+                continue
+            problems.append(f"node {node.id}: {arg} is neither a port nor a node")
+
+    order = _topological(nodes)
+    if order is None:
+        problems.append("the graph has a cycle")
+
+    raw_out = payload.get("outputs")
+    mapping: dict[str, str] = {}
+    if not isinstance(raw_out, dict):
+        problems.append("outputs are missing")
+    else:
+        for name in outputs:
+            target = str(raw_out.get(name) or "").strip()
+            if not target:
+                problems.append(f"output {name} is not driven by any node")
+            elif target not in nodes:
+                problems.append(f"output {name} points at {target!r}, which is not a node")
+            else:
+                mapping[name] = target
+        for extra in set(raw_out) - set(outputs):
+            problems.append(f"outputs mention {extra!r}, which is not an output port")
+
+    sentences = payload.get("sentences")
+    if not isinstance(sentences, list):
+        problems.append("sentences are missing: every sentence has to be accounted for")
+        sentences = []
+    else:
+        required = sentences_of(prompt)
+        seen = " ".join(_flat(str(item.get("text") or ""))
+                        for item in sentences if isinstance(item, dict))
+        missing = [text for text in required if _flat(text)[:60] not in seen]
+        if missing:
+            problems.append(f"{len(missing)} sentence(s) were not accounted for, "
+                            f"first: {missing[0][:60]!r}")
+
+    if problems:
+        return None, problems[:6]
+    return Logic(nodes=nodes, order=order, outputs=mapping,
+                 sentences=tuple(sentences)), []
+
+
+def _topological(nodes: dict[str, Node]) -> tuple[str, ...] | None:
+    """Node ids in dependency order, or ``None`` when the graph is cyclic."""
+    seen: dict[str, int] = {}
+
+    def visit(node_id: str, trail: set[str]) -> bool:
+        if seen.get(node_id) == 2:
+            return True
+        if node_id in trail:
+            return False
+        trail.add(node_id)
+        for arg in nodes[node_id].args:
+            base = arg.split("[", 1)[0]
+            if base in nodes and not visit(base, trail):
+                return False
+        trail.discard(node_id)
+        seen[node_id] = 2
+        order.append(node_id)
+        return True
+
+    order: list[str] = []
+    for node_id in nodes:
+        if not visit(node_id, set()):
+            return None
+    return tuple(order)
+
+
+# --- evaluation -------------------------------------------------------------
+
+
+def _mask(width: int) -> int:
+    return (1 << width) - 1
+
+
+def _arg_value(arg: str, values: dict[str, int], stimulus: dict[str, int]) -> int:
+    if "[" in arg:
+        base, rest = arg.split("[", 1)
+        bit = int(re.findall(r"\d+", rest)[0])
+        source = values[base] if base in values else stimulus[base]
+        return (source >> bit) & 1
+    if arg in values:
+        return values[arg]
+    return stimulus[arg]
+
+
+def _apply(op: str, args: list[int], width: int) -> int:
+    mask = _mask(width)
+    if op in {"and", "nand"}:
+        out = args[0]
+        for value in args[1:]:
+            out &= value
+        return ~out & mask if op == "nand" else out & mask
+    if op in {"or", "nor"}:
+        out = args[0]
+        for value in args[1:]:
+            out |= value
+        return ~out & mask if op == "nor" else out & mask
+    if op in {"xor", "xnor"}:
+        out = args[0]
+        for value in args[1:]:
+            out ^= value
+        return ~out & mask if op == "xnor" else out & mask
+    if op == "not":
+        return ~args[0] & mask
+    if op == "buf":
+        return args[0] & mask
+    if op == "add":
+        return (args[0] + args[1]) & mask
+    if op == "sub":
+        return (args[0] - args[1]) & mask
+    if op == "mul":
+        return (args[0] * args[1]) & mask
+    if op == "shl":
+        return (args[0] << args[1]) & mask
+    if op == "shr":
+        return (args[0] >> args[1]) & mask
+    if op == "eq":
+        return int(args[0] == args[1])
+    if op == "ne":
+        return int(args[0] != args[1])
+    if op in {"lt", "le", "gt", "ge"}:
+        return int({"lt": args[0] < args[1], "le": args[0] <= args[1],
+                    "gt": args[0] > args[1], "ge": args[0] >= args[1]}[op])
+    if op == "and_reduce":
+        return int((args[0] & mask) == mask)
+    if op == "or_reduce":
+        return int((args[0] & mask) != 0)
+    if op == "xor_reduce":
+        return bin(args[0] & mask).count("1") & 1
+    if op == "mux":
+        return args[1] if args[0] else args[2]
+    raise ValueError(op)
+
+
+def _node_width(node: Node, widths: dict[str, int], local: dict[str, int]) -> int:
+    """The width of the widest operand: a bitwise op does not widen a value."""
+    width = 1
+    for arg in node.args:
+        if "[" in arg:
+            continue
+        base = arg.split("[", 1)[0]
+        if base in widths:
+            width = max(width, widths[base])
+        elif base in local:
+            width = max(width, local[base])
+    if node.op in {"eq", "ne", "lt", "le", "gt", "ge",
+                   "and_reduce", "or_reduce", "xor_reduce"}:
+        return 1
+    if node.op == "mux":
+        # sel, then, else: the width comes from the two data arms
+        width = 1
+        for arg in node.args[1:]:
+            base = arg.split("[", 1)[0]
+            if "[" not in arg and base in widths:
+                width = max(width, widths[base])
+        return width
+    return width
+
+
+def evaluate(graph: Logic, ports: tuple[interface.Port, ...]
+             ) -> tuple[list[dict], list[dict]]:
+    """Every input combination -> every output. ``(stimuli, values)``."""
+    inputs = [port for port in ports if port.direction == "input"]
+    widths = {port.name: port.width for port in ports}
+    total = sum(port.width for port in inputs)
+    if total > MAX_BITS:
+        return [], []
+    stimuli, values = [], []
+    for index in range(1 << total):
+        cursor = total
+        stimulus = {}
+        for port in inputs:
+            cursor -= port.width
+            stimulus[port.name] = (index >> cursor) & _mask(port.width)
+        local: dict[str, int] = {}
+        local_width: dict[str, int] = {}
+        for node_id in graph.order:
+            node = graph.nodes[node_id]
+            width = _node_width(node, widths, local)
+            args = [_arg_value(arg, local, stimulus) for arg in node.args]
+            local[node_id] = _apply(node.op, args, width)
+            local_width[node_id] = width
+        values.append({name: local[target] for name, target in graph.outputs.items()})
+        stimuli.append(stimulus)
+    return stimuli, values
+
+
+def all_bitwise(graph: Logic) -> bool:
+    return all(node.op in BITWISE for node in graph.nodes.values())
+
+
+def expressions(graph: Logic, ports: tuple[interface.Port, ...],
+                stimuli: list[dict], values: list[dict]) -> dict[str, str]:
+    """One expression per output port: minimised SOP, or the operator chain."""
+    if not all_bitwise(graph):
+        return {name: _render_node(graph, target, ports) for name, target in graph.outputs.items()}
+
+    inputs = [port for port in ports if port.direction == "input"]
+    names, widths = [], []
+    for port in inputs:
+        for bit in range(port.width - 1, -1, -1):
+            names.append(port.name if port.width == 1 else f"{port.name}[{bit}]")
+        widths.append(port.width)
+    total = sum(widths)
+    widths_by_name = {port.name: port.width for port in ports}
+    result = {}
+    for name, _target in graph.outputs.items():
+        width = widths_by_name.get(name, 1)
+        lanes = []
+        for bit in range(width - 1, -1, -1):
+            ones = {index for index, row in enumerate(values) if (row[name] >> bit) & 1}
+            if not ones:
+                lanes.append("1'b0")
+                continue
+            if len(ones) == (1 << total):
+                lanes.append("1'b1")
+                continue
+            primes = boolmin.prime_implicants(ones, set(), total)
+            cover = boolmin.minimum_cover(primes, ones, total)
+            lanes.append(" | ".join(boolmin.render(item, names) for item in cover))
+        result[name] = lanes[0] if width == 1 else "{" + ", ".join(lanes) + "}"
+    return result
+
+
+def _render_node(graph: Logic, node_id: str, ports: tuple[interface.Port, ...]) -> str:
+    node = graph.nodes[node_id]
+    args = []
+    for arg in node.args:
+        base = arg.split("[", 1)[0]
+        args.append(_render_node(graph, base, ports) if base in graph.nodes else arg)
+    if node.op in {"and", "or", "xor"}:
+        return "(" + f" {node.op} ".join(args) + ")"
+    if node.op in {"nand", "nor", "xnor"}:
+        op = node.op[:-1]
+        return f"~({f' {op} '.join(args)})"
+    if node.op == "not":
+        return f"~{args[0]}"
+    if node.op == "buf":
+        return args[0]
+    if node.op == "mux":
+        return f"({args[0]} ? {args[1]} : {args[2]})"
+    if node.op in {"add", "sub", "mul"}:
+        sign = {"add": "+", "sub": "-", "mul": "*"}[node.op]
+        return f"({args[0]} {sign} {args[1]})"
+    if node.op in {"shl", "shr"}:
+        sign = "<<" if node.op == "shl" else ">>"
+        return f"({args[0]} {sign} {args[1]})"
+    if node.op in {"eq", "ne", "lt", "le", "gt", "ge"}:
+        sign = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}[node.op]
+        return f"({args[0]} {sign} {args[1]})"
+    if node.op == "and_reduce":
+        return f"(&{args[0]})"
+    if node.op == "or_reduce":
+        return f"(|{args[0]})"
+    if node.op == "xor_reduce":
+        return f"(^{args[0]})"
+    raise ValueError(node.op)
+
+
+def module(graph: Logic, ports: tuple[interface.Port, ...],
+           stimuli: list[dict], values: list[dict], top: str = "TopModule") -> str:
+    """The design, written from the computed expressions — no model in the loop."""
+    exprs = expressions(graph, ports, stimuli, values)
+    if not exprs:
+        return ""
+    lines = [interface.canonical(ports, top)]
+    for port in ports:
+        if port.direction != "output":
+            continue
+        expression = exprs.get(port.name)
+        if not expression:
+            return ""
+        lines.append(f"  assign {port.name} = {expression};")
+    lines.append("endmodule")
+    return "\n".join(lines) + "\n"
+
+
+def bench(graph: Logic, ports: tuple[interface.Port, ...],
+          stimuli: list[dict], values: list[dict], top: str = "TopModule") -> str:
+    from verilogcoder import tablebench
+
+    inputs = [port for port in ports if port.direction == "input"]
+    outputs = [port for port in ports if port.direction == "output"]
+    return tablebench.render_cases(list(zip(stimuli, values)), inputs, outputs, top)
+
+
+def reduced_spec(graph: Logic, prompt: str, ports: tuple[interface.Port, ...],
+                 stimuli: list[dict], values: list[dict]) -> str:
+    """The problem with the sentences that were drawn replaced by the result.
+
+    This is what the writer would be given if the graph were used as a hint
+    rather than as the design: three sentences of English become one line of
+    logic, and the sentences nobody drew stay exactly as they were.
+    """
+    exprs = expressions(graph, ports, stimuli, values)
+    covered = [_flat(node.quote) for node in graph.nodes.values()]
+    kept = []
+    for sentence in re.split(r"(?<=\.)\s+", " ".join(prompt.split())):
+        body = _flat(sentence)
+        if any(body and (body in quote or quote in body) for quote in covered):
+            continue
+        kept.append(sentence)
+    body = " ".join(kept).strip()
+    lines = [body, "", "[Logic extracted from the description]"]
+    lines += [f"{name} = {exprs[name]}" for name in exprs]
+    return "\n".join(lines)

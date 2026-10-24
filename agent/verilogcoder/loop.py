@@ -10,10 +10,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from verilogcoder import (extract, fsm, interface, kmap, planner, prompts,
-                          invariants as inv_model, simulate, structbench, tablebench, toolchoice,
-                          wavecombo,
-                          waveframes, waveform)
+from verilogcoder import (extract, fsm, interface, kmap, logicast, planner, prompts,
+                          invariants as inv_model, simulate, structbench, tablebench,
+                          toolchoice, wavecombo, waveframes, waveform)
 from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
 from verilogcoder.task import Budget, TaskState, env_flag, env_int, extract_module
@@ -136,6 +135,32 @@ def _state_hint(prompt: str) -> bool:
     return "state" in text.lower()
 
 
+def _logic_hint(prompt: str, ports) -> bool:
+    """Plain combinational prose: no clock, no state, small enough to enumerate.
+
+    This is the gate for drawing the network instead of writing it. Everything it
+    rejects has a better path already: a table or a diagram is transcribed, a
+    clocked problem is a state machine, and a wide one cannot be enumerated — for
+    those the operator graph would say nothing a truth table could not say better.
+    """
+    if not ports:
+        return False
+    inputs = [port for port in ports if port.direction == "input"]
+    if any(port.name.lower() in {"clk", "clock", "clk_i", "clock_i"} for port in inputs):
+        return False
+    if any("state" in port.name.lower() for port in ports):
+        return False
+    text = (prompt or "").lower()
+    if any(word in text for word in ("state machine", "state diagram",
+                                     "state transition", "finite state")):
+        return False
+    if "karnaugh" in text:
+        return False
+    if any(line.strip().lower().startswith("time") for line in (prompt or "").splitlines()):
+        return False
+    return 0 < sum(port.width for port in inputs) <= logicast.MAX_BITS
+
+
 def _route(task: TaskState, client: Client, spec: str, budget: Budget) -> str:
     """Which table tool, if any, should read this problem.
 
@@ -242,11 +267,10 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     task.record("interface", 0.0, bool(ports),
                 f"{len(ports)} ports" if ports else "题面没有可解析的端口列表")
 
-    started = time.monotonic()
-    max_subtasks = env_int("VC_MAX_SUBTASKS", 2)
-    plan, seconds, note = planner.make_plan(client, spec, max_subtasks=max_subtasks,
-                                            timeout=budget.slice(0.3, 220.0))
-    task.record("plan", seconds, bool(plan), note)
+    # Planning is only needed when the model has to write the RTL. A table, a
+    # diagram or a drawn network produces the module without it, and the plan call
+    # is 17 s of a ~900 s budget.
+    plan: list[dict] = []
 
     # A K-map is data, not code: transcribe it, check it, emit the minimised
     # SOP. The model never writes RTL on this path, so a wrong map is the only
@@ -345,7 +369,33 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         if not module:
             fsm_spec = None
 
+    # The problem prints no table, but the words describe a plain combinational
+    # circuit. Have the model draw the network, then compute the design from it:
+    # a reversed priority or a missing term shows up in a five-node graph, which
+    # is readable, instead of in eleven lines of SystemVerilog, which is not.
+    logic_bench = ""
+    if (not module and ports and env_flag("VC_LOGIC_AST", True)
+            and _logic_hint(task.prompt, ports)):
+        started = time.monotonic()
+        graph, note = extract.logic(client, spec, ports, task.prompt,
+                                    timeout=budget.slice(0.3, 150.0))
+        task.record("logic_spec", time.monotonic() - started, bool(graph), note)
+        if graph:
+            stimuli, values = logicast.evaluate(graph, ports)
+            built = logicast.module(graph, ports, stimuli, values, top)
+            logic_bench = logicast.bench(graph, ports, stimuli, values, top)
+            task.record("logic_synth", 0.0, bool(built and logic_bench), graph.summary())
+            if built and logic_bench:
+                module = built
+            else:
+                logic_bench = ""
+
     if not module:
+        started = time.monotonic()
+        plan, seconds, note = planner.make_plan(
+            client, spec, max_subtasks=env_int("VC_MAX_SUBTASKS", 2),
+            timeout=budget.slice(0.3, 220.0))
+        task.record("plan", seconds, bool(plan), note)
         started = time.monotonic()
         module, steps = planner.write_module(
             client, spec, plan, top=top, budget=budget,
@@ -377,7 +427,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     checked = None
     attempted = False
     if (ports and env_flag("VC_INVARIANTS") and not kmap_spec
-            and not wave_spec and not wave_table and not fsm_spec
+            and not wave_spec and not wave_table and not fsm_spec and not logic_bench
             and _invariant_hint(task.prompt, ports)):
         started = time.monotonic()
         attempted = True
@@ -398,6 +448,9 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     elif fsm_spec:
         testbench, bench_source = fsm.bench(fsm_spec, ports, top=top), "fsm_spec"
         task.record("testbench_table", 0.0, bool(testbench), fsm_spec.summary())
+    elif logic_bench:
+        testbench, bench_source = logic_bench, "logic_spec"
+        task.record("testbench_table", 0.0, True, "drawn network")
     elif checked and inv_model.build(checked, ports, top=top):
         testbench, bench_source = inv_model.build(checked, ports, top=top), "invariants"
         task.record("testbench_invariants", 0.0, True, checked.summary())
@@ -490,7 +543,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
 
         if sim.kind == "compile_error" and sim.blame == "testbench" and ports_match is not False:
             if bench_source in {"table", "kmap_spec", "fsm_spec", "wave_spec",
-                        "wave_table", "invariants"}:
+                        "wave_table", "invariants", "logic_spec"}:
                 # The bench was generated from the same port list it failed
                 # against, so the fault is in the generator, not the design.
                 result.module = best["module"] or first_module
