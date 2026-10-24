@@ -161,3 +161,11 @@ def test_a_rule_that_mentions_prev_forces_the_cycle_bench():
     assert problems == []
     bench = invariants.build(spec, seq_ports())
     assert "prev_in" in bench and "@(posedge clk)" in bench
+
+
+def test_the_prompts_survive_formatting():
+    """A literal {"kind": ...} in the prompt is a KeyError at run time, not at import."""
+    from verilogcoder import extract
+
+    assert "equals" in extract.INVARIANT_PROMPT.format(spec="x")
+    assert "quote" in extract.INVARIANT_RETRY.format(problems="p", spec="x", evidence="e")
