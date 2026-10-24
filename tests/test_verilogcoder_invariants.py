@@ -202,3 +202,28 @@ def test_naming_the_whole_port_covers_every_bit():
                "ambiguities": []}
     spec, problems = invariants.parse(payload, ports, VEC_PROMPT)
     assert problems == [] and spec is not None
+
+
+def test_every_prompt_template_formats():
+    """A literal {"kind": ...} in a prompt is a KeyError at run time, not at import.
+
+    This has now happened twice (INVARIANT_PROMPT, then FSM_LOGIC_PROMPT), both
+    times in a rule that shows a JSON example, so the check covers every template
+    in the module rather than the two that broke.
+    """
+    from string import Formatter
+
+    from verilogcoder import extract
+
+    values = {"spec": "x", "problems": "p", "evidence": "e", "equations": "q",
+              "error": "err", "module": "m", "top": "T", "max_subtasks": 2,
+              "previous": "p", "task": "t", "source": "s", "examples": "e",
+              "header": "h", "notes": "n"}
+    for name in dir(extract):
+        text = getattr(extract, name)
+        if not isinstance(text, str) or "{" not in text:
+            continue
+        fields = {field for _, field, _, _ in Formatter().parse(text) if field}
+        missing = fields - set(values)
+        assert not missing, (name, sorted(missing))
+        text.format(**{field: values[field] for field in fields})
