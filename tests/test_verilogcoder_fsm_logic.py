@@ -184,6 +184,7 @@ def test_bit_string_state_codes_are_read_as_binary():
 WIDE_PROMPT = """ - input  state (2 bits)
  - input  in
  - output next_state (2 bits)
+ - output out
 
   State | Next state in=0 | Next in=1
   A     | A              | B
@@ -199,7 +200,8 @@ WIDE_QUOTE = """  State | Next state in=0 | Next in=1
   D     | C              | B"""
 
 WIDE_PORTS = (interface.Port("input", "state", 2), interface.Port("input", "in", 1),
-              interface.Port("output", "next_state", 2))
+              interface.Port("output", "next_state", 2),
+              interface.Port("output", "out", 1))
 
 
 def wide_payload(output_bits):
@@ -209,6 +211,8 @@ def wide_payload(output_bits):
         "inputs": ["in"], "state_input": "state",
         "state_codes": {"A": 0, "B": 1, "C": 2, "D": 3},
         "output_bits": output_bits,
+        "state_outputs": {"A": {"out": 0}, "B": {"out": 0},
+                          "C": {"out": 0}, "D": {"out": 1}},
         "transitions": [
             {"from": "A", "when": {"in": 0}, "to": "A"},
             {"from": "A", "when": {"in": 1}, "to": "B"},
@@ -228,6 +232,9 @@ def test_an_output_that_is_the_whole_next_state_takes_a_bit_per_lane():
     assert spec.output_bits["next_state"] == (1, 0)
     text = fsm.logic_module(spec, WIDE_PORTS)
     assert "assign next_state = {" in text
+    # 100_fsm3comb also exposes a Moore output; dropping it passed its own bench
+    assert "assign out" in text
     bench = fsm.logic_bench(spec, WIDE_PORTS)
     assert "next_state = 2'd" in bench or "next_state" in bench
+    assert "if (out !==" in bench
 

@@ -318,7 +318,13 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
                  for key, value in raw_bits.items()}
                 if isinstance(raw_bits, dict) else {})
         wanted = {port.name for port in ports if port.direction == "output"}
-        if set(bits) != wanted:
+        # An output is either a next-state lane (output_bits) or a Moore output
+        # (state_outputs). 100_fsm3comb has both: next_state [1:0] and out.
+        declared = set(bits)
+        for row in (payload.get("state_outputs") or {}).values():
+            if isinstance(row, dict):
+                declared |= set(row)
+        if not wanted <= declared:
             problems.append("output_bits must map every output port to a next-state bit")
         elif any(value is None for value in bits.values()):
             problems.append("output_bits has a value that is neither a bit index nor a list")
@@ -380,7 +386,28 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
                 problems.append(f"state {state} does not define every input combination")
 
     outputs: dict[str, dict[str, int]] = {}
-    if not state_input:
+    if state_input:
+        # The next-state-logic shape can still carry Moore outputs: 100_fsm3comb
+        # exposes next_state [1:0] *and* out, which is 1 in one state only. They
+        # are optional here — a problem that exposes nothing but the next state is
+        # the common case — but when they are given they must be read.
+        for state in states:
+            row = (payload.get("state_outputs") or {}).get(state)
+            if not isinstance(row, dict):
+                continue
+            values = {}
+            for port in ports:
+                if port.direction != "output" or port.name in bits:
+                    continue
+                if port.name in row:
+                    try:
+                        values[port.name] = int(row[port.name])
+                    except (TypeError, ValueError):
+                        problems.append(f"state {state} output {port.name} is not a number")
+                        continue
+            if values:
+                outputs[state] = values
+    else:
         output_ports = [port for port in ports if port.direction == "output"]
         state_outputs = payload.get("state_outputs")
         if not isinstance(state_outputs, dict):
@@ -556,7 +583,37 @@ def logic_equations(machine: Fsm, ports: tuple[interface.Port, ...]) -> dict[str
             lanes.append(expression)
         equations[port_name] = (lanes[0] if len(lanes) == 1
                                 else "{" + ", ".join(lanes) + "}")
+
+    # Outputs that are not next-state lanes are Moore outputs: they depend on the
+    # state alone. 100_fsm3comb has one (``out``), and leaving it out of both the
+    # module and the bench is how a design that fails 39 of 100 rows passed its
+    # own testbench.
+    by_code = _moore_by_code(machine)
+    input_bits = sum(widths)
+    for port in ports:
+        if port.direction != "output" or port.name in machine.output_bits:
+            continue
+        values = by_code.get(port.name)
+        if not values:
+            return {}          # the table never gave this output: nothing to emit
+        # rows maps an index to the *next* state; the current state is the high
+        # half of the index itself.
+        ones = {index for index in rows if values.get(index >> input_bits) == 1}
+        expression = _minimise(ones, dont_cares, names)
+        if not expression:
+            return {}
+        equations[port.name] = expression
     return equations
+
+
+def _moore_by_code(machine: Fsm) -> dict[str, dict[int, int]]:
+    """``{port: {state code: value}}`` for the non-lane outputs of a logic machine."""
+    codes = _codes(machine)
+    values: dict[str, dict[int, int]] = {}
+    for state in machine.states:
+        for name, value in (machine.outputs.get(state) or {}).items():
+            values.setdefault(name, {})[codes[state]] = int(value)
+    return values
 
 
 def machine_equations(machine: Fsm, ports: tuple[interface.Port, ...]) -> dict[str, str]:
@@ -665,6 +722,7 @@ def logic_bench(machine: Fsm, ports: tuple[interface.Port, ...], *,
     inputs = [port for port in ports if port.direction == "input"]
     outputs = [port for port in ports if port.direction == "output"]
     data_inputs = _input_ports(machine, ports)
+    moore = _moore_by_code(machine)
     cases = []
     for state in machine.states:
         code = machine.state_codes[state]
@@ -679,6 +737,12 @@ def logic_bench(machine: Fsm, ports: tuple[interface.Port, ...], *,
                 for bit in _spec_bits(spec):
                     value = (value << 1) | ((next_code >> bit) & 1)
                 expected[name] = value
+            # Moore outputs are checked too: they are rows of the same table, and
+            # a wrapper that drops one passes a bench that only looks at next_state.
+            for name, values in moore.items():
+                if name in expected or code not in values:
+                    continue
+                expected[name] = values[code]
             cases.append((stimulus, expected))
     return tablebench.render_cases(cases, inputs, outputs, top)
 
