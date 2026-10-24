@@ -135,9 +135,14 @@ def sentences_of(prompt: str) -> list[str]:
     Wrapped prose is split at full stops rather than at line ends, because the
     problems wrap at 70 columns and a sentence routinely spans three lines.
     """
-    # The port list is checked separately; counting it as a sentence only makes
-    # the first prose sentence look like it was never accounted for.
-    kept = [line for line in (prompt or "").splitlines()
+    # The preamble and the port list are not requirements. "I would like you to
+    # implement a module named TopModule with the following interface" is the
+    # same sentence in every problem, and asking the model to copy it back is
+    # noise: 005 spent a whole retry on exactly that.
+    lines = (prompt or "").splitlines()
+    last_port = max((index for index, line in enumerate(lines)
+                     if re.match(r"\s*-\s*(input|output|inout)\b", line)), default=-1)
+    kept = [line for line in lines[last_port + 1:]
             if not re.match(r"\s*-\s*(input|output|inout)\b", line)]
     body = " ".join(" ".join(kept).split())
     parts = [part.strip() for part in re.split(r"(?<=[.:;])\s+", body) if part.strip()]

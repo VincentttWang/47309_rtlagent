@@ -393,16 +393,18 @@ LOGIC_RETRY = """The graph was refused:
 
 {problems}
 
-Draw it again as a graph of operations, not as expressions and not as Verilog.
-"nodes" must contain at least one node, and each entry of "outputs" must name a
-node id — an expression in "outputs" is not a graph.
+Draw the problem below again as a graph of operations, not as expressions and not
+as Verilog. "nodes" must contain at least one node, every node needs a quote, and
+each entry of "outputs" must name a node id.
+
+In "sentences", copy the sentences of [Problem] below — not anything from this
+message. The port list and the preamble are not sentences and are not counted.
 
 [Problem]
 {spec}
 
 One JSON object: {{"kind": "logic", "nodes": [{{"id", "op", "args", "quote"}}],
 "outputs": {{"port": "node id"}}, "sentences": [{{"text", "used_by"}}]}}.
-Every sentence of the problem must appear in "sentences", copied verbatim.
 """
 
 

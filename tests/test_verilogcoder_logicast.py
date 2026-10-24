@@ -224,3 +224,16 @@ The output is the index of the highest set bit of the input.
     assert values[8] == {"pos": 3}           # in = 1000 -> 3
     text = logicast.module(spec, ports, stimuli, values)
     assert "in[3] ? 2'd3" in text
+
+
+def test_the_preamble_and_port_list_are_not_requirements():
+    """005 spent a retry copying "I would like you to implement a module..." back."""
+    prompt = """I would like you to implement a module named TopModule with the following
+interface. All input and output ports are one bit unless otherwise specified.
+
+ - input  in
+ - output out
+
+The module should implement a NOT gate.
+"""
+    assert logicast.sentences_of(prompt) == ["The module should implement a NOT gate."]
