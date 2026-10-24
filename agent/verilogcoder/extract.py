@@ -416,6 +416,12 @@ def logic(client, spec: str, ports: tuple[interface.Port, ...], prompt: str, *,
     answer = client.ask(logicast.LOGIC_PROMPT.format(spec=spec), max_tokens=4096,
                         timeout=timeout, label="logic_spec")
     payload = json_object(answer.text)
+    if isinstance(payload, dict) and str(payload.get("kind") or "").lower() == "none":
+        # The model says the circuit needs an operation the table does not have.
+        # Asking again cannot add operators, so hand back and let the caller use
+        # its normal path instead of spending another two minutes.
+        why = str(payload.get("why") or "").strip()[:120]
+        return None, f"no operator fits: {why}"
     graph, problems = ((logicast.parse(payload, ports, prompt)) if payload
                        else (None, ["no JSON in the reply"]))
     if graph:

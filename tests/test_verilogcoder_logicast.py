@@ -191,10 +191,36 @@ def test_an_apostrophe_is_read_as_a_not_node():
     assert "~a & b" in text or "b & ~a" in text
 
 
-def test_sop_and_pos_are_read_as_or_and_and():
-    """070 labelled the minterm OR "sop" and the maxterm AND "pos"."""
+def test_sop_is_an_operator_of_its_own():
+    """070 named the minterm OR "sop": a shape of its own, not a spelling of or."""
     data = two_level_payload()
     data["nodes"][1]["op"] = "sop"
     spec, problems = logicast.parse(data, TWO_LEVEL_PORTS, TWO_LEVEL_PROMPT)
     assert problems == [] and spec is not None
-    assert spec.nodes["n2"].op == "or"
+    assert spec.nodes["n2"].op == "sop"
+    as_or, _ = logicast.parse(two_level_payload(), TWO_LEVEL_PORTS, TWO_LEVEL_PROMPT)
+    assert (logicast.evaluate(spec, TWO_LEVEL_PORTS)
+            == logicast.evaluate(as_or, TWO_LEVEL_PORTS))
+
+
+def test_a_priority_encoder_is_an_operator():
+    """112 asks for the index of the highest set bit; there is no gate for that."""
+    prompt = """ - input  in (4 bits)
+ - output pos (2 bits)
+
+The output is the index of the highest set bit of the input.
+"""
+    ports = interface.parse(prompt)
+    data = {"kind": "logic",
+            "nodes": [{"id": "n1", "op": "prio", "args": ["in"],
+                       "quote": "The output is the index of the highest set bit of the input."}],
+            "outputs": {"pos": "n1"},
+            "sentences": [{"text": "The output is the index of the highest set bit "
+                                   "of the input.", "used_by": ["n1"]}]}
+    spec, problems = logicast.parse(data, ports, prompt)
+    assert problems == [] and spec is not None
+    stimuli, values = logicast.evaluate(spec, ports)
+    assert values[-1] == {"pos": 3}          # in = 1111 -> 3
+    assert values[8] == {"pos": 3}           # in = 1000 -> 3
+    text = logicast.module(spec, ports, stimuli, values)
+    assert "in[3] ? 2'd3" in text

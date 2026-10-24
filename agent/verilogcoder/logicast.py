@@ -25,20 +25,30 @@ from dataclasses import dataclass, field
 
 from verilogcoder import boolmin, interface
 
-# Bitwise operators: the whole network can be flattened into a truth table and
-# minimised, which is what makes the result short enough to read.
+# The operator table is the contract, and it is written the way the language is
+# written rather than the way one problem happened to be worded. Every entry maps
+# to an operator that exists in Verilog, plus the three shapes that come up in
+# these problems all the time and are not single operators: a sum of minterms, a
+# product of maxterms, and a priority encode. Nothing here is matched by string
+# pattern on the model's answer — the model reads the table and picks one.
 BITWISE = {"and", "or", "xor", "not", "nand", "nor", "xnor", "buf"}
-# Word operators: evaluated exactly, but emitted as the operator. A 16-bit adder
-# has no useful sum-of-products, and nobody wants to read one.
-WORD = {"add", "sub", "mul", "shl", "shr", "eq", "ne", "lt", "le", "gt", "ge",
-        "and_reduce", "or_reduce", "xor_reduce", "mux"}
-OPS = BITWISE | WORD
-# Names the model reaches for when it is thinking about the written form rather
-# than the gate: 070 answered "sop" and "pos" for the OR of minterms and the AND
-# of maxterms. They are the same two operators, so they are read, not refused.
-ALIASES = {"sop": "or", "sum": "or", "pos": "and", "product": "and",
-           "inv": "not", "band": "and", "bor": "or", "bxor": "xor"}
-UNARY = {"not", "buf", "and_reduce", "or_reduce", "xor_reduce"}
+REDUCE = {"and_reduce", "or_reduce", "xor_reduce",
+          "nand_reduce", "nor_reduce", "xnor_reduce"}
+LOGICAL = {"land", "lor", "lnot"}
+ARITH = {"add", "sub", "mul", "div", "mod"}
+SHIFT = {"shl", "shr", "sar"}
+COMPARE = {"eq", "ne", "lt", "le", "gt", "ge"}
+SELECT = {"mux"}
+BUILD = {"sop", "pos"}            # sum of minterms, product of maxterms
+ENCODE = {"prio"}
+
+OPS = (BITWISE | REDUCE | LOGICAL | ARITH | SHIFT | COMPARE | SELECT
+       | BUILD | ENCODE)
+UNARY = ({"not", "buf", "lnot", "and_reduce", "or_reduce", "xor_reduce",
+          "nand_reduce", "nor_reduce", "xnor_reduce", "prio"})
+# Only these keep a truth table small enough to minimise into an expression. A
+# shift or an addition is emitted as itself: its sum of products is unreadable.
+TABLEABLE = BITWISE | BUILD | LOGICAL | REDUCE
 
 MAX_BITS = 12          # 4096 rows: exhaustive, and small enough to minimise
 
@@ -57,19 +67,32 @@ each node pointing at the sentence it comes from.
   "outputs": {{"heater": "n1", "fan": "n2"}},
   "sentences": [{{"text": "<a sentence of the problem>", "used_by": ["n1"]}}]}}
 
+[Operators]
+Pick the one that means what the sentence means. The bracket is the Verilog
+operator it turns into; do not invent a name that is not here.
+- whole value: and [&]  or [|]  xor [^]  not [~]  nand [~&]  nor [~|]  xnor [~^]  buf
+- reduce to one bit: and_reduce [&a]  or_reduce [|a]  xor_reduce [^a]
+  nand_reduce [~&a]  nor_reduce [~|a]  xnor_reduce [~^a]
+- truthiness to one bit: land [&&]  lor [||]  lnot [!]
+- arithmetic: add [+]  sub [-]  mul [*]  div [/]  mod [%]
+- shift: shl [<<]  shr [>>]  sar [>>>]
+- compare, one bit: eq [==]  ne [!=]  lt [<]  le [<=]  gt [>]  ge [>=]
+- choose: mux [sel ? then : else], args are sel, then-value, else-value
+- how these problems are usually written: sop [sum of minterms: OR of AND terms]
+  pos [product of maxterms: AND of OR clauses]
+- locate a bit: prio [index of the highest set bit]
+
 [Rules]
-- op is one of: and or xor not nand nor xnor buf add sub mul shl shr eq ne lt le gt ge
-  and_reduce or_reduce xor_reduce mux.
 - args are input port names or node ids. A whole port is used as one value; for a
-  single bit write port[3]. mux takes three args: sel, then the value when sel=1,
-  then the value when sel=0.
-- A negation is its own node: {{"id": "n2", "op": "not", "args": ["a"]}}. Never write
-  a', ~a or !a as an argument.
+  single bit write port[3]. A negation is its own node with op not — a', ~a and !a
+  are not arguments.
 - outputs maps every output port to a node id. A port may not be left out.
 - Every sentence of the problem must appear in "sentences" with the ids of the nodes
   it produced, or with [] and a reason in "note" when it states no logic (an
   example, a hint, a restatement). Copy the sentence verbatim.
 - quote must be copied from the problem word for word.
+- If the circuit needs an operation that is not in the table above, do not rename
+  one: answer {{"kind": "none", "why": "<what it needs>"}}.
 - One JSON object and nothing else.
 """
 
@@ -150,14 +173,14 @@ def parse(payload, ports: tuple[interface.Port, ...], prompt: str
             continue
         node_id = str(item.get("id") or "").strip()
         op = str(item.get("op") or "").strip().lower()
-        op = ALIASES.get(op, op)
         args = item.get("args")
         quote = str(item.get("quote") or "").strip()
         if not node_id or node_id in nodes:
             problems.append(f"node {index} has no id or repeats one")
             continue
         if op not in OPS:
-            problems.append(f"node {node_id}: op {op!r} is not in the menu")
+            problems.append(f"node {node_id}: op {op!r} is not one of "
+                            f"{' '.join(sorted(OPS))}")
             continue
         if not isinstance(args, list) or not args:
             problems.append(f"node {node_id}: args are missing")
@@ -328,6 +351,13 @@ def _apply(op: str, args: list[int], width: int) -> int:
         for value in args[1:]:
             out ^= value
         return ~out & mask if op == "xnor" else out & mask
+    if op in {"sop", "pos"}:
+        # A sum of minterms is an OR of terms; a product of maxterms is an AND of
+        # clauses. Named for the shape the problem is written in, not a new gate.
+        out = args[0]
+        for value in args[1:]:
+            out = (out | value) if op == "sop" else (out & value)
+        return out & mask
     if op == "not":
         return ~args[0] & mask
     if op == "buf":
@@ -357,6 +387,29 @@ def _apply(op: str, args: list[int], width: int) -> int:
         return bin(args[0] & mask).count("1") & 1
     if op == "mux":
         return args[1] if args[0] else args[2]
+    if op in {"land", "lor"}:
+        values = [bool(arg & mask) for arg in args]
+        return int(all(values) if op == "land" else any(values))
+    if op == "lnot":
+        return int(not (args[0] & mask))
+    if op == "div":
+        return (args[0] // args[1]) & mask if args[1] else 0
+    if op == "mod":
+        return (args[0] % args[1]) & mask if args[1] else 0
+    if op == "sar":
+        signed = args[0] - (1 << width) if args[0] >> (width - 1) else args[0]
+        return (signed >> args[1]) & mask
+    if op == "nand_reduce":
+        return int((args[0] & mask) != mask)
+    if op == "nor_reduce":
+        return int((args[0] & mask) == 0)
+    if op == "xnor_reduce":
+        return int(bin(args[0] & mask).count("1") % 2 == 0)
+    if op == "prio":
+        # The mask belongs to the result, not the operand: prio(8) on a 4-bit
+        # input is 3 even though 3 fits in two bits.
+        value = args[0]
+        return value.bit_length() - 1 if value else 0
     raise ValueError(op)
 
 
@@ -371,9 +424,17 @@ def _node_width(node: Node, widths: dict[str, int], local: dict[str, int]) -> in
             width = max(width, widths[base])
         elif base in local:
             width = max(width, local[base])
-    if node.op in {"eq", "ne", "lt", "le", "gt", "ge",
-                   "and_reduce", "or_reduce", "xor_reduce"}:
+    if node.op in {"eq", "ne", "lt", "le", "gt", "ge", "land", "lor", "lnot",
+                   "and_reduce", "or_reduce", "xor_reduce",
+                   "nand_reduce", "nor_reduce", "xnor_reduce"}:
         return 1
+    if node.op == "prio":
+        width = 1
+        for arg in node.args:
+            base = arg.split("[", 1)[0]
+            if "[" not in arg and base in widths:
+                width = max(width, widths[base])
+        return max(1, (width - 1).bit_length())
     if node.op == "mux":
         # sel, then, else: the width comes from the two data arms
         width = 1
@@ -413,14 +474,15 @@ def evaluate(graph: Logic, ports: tuple[interface.Port, ...]
     return stimuli, values
 
 
-def all_bitwise(graph: Logic) -> bool:
-    return all(node.op in BITWISE for node in graph.nodes.values())
+def all_tableable(graph: Logic) -> bool:
+    """Can the whole network be written as a sum of products a person can read?"""
+    return all(node.op in TABLEABLE for node in graph.nodes.values())
 
 
 def expressions(graph: Logic, ports: tuple[interface.Port, ...],
                 stimuli: list[dict], values: list[dict]) -> dict[str, str]:
     """One expression per output port: minimised SOP, or the operator chain."""
-    if not all_bitwise(graph):
+    if not all_tableable(graph):
         return {name: _render_node(graph, target, ports) for name, target in graph.outputs.items()}
 
     inputs = [port for port in ports if port.direction == "input"]
@@ -461,6 +523,9 @@ def _render_node(graph: Logic, node_id: str, ports: tuple[interface.Port, ...]) 
     if node.op in {"nand", "nor", "xnor"}:
         op = node.op[:-1]
         return f"~({f' {op} '.join(args)})"
+    if node.op in {"sop", "pos"}:
+        sign = " | " if node.op == "sop" else " & "
+        return "(" + sign.join(args) + ")"
     if node.op == "not":
         return f"~{args[0]}"
     if node.op == "buf":
@@ -482,6 +547,31 @@ def _render_node(graph: Logic, node_id: str, ports: tuple[interface.Port, ...]) 
         return f"(|{args[0]})"
     if node.op == "xor_reduce":
         return f"(^{args[0]})"
+    if node.op == "nand_reduce":
+        return f"(~&{args[0]})"
+    if node.op == "nor_reduce":
+        return f"(~|{args[0]})"
+    if node.op == "xnor_reduce":
+        return f"(~^{args[0]})"
+    if node.op == "land":
+        return "(" + " && ".join(args) + ")"
+    if node.op == "lor":
+        return "(" + " || ".join(args) + ")"
+    if node.op == "lnot":
+        return f"(!{args[0]})"
+    if node.op in {"div", "mod"}:
+        sign = "/" if node.op == "div" else "%"
+        return f"({args[0]} {sign} {args[1]})"
+    if node.op == "sar":
+        return f"($signed({args[0]}) >>> {args[1]})"
+    if node.op == "prio":
+        name = args[0]
+        width = next(port.width for port in ports if port.name == name)
+        out = max(1, (width - 1).bit_length())
+        chain = f"{out}'d0"
+        for bit in range(1, width):
+            chain = f"{name}[{bit}] ? {out}'d{bit} : {chain}"
+        return f"({chain})"
     raise ValueError(node.op)
 
 
