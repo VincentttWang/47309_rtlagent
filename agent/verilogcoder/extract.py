@@ -223,8 +223,10 @@ SystemVerilog and do not describe the module — only the assertions.
             "remains 1 after a 1-to-0 transition"). Give trigger and hold; the
             hold is first checked one cycle after the trigger.
 - Expressions use only port names, bit selects (in[3]), the operators
-  & | ^ ~ ! == != < > <= >= and ?:, and numeric literals such as 3'd5.
+  & | ^ ^~ ! == != < > <= >= && || and ?:, and numeric literals such as 3'd5.
   No assignments, no if, no $, no function calls.
+- The value an input port held on the previous clock cycle is written prev_<port>:
+  prev_in[3] is bit 3 of in one cycle ago. Never invent other names for it.
 - quote must be copied word for word from the problem.
 - ambiguities lists what the problem leaves unclear. Use [] when nothing is.
 - Output one JSON object and nothing else.
@@ -278,8 +280,24 @@ def json_object(text: str) -> dict | None:
     return None
 
 
+INVARIANT_RETRY = """Your reply did not pass the checks:
+
+{problems}
+
+You answered with a module or a different structure. This task is only to list
+assertions about the problem — no SystemVerilog, no ports, no module.
+
+[Problem]
+{spec}
+
+Output one JSON object with "kind": "invariants", a "quote" copied from the
+problem, a "rules" array and an "ambiguities" array. Nothing else.
+"""
+
+
 def _transcribe(client, prompt: str, spec: str, ports: tuple[interface.Port, ...],
-                parser, label: str, timeout: float | None, retries: int):
+                parser, label: str, timeout: float | None, retries: int,
+                retry_prompt: str | None = None):
     answer = client.ask(prompt.format(spec=spec), max_tokens=4096, timeout=timeout,
                         label=label)
     problems: list[str] = []
@@ -306,8 +324,10 @@ def _transcribe(client, prompt: str, spec: str, ports: tuple[interface.Port, ...
     for attempt in range(retries):
         if answer.finish == "timeout":
             break                      # out of budget, not out of care
-        prompt_text = RETRY.format(problems="\n".join(f"- {item}" for item in problems[:6]),
-                                   evidence=evidence_lines(spec), spec=spec)
+        template = retry_prompt or RETRY
+        prompt_text = template.format(
+            problems="\n".join(f"- {item}" for item in problems[:6]),
+            evidence=evidence_lines(spec), spec=spec)
         answer = client.ask(prompt_text, max_tokens=4096, timeout=timeout,
                             label=f"{label}_retry{attempt + 1}")
         payload = json_object(answer.text)
@@ -363,7 +383,7 @@ def invariants(client, spec: str, ports: tuple[interface.Port, ...], *,
                timeout: float | None = None, retries: int = 1):
     """``(invariants, note)`` — one assertion per sentence of the problem."""
     return _transcribe(client, INVARIANT_PROMPT, spec, ports, inv_model.parse,
-                       "invariants", timeout, retries)
+                       "invariants", timeout, retries, retry_prompt=INVARIANT_RETRY)
 
 
 def waveform(client, spec: str, ports: tuple[interface.Port, ...], *,

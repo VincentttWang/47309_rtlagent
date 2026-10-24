@@ -316,6 +316,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
             and not wave_spec and not wave_table and not fsm_spec
             and _invariant_hint(task.prompt, ports)):
         started = time.monotonic()
+        attempted = True
         checked, note = extract.invariants(client, spec, ports,
                                            timeout=budget.slice(0.3, 120.0))
         task.record("invariants", time.monotonic() - started, bool(checked), note)
