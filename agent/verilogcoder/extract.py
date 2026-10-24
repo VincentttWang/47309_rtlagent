@@ -15,6 +15,7 @@ from verilogcoder import interface
 from verilogcoder import kmap as kmap_model
 from verilogcoder import invariants as inv_model
 from verilogcoder import logicast
+from verilogcoder import units as unit_model
 from verilogcoder import wavecombo
 from verilogcoder import waveframes
 
@@ -389,6 +390,18 @@ def _wave_parser(payload, ports, prompt):
     return waveframes.parse(payload, ports, prompt)
 
 
+UNIT_RETRY = """The unit description was refused:
+
+{problems}
+
+Answer again with the template, the port jobs and the slots. Every port of the
+problem must do some job, and every number in slots must be a number the problem
+states.
+
+[Problem]
+{spec}
+"""
+
 LOGIC_RETRY = """The graph was refused:
 
 {problems}
@@ -441,6 +454,40 @@ def logic(client, spec: str, ports: tuple[interface.Port, ...], prompt: str, *,
         graph, problems = logicast.parse(payload, ports, prompt)
         if graph:
             return graph, graph.summary()
+        note = "; ".join(problems[:4])
+    return None, note
+
+
+def units(client, spec: str, ports: tuple[interface.Port, ...], prompt: str, *,
+          timeout: float | None = None, retries: int = 1):
+    """``(unit, note)`` — which standard unit this is, and its slots.
+
+    The quotes are checked against ``prompt`` (the problem as printed), not
+    against ``spec`` (which carries the interface block too).
+    """
+    answer = client.ask(unit_model.PROMPT.format(spec=spec), max_tokens=2048,
+                        timeout=timeout, label="unit_spec")
+    payload = json_object(answer.text)
+    if isinstance(payload, dict) and str(payload.get("kind") or "").lower() == "none":
+        # Not one of the four units. Asking again cannot add a template.
+        return None, f"not a standard unit: {str(payload.get('why') or '')[:100]}"
+    unit, problems = ((unit_model.parse(payload, ports, prompt)) if payload
+                      else (None, ["no JSON in the reply"]))
+    if unit:
+        return unit, unit.summary()
+    note = "; ".join(problems[:4])
+    for attempt in range(retries):
+        text = UNIT_RETRY.format(
+            problems="\n".join(f"- {item}" for item in problems[:6]), spec=spec)
+        answer = client.ask(text, max_tokens=2048, timeout=timeout,
+                            label=f"unit_spec_retry{attempt + 1}")
+        payload = json_object(answer.text)
+        if not payload:
+            note = "retry returned no JSON"
+            continue
+        unit, problems = unit_model.parse(payload, ports, prompt)
+        if unit:
+            return unit, unit.summary()
         note = "; ".join(problems[:4])
     return None, note
 

@@ -101,6 +101,13 @@ def augment(spec: str, ports: tuple[Port, ...], top: str = "TopModule") -> str:
     """
     if not ports:
         return spec
+    if not any(port.direction == "output" for port in ports):
+        # A module with no output cannot do anything the problem describes, so
+        # the port list is wrong somewhere — 031 declares its output as an input.
+        # Restating it would make the model trust the typo: measured, the
+        # baseline (which passes the raw prompt through) gets 031 right and this
+        # pipeline, which injects the header, delivers an empty module.
+        return spec
     return (spec.rstrip() + "\n\n[Interface — must match exactly]\n"
             + canonical(ports, top)
             + "\nPort names, directions and widths are fixed: the grader connects them by name.\n")

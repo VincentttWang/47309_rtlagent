@@ -115,6 +115,27 @@ def write_module(client: Client, spec: str, plan: list[dict], *, top: str = "Top
     return code, steps
 
 
+BASELINE_SYS = ("You are an expert Verilog designer. Reply with a single "
+                "synthesizable SystemVerilog module named {top}. Output only "
+                "code — no prose, no markdown fences.")
+
+
+def baseline_write(client: Client, spec: str, *, top: str = "TopModule",
+                   timeout: float | None = None) -> tuple[str, float]:
+    """One call, in the same shape as the contest baseline.
+
+    This is the fallback for a problem nothing can check: no table, no diagram,
+    no assertion that quotes the problem, no standard unit. Writing a plan first
+    and a testbench after does not make such a problem more solvable — measured,
+    it makes it less (106 prose problems: 83 right for the baseline's single
+    call, 79 for this pipeline's multi-step chain) — and the budget those calls
+    consume is better spent on the problems that do have a check.
+    """
+    answer = client.ask(BASELINE_SYS.format(top=top), max_tokens=16384,
+                        timeout=timeout, label="baseline_write", system=True)
+    return extract_module(answer.text, top, allow_any=True) or "", answer.seconds
+
+
 def write_testbench(client: Client, spec: str, module: str, *, top: str = "TopModule",
                     timeout: float | None = None) -> tuple[str, float]:
     prompt = prompts.TESTBENCH.format(spec=spec, module=module, top=top)

@@ -226,3 +226,47 @@ def test_only_a_reproducing_named_mismatch_earns_a_repair(monkeypatch, tmp_path)
     other = [{"signal": "q", "expected": "1", "actual": "0"}]
     monkeypatch.setattr(simulate, "run", lambda *a, **k: Sim("mismatch", other))
     assert not loop._confirmed("m", "tb", tmp_path, 2, Sim("mismatch", named), "TopModule", budget)
+
+
+def test_a_problem_with_no_check_uses_the_baselines_single_call(monkeypatch, tmp_path):
+    """Nothing to check it against: one call in the baseline's shape, not three."""
+    from verilogcoder import loop, planner, simulate
+    from verilogcoder.task import Budget, TaskState
+
+    prompt = """ - input  a (16 bits)
+ - input  b (16 bits)
+ - output out (16 bits)
+
+Compute something the problem never pins down, over a wide input.
+"""
+    monkeypatch.setattr(loop.planner, "make_plan", lambda *a, **k: (
+        _ for _ in ()).throw(AssertionError("an unverifiable problem needs no plan")))
+    seen = {}
+
+    def fake_baseline(client, spec, *, top="TopModule", timeout=None):
+        seen["spec"] = spec
+        return "module TopModule(input logic [15:0] a, output logic [15:0] out);\n" \
+               "assign out = a;\nendmodule\n", 3.0
+
+    monkeypatch.setattr(loop.planner, "baseline_write", fake_baseline)
+    monkeypatch.setattr(simulate, "run", lambda *a, **k: simulate.SimResult(kind="passed"))
+
+    task = TaskState(task_id="t", prompt=prompt)
+    result = loop.solve(task, object(), Budget(total_seconds=300), tmp_path, max_debug=0)
+
+    # One call, one module, and no verdict claimed: there is nothing to check
+    # against, so the run says "unverified" rather than "passed".
+    assert result.reason == "unverified"
+    assert "assign out = a;" in result.module
+    assert "baseline_write" in [stage.name for stage in task.attempts]
+    assert "plan" not in [stage.name for stage in task.attempts]
+
+
+def test_a_problem_with_an_output_declared_as_input_is_not_restated():
+    """031 declares q as an input; restating it makes the model deliver nothing."""
+    from verilogcoder import interface
+
+    prompt = " - input clk\n - input d\n - input q\n\nA single D flip-flop.\n"
+    ports = interface.parse(prompt)
+    assert [p.direction for p in ports] == ["input", "input", "input"]
+    assert interface.augment(prompt, ports) == prompt

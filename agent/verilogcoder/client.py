@@ -40,14 +40,16 @@ class Client:
 
     def ask(self, prompt: str, *, max_tokens: int = 2048,
             timeout: float | None = None, effort: str | None = None,
-            label: str = "call") -> Answer:
+            label: str = "call", system: str | None = None) -> Answer:
         remaining = self.budget.remaining()
         if remaining <= 10:
             return self._record(label, prompt, Answer(error="deadline exhausted before the call"))
         seconds = min(remaining, timeout or remaining)
         try:
             response = self.inner.generate(
-                model=self.model, messages=[{"role": "user", "content": prompt}],
+                model=self.model,
+                messages=([{"role": "system", "content": system}] if system else [])
+                         + [{"role": "user", "content": prompt}],
                 temperature=self.temperature, top_p=self.top_p,
                 max_tokens=max_tokens, seed=0,
                 reasoning_effort=effort or self.effort,
