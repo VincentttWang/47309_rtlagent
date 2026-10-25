@@ -309,3 +309,59 @@ def test_a_bullet_that_names_its_type_still_yields_the_port_name():
         ("output", "y_out", 16), ("output", "valid_out", 1)]
     assert interface.canonical(ports).startswith(
         "module TopModule(input clk, input [7:0] x_in, input [1:0] access_way")
+
+
+MULTI_BULLET = """- input  logic [7:0] a00, a01, a10, a11
+- output logic [16:0] c00, c01, c10, c11
+
+- Output transaction is valid only when BOTH inputs are valid: m_valid = s0_valid & s1_valid.
+- Input block_in[65:64] is the 2-bit synchronization header:
+"""
+
+
+def test_a_bullet_listing_several_ports_declares_all_of_them():
+    """cvdp_15/cvdp_46 write four ports on one line; reading the last name
+    dropped three quarters of the interface."""
+    ports = interface.parse(MULTI_BULLET)
+    assert [(p.direction, p.name, p.width) for p in ports] == [
+        ("input", "a00", 8), ("input", "a01", 8),
+        ("input", "a10", 8), ("input", "a11", 8),
+        ("output", "c00", 17), ("output", "c01", 17),
+        ("output", "c10", 17), ("output", "c11", 17)]
+
+
+def test_a_sentence_that_starts_with_output_is_not_a_port():
+    """cvdp_32/42/49 have prose bullets beginning "Output ..." / "Input ...".
+    They were parsed as declarations and injected bogus ports into the header."""
+    prose = ("- Output transaction is valid only when BOTH inputs are valid: "
+             "m_valid = s0_valid & s1_valid.\n"
+             "- Output encrypted_state = internal_state ^ cipher_key.\n")
+    assert interface.parse(prose) == ()
+
+
+def test_a_header_keeps_its_width_across_comma_separated_names():
+    """The reference solution writes ``input logic [7:0] a00, a01, ...``;
+    resetting the width per item made a01 look 1 bit wide in this reader."""
+    header = ("module TopModule (\n"
+              "  input  logic [7:0] a00, a01,\n"
+              "  input  logic       clk,\n"
+              "  output logic [16:0] c0, c1\n"
+              ");\n")
+    match = interface.HEADER.search(header)
+    ports = interface._header_ports(match.group("ports"))
+    assert [(p.name, p.width) for p in ports] == [
+        ("a00", 8), ("a01", 8), ("clk", 1), ("c0", 17), ("c1", 17)]
+
+
+def test_a_comment_inside_a_header_is_not_a_port():
+    """Prob150's reference writes ``input [9:0] state, // 10-bit one-hot current
+    state``; the comment words became ports named one/hot/current."""
+    header = ("module TopModule (\n"
+              "  input ack,\n"
+              "  input [9:0] state, // 10-bit one-hot current state\n"
+              "  output done\n"
+              ");\n")
+    match = interface.HEADER.search(header)
+    ports = interface._header_ports(match.group("ports"))
+    assert [(p.direction, p.name, p.width) for p in ports] == [
+        ("input", "ack", 1), ("input", "state", 10), ("output", "done", 1)]

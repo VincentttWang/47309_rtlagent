@@ -44,24 +44,32 @@ class Port:
 
 
 def _header_ports(body: str) -> tuple[Port, ...]:
-    """ANSI header body -> ports. Direction carries over across commas."""
+    """ANSI header body -> ports.
+
+    Direction and width both carry over across commas, which is what the
+    standard means: ``input logic [7:0] a00, a01`` declares two 8-bit inputs.
+    A new direction restarts the width, so ``input clk, input [7:0] d`` keeps
+    ``clk`` at one bit. Taking only the last name per item and resetting the
+    width made the reference parser call ``a01`` a 1-bit port.
+    """
     ports: list[Port] = []
     direction = ""
+    width = 1
+    body = re.sub(r"//[^\n]*", " ", body or "")
     for item in body.split(","):
-        words = RANGE.sub(" ", item)
-        tokens = IDENT.findall(words)
+        tokens = IDENT.findall(RANGE.sub(" ", item))
         lowered = [token.lower() for token in tokens]
         found = next((token for token in lowered if token in {"input", "output", "inout"}), "")
         if found:
             direction = found
+            width = 1
         if not direction:
             continue
-        names = [token for token in tokens if token.lower() not in KEYWORDS]
-        if not names:
-            continue
         span = RANGE.search(item)
-        width = abs(int(span.group(1)) - int(span.group(2))) + 1 if span else 1
-        ports.append(Port(direction=direction, name=names[-1], width=width))
+        if span:
+            width = abs(int(span.group(1)) - int(span.group(2))) + 1
+        for name in [token for token in tokens if token.lower() not in KEYWORDS]:
+            ports.append(Port(direction=direction, name=name, width=width))
     return tuple(ports)
 
 
@@ -72,7 +80,13 @@ def _bullet_ports(text: str) -> tuple[Port, ...]:
     writes ANSI-style ``- input  logic signed [7:0]  x_in // comment``. Reading
     the token right after the direction made every cvdp port a port named
     ``logic``, so the whole declaration is parsed: optional type keywords,
-    optional range, then the name, with trailing comments dropped.
+    optional range, then one or more names, with trailing comments dropped.
+
+    Two shapes have to be told apart. ``- input logic [7:0] a00, a01`` declares
+    four ports; ``- Output transaction is valid only when ...`` is a sentence
+    that merely starts with a direction word. A bullet counts only when each
+    comma-separated item reduces to exactly one bare identifier — anything else
+    left over (``is``, ``=``, ``:``) makes it prose.
     """
     ports: list[Port] = []
     for match in BULLET.finditer(text or ""):
@@ -87,11 +101,19 @@ def _bullet_ports(text: str) -> tuple[Port, ...]:
         else:
             width = 1
         body = BITS.sub(" ", RANGE.sub(" ", rest))
-        names = [token for token in IDENT.findall(body)
-                 if token.lower() not in KEYWORDS]
-        if not names:
-            continue
-        ports.append(Port(direction=direction, name=names[-1], width=width))
+        names = []
+        for item in body.split(","):
+            if not item.strip():
+                continue
+            tokens = [token for token in IDENT.findall(item)
+                      if token.lower() not in KEYWORDS]
+            leftover = IDENT.sub(" ", item).strip(" \t;:=")
+            if len(tokens) != 1 or leftover:
+                names = []
+                break
+            names.append(tokens[0])
+        for name in names:
+            ports.append(Port(direction=direction, name=name, width=width))
     return tuple(ports)
 
 
