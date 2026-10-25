@@ -87,9 +87,23 @@ def ensure_environment() -> None:
         os.environ["TRACK"] = "rtl"
 
 
+def is_pool(path: Path) -> bool:
+    """A task bank is any directory whose children are task folders.
+
+    The first bank was named ``ProbNNN_*``, so the probe used to look for that
+    prefix. Other banks (``cvdp_01_*``) have the same ``task.json``/``prompt.txt``
+    layout and were rejected outright, silently falling back to tasks_veval.
+    """
+    if not path.is_dir():
+        return False
+    return any(child.is_dir() and ((child / "task.json").is_file()
+                                   or (child / "prompt.txt").is_file())
+               for child in path.iterdir())
+
+
 def resolve_task_pool(tasks_dir: Path) -> list[Path]:
-    """Scan and return all 145 valid tasks in sorted order."""
-    if not tasks_dir.is_dir() or not any(tasks_dir.glob("Prob*")):
+    """Scan and return all valid tasks in sorted order."""
+    if not is_pool(tasks_dir):
         # Look for candidate directories
         candidates = [
             REPO_ROOT / "tasks_veval",
@@ -97,7 +111,7 @@ def resolve_task_pool(tasks_dir: Path) -> list[Path]:
             Path("/workspace/tasks_veval"),
             Path("/workspace/FPGA_SocChina_2026/tasks_veval"),
         ]
-        found = next((p for p in candidates if p.is_dir() and any(p.glob("Prob*"))), None)
+        found = next((p for p in candidates if is_pool(p)), None)
         if found:
             tasks_dir = found
         else:
