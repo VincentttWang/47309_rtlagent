@@ -12,7 +12,8 @@ from pathlib import Path
 
 from verilogcoder import (extract, fsm, interface, kmap, logicast, planner, prompts,
                           invariants as inv_model, router, simulate, structbench,
-                          tablebench, toolchoice, wavecombo, waveframes, waveform)
+                          structure, tablebench, toolchoice, wavecombo, waveframes,
+                          waveform)
 from verilogcoder import units as unit_model
 from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
@@ -310,6 +311,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
             task.record("fsm_spec", time.monotonic() - started, bool(fsm_spec), note)
 
     module = ""
+    shape_checked = False
     steps: list[dict] = []
     if kmap_spec:
         module = kmap.module(kmap_spec, ports, top)
@@ -412,6 +414,23 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
             else:
                 unit_bench = ""
 
+    # An expert's module and its bench come from one reading of the problem, so
+    # the bench cannot see a port the reading dropped: 085's unit template filled
+    # a slot that never reads ``ena``, and the property bench shifted with it.
+    # Refuse such a module before its bench is built and let the paths below try.
+    # Measured over the 145 solutions of vc157: seven modules have an unused
+    # declared input or an undriven output, every one of them scored L1, and no
+    # L3 module is refused (125's ``d`` is don't-care and is exempted).
+    if module:
+        shape = structure.diagnose(module, ports, task.prompt)
+        shape_checked = True
+        task.record("structure", 0.0, not shape,
+                    "; ".join(shape) or "every port has a job")
+        if shape:
+            module = ""
+            kmap_spec = fsm_spec = wave_spec = wave_table = None
+            logic_bench = unit_bench = ""
+
     # A data bench (k-map, waveform, state table, drawn network, template) is a
     # check by construction. Only the model-written module has to ask.
     checkable = True
@@ -454,6 +473,13 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     if not module:
         result.reason = "no_module"
         return result
+    if not shape_checked:
+        # A model-written module gets the same report but is not refused: there
+        # is nothing behind it to take over. 042 and 058 wrote modules with
+        # unused inputs too; the trace now says so instead of shipping silently.
+        shape = structure.diagnose(module, ports, task.prompt)
+        task.record("structure", 0.0, not shape,
+                    "; ".join(shape) or "every port has a job")
     result.module = module
 
     if budget.remaining() < 90:
