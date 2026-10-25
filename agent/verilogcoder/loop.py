@@ -421,8 +421,15 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         # For those the contest baseline's single call measured better than this
         # pipeline's plan-then-write chain (106 prose problems: 83 against 79),
         # and it costs one call instead of three.
+        #
+        # The same holds when assertions *are* possible: the 31 problems where
+        # _invariant_hint fired went through plan-then-write anyway and scored
+        # 55%, on seven calls each. Writing the module and checking it are two
+        # separate questions — the check does not need the plan, and a plan that
+        # costs three calls to reach the same text is a plan that buys nothing.
+        # Whether assertions exist is decided after the module, below.
         checkable = bool(unit_bench or logic_bench) or _invariant_hint(task.prompt, ports)
-        if env_flag("VC_BASELINE_FALLBACK", True) and not checkable:
+        if env_flag("VC_BASELINE_FALLBACK", True):
             started = time.monotonic()
             module, seconds = planner.baseline_write(
                 client, spec, top=top, timeout=budget.slice(0.5, 300.0))

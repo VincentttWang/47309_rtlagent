@@ -127,10 +127,16 @@ def _balanced(text: str) -> bool:
 
 
 def _signals(expression: str) -> set[str]:
-    """Identifiers left once sized literals are removed (``8'd0`` is not a signal)."""
+    """Identifiers left once sized literals are removed (``8'd0`` is not a signal).
+
+    074 has ports called ``x`` and ``z``, and filtering bare ``h``/``b``/``d``/
+    ``o``/``x``/``z`` as if they were radix letters dropped every output the
+    rule mentioned: the parse then said "no invariant mentions z" although both
+    rules ended in ``z == 1'b0``. The radix letters only appear inside a sized
+    literal, and ``LITERAL`` removes those whole, so nothing needs filtering.
+    """
     body = LITERAL.sub(" ", expression)
-    return {name for name in re.findall(r"[A-Za-z_]\w*", body)
-            if name not in {"h", "b", "d", "o", "x", "z"}}
+    return set(re.findall(r"[A-Za-z_]\w*", body))
 
 
 def parse(payload: dict, ports: tuple[interface.Port, ...],

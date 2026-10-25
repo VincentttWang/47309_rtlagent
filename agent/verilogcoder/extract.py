@@ -291,18 +291,34 @@ def json_object(text: str) -> dict | None:
     return None
 
 
-INVARIANT_RETRY = """Your reply did not pass the checks:
+INVARIANT_RETRY = """Your previous reply did not pass the checks:
 
 {problems}
 
-You answered with a module or a different structure. This task is only to list
-assertions about the problem — no SystemVerilog, no ports, no module.
+This task is only to list assertions about the problem — no SystemVerilog, no
+module. "rules" must be an array of JSON objects, never an array of strings:
+
+  "rules": [
+    {{"id": "r1", "invariant": "<the requirement in your words>",
+      "check": {{"kind": "equals", "signal": "out", "expr": "<expression>"}},
+      "quote": "<the sentence this comes from>"}},
+    {{"id": "r2", "invariant": "<another requirement>",
+      "check": {{"kind": "implies", "when": "<expr>", "then": "<expr>"}},
+      "quote": "<a different sentence>"}}
+  ]
+
+Every rule needs a "check" object whose "kind" is one of: equals (signal,
+expr), implies (when, then), range (signal, min, max), after (trigger, hold).
+One rule per sentence: two rules with the same quote are refused, because that
+is one requirement counted twice and the second one is usually a restatement
+that pins the output to a constant. Use port names only; the value an input
+held one clock cycle ago is written prev_<port>.
 
 [Problem]
 {spec}
 
-Output one JSON object with "kind": "invariants", a "quote" copied from the
-problem, a "rules" array and an "ambiguities" array. Nothing else.
+Output one JSON object with "kind": "invariants", a "quote", a "rules" array
+and an "ambiguities" array. Nothing else.
 """
 
 

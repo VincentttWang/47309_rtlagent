@@ -228,3 +228,41 @@ def test_every_prompt_template_formats():
             missing = fields - set(values)
             assert not missing, (module.__name__, name, sorted(missing))
             text.format(**{field: values[field] for field in fields})
+
+
+# Prob074_ece241_2014_q4: the one-bit ports are literally named x and z.
+XZ_PROMPT = """ - input  clk
+ - input  x
+ - output z
+
+Input x goes to three different two-input gates: an XOR, an AND, and a OR gate.
+Each of the three gates is connected to the input of a D flip-flop and then the
+flip-flop outputs all go to a three-input NOR gate, whose output is Z.
+"""
+
+
+def test_single_letter_port_names_are_not_mistaken_for_radix_letters():
+    """Filtering bare x/z as radix letters dropped both ports of 074.
+
+    Every rule then failed with "no invariant mentions z" although it ended in
+    ``z == 1'b0``, and the problem shipped with no bench at all.
+    """
+    ports = interface.parse(XZ_PROMPT)
+    assert [port.name for port in ports] == ["clk", "x", "z"]
+    got, problems = invariants.parse(payload([
+        {"id": "r1", "invariant": "z is 0 when x is 1",
+         "check": {"kind": "implies", "when": "x==1'b1", "then": "z==1'b0"},
+         "quote": "Input x goes to three different two-input gates: an XOR, an AND, and a OR gate."}],
+        ), ports, XZ_PROMPT)
+    assert got is not None, problems
+    assert "(z==1'b0)" in got.rules[0].text
+
+
+def test_sized_literals_are_still_stripped_from_the_signal_set():
+    """The radix letters only live inside a sized literal, which is removed whole."""
+    got, problems = invariants.parse(payload([
+        {"id": "r1", "check": {"kind": "equals", "signal": "pos",
+         "expr": "8'd0 ? 3'd1 : 3'd2"},
+         "quote": "Report zero if the input vector has no bits that are high."}]), PORTS, PROMPT)
+    assert got is not None, problems
+    assert invariants._signals("(pos) == (8'd0 ? 3'd1 : 3'd2)") == {"pos"}

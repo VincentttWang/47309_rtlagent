@@ -176,6 +176,8 @@ def test_a_table_in_the_prompt_replaces_the_model_bench(monkeypatch, tmp_path):
         [{"id": "1", "content": "gate", "source": "table"}], 0.0, "1 subtasks"))
     monkeypatch.setattr(planner, "write_module", lambda *a, **k: (
         "module TopModule(input a, input b, output out);\n  assign out = a & b;\nendmodule\n", []))
+    monkeypatch.setattr(planner, "baseline_write", lambda *a, **k: (
+        "module TopModule(input a, input b, output out);\n  assign out = a & b;\nendmodule\n", 0.0))
     monkeypatch.setattr(planner, "write_testbench",
                         lambda *a, **k: (_ for _ in ()).throw(
                             AssertionError("the model must not be asked for a bench")))
