@@ -12,8 +12,8 @@ from pathlib import Path
 
 from verilogcoder import (extract, fsm, interface, kmap, logicast, planner, prompts,
                           invariants as inv_model, router, simulate, structbench,
-                          structure, tablebench, toolchoice, wavecombo, waveframes,
-                          waveform)
+                          structure, system, tablebench, toolchoice, wavecombo,
+                          waveframes, waveform)
 from verilogcoder import units as unit_model
 from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
@@ -282,6 +282,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     wave_frames = None
     wave_spec = None
     wave_table = None
+    trace = None
     if ports and env_flag("VC_TABLE_PATH"):
         route = _route(task, client, spec, budget)
         if route == "kmap":
@@ -304,6 +305,14 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                 wave_spec, problems = waveframes.derive(parsed, ports)
                 task.record("wave_frames", 0.0, bool(wave_spec),
                             wave_spec.summary() if wave_spec else "; ".join(problems))
+            if not wave_table and not wave_spec:
+                # The waveform could be the specification itself — 154 prints one
+                # example trace of a PS/2 message stream — and then a replay is a
+                # stronger check than any sentence. Read it with a script: every
+                # column must name a port, so nothing here can be invented.
+                trace, why = system.parse_trace(task.prompt, ports)
+                task.record("trace", 0.0, bool(trace),
+                            trace.summary() if trace else "; ".join(why))
         elif route == "fsm":
             started = time.monotonic()
             fsm_spec, note = extract.fsm(client, spec, ports,
@@ -495,6 +504,7 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     # different: the quote ties it to the problem, and it runs against any
     # implementation. When no such assertion can be extracted, the honest answer
     # is to deliver without a verdict rather than to invent one.
+    trace_bench = system.bench(trace, ports, top=top) if trace else ""
     checked = None
     attempted = False
     if (ports and env_flag("VC_INVARIANTS") and not kmap_spec
@@ -519,6 +529,11 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     elif fsm_spec:
         testbench, bench_source = fsm.bench(fsm_spec, ports, top=top), "fsm_spec"
         task.record("testbench_table", 0.0, bool(testbench), fsm_spec.summary())
+    elif trace_bench:
+        # The printed trace is the problem's own data, so it outranks a bench
+        # built from the model's reading of the same words.
+        testbench, bench_source = trace_bench, "trace"
+        task.record("testbench_trace", 0.0, True, trace.summary())
     elif unit_bench:
         testbench, bench_source = unit_bench, "units"
         task.record("testbench_table", 0.0, True, "template properties")
