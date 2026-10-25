@@ -21,7 +21,7 @@ PORT_BULLET = re.compile(
     flags=re.IGNORECASE | re.MULTILINE,
 )
 PROMPT_TOP_MODULE_HEADER = re.compile(
-    r"\bmodule\s+TopModule\b\s*(?:#\s*\(.*?\)\s*)?"
+    r"\bmodule\s+(?:TopModule|[A-Za-z_]\w*)\b\s*(?:#\s*\(.*?\)\s*)?"
     r"\((?P<header>.*?)\)\s*;",
     flags=re.IGNORECASE | re.DOTALL,
 )
@@ -140,6 +140,40 @@ def public_interface_evidence(prompt: str) -> dict:
                 width=int(match.group(3) or 1),
             )
         )
+    if not ports:
+        sec_pattern = re.compile(
+            r"(?P<dir>Input|Output|Inout)\s+ports?\s*:\s*(?P<body>.*?)(?=\n\s*(?:Input|Output|Internal|Implementation|Parameters|Module|\d+\.|$))",
+            re.IGNORECASE | re.DOTALL,
+        )
+        for sec in sec_pattern.finditer(prompt):
+            direction = sec.group("dir").lower()
+            body = sec.group("body")
+            for line in body.splitlines():
+                line = line.strip()
+                if not line or line.startswith("//"):
+                    continue
+                m = re.match(r"^([A-Za-z_]\w*)(?:\s*\[([^\]]+)\])?\s*:", line)
+                if m:
+                    name = m.group(1)
+                    rng = m.group(2)
+                    width = 1
+                    width_known = True
+                    if rng:
+                        num_m = re.match(r"(\d+)\s*:\s*0", rng)
+                        if num_m:
+                            width = int(num_m.group(1)) + 1
+                        else:
+                            width = 1
+                            width_known = False
+                    ports.append(
+                        PortContract(
+                            direction=direction,
+                            name=name,
+                            width=width,
+                            packed_range=f"[{rng}]" if rng else None,
+                            width_known=width_known,
+                        )
+                    )
     if ports and BUG_FIX_REQUEST.search(prompt):
         return dict(ports=ports, source='public_bullets', conflicts=[])
     headers = []

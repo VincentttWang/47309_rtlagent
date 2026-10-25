@@ -234,6 +234,50 @@ def _fix_next_state_wire_passthrough(source: str, prompt: str | None) -> tuple[s
     return source, False
 
 
+def _reconcile_port_casing(
+    source: str, design_top: str, prompt: str | None
+) -> tuple[str, bool]:
+    """Reconcile port identifiers in module header and body to match public contract casing."""
+    if not prompt:
+        return source, False
+    from fpga_agent.rtl_checks import extract_port_contract
+    try:
+        expected_ports = extract_port_contract(prompt)
+    except Exception:
+        return source, False
+    if not expected_ports:
+        return source, False
+
+    casing_map = {p.name.lower(): p.name for p in expected_ports}
+
+    header_pattern = re.compile(
+        rf"(\bmodule\s+{re.escape(design_top)}\b\s*(?:#\s*\(.*?\)\s*)?\()(.*?)(\)\s*;)",
+        flags=re.DOTALL,
+    )
+    match = header_pattern.search(source)
+    if not match:
+        return source, False
+
+    header_body = match.group(2)
+    modified = False
+    new_header_body = header_body
+
+    for ident in set(re.findall(r"\b[A-Za-z_]\w*\b", header_body)):
+        ident_lower = ident.lower()
+        if ident_lower in casing_map and casing_map[ident_lower] != ident:
+            correct_name = casing_map[ident_lower]
+            new_header_body = re.sub(rf"\b{re.escape(ident)}\b", correct_name, new_header_body)
+            source = re.sub(rf"\b{re.escape(ident)}\b", correct_name, source)
+            modified = True
+
+    if modified:
+        match = header_pattern.search(source)
+        if match:
+            source = source[: match.start(2)] + new_header_body + source[match.end(2) :]
+
+    return source, modified
+
+
 def deterministic_cleanup(
     raw_text: str, design_top: str, prompt: str | None = None
 ) -> CleanupResult:
@@ -291,6 +335,11 @@ def deterministic_cleanup(
     source, fixed_ns = _fix_next_state_wire_passthrough(source, prompt)
     if fixed_ns:
         transformations.append("replaced degenerate next-state wire passthrough with excitation logic")
+
+    # Reconcile port casing against public contract when exact port names differ only in case
+    source, fixed_casing = _reconcile_port_casing(source, design_top, prompt)
+    if fixed_casing:
+        transformations.append("reconciled module port names and casing to match public interface specification")
 
     # Interface mismatches belong to diagnostics/model repair. Rewriting a
     # range from width alone can change indices and hence RTL behavior.

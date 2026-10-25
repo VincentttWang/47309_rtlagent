@@ -629,13 +629,23 @@ def extract_design_contract(
         "general_logic",
     ))
 
-    sequential_cues = bool(
+    clock_cues = bool(
         clock_ports
-        or reset_ports
         or re.search(
-            r"\b(?:posedge|negedge|clocked|each clock|every clock|on the clock|"
-            r"flip-flop|register|sequential|state transition)\b",
+            r"\b(?:posedge|negedge|each clock|every clock|on the clock|rising edge|falling edge)\b",
             lowered,
+        )
+    )
+    sequential_cues = bool(
+        clock_cues
+        and (
+            clock_ports
+            or reset_ports
+            or re.search(
+                r"\b(?:posedge|negedge|clocked|each clock|every clock|on the clock|"
+                r"flip-flop|sequential|state transition)\b",
+                lowered,
+            )
         )
     )
     if operation == "storage_element":
@@ -737,10 +747,12 @@ def design_guidance(contract: DesignContract) -> tuple[str, ...]:
     """Return conditional, general RTL guidance without dataset-specific answers."""
 
     guidance: list[str] = []
-    if contract.design_type == "combinational":
+    if contract.design_type == "combinational" or not contract.clock_ports:
         guidance.extend(
             [
-                "Keep the implementation purely combinational; do not introduce clock, reset, state, or latency absent from the contract.",
+                "The public specification defines a purely combinational circuit with zero clock latency.",
+                "Implement only direct combinational logic (using 'assign' or 'always_comb').",
+                "Do NOT add any clock ports (clk/clock), reset ports, sequential storage (always_ff), or cycle delays.",
                 "Use explicit default assignments inside combinational procedural logic and ensure every output has one complete driver.",
             ]
         )

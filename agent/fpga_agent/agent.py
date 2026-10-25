@@ -59,6 +59,8 @@ or assign it to an intermediate wire; never replace a permuted slice concatenati
 the raw vector port name directly.
 When truth tables or Karnaugh maps use 1-based variable notation (e.g. x[1]..x[N] for an N-bit vector x),
 map x[k] to physical bit x[k-1], preserving the specified row/column variable order.
+Strictly preserve exact port names, exact letter casing (case-sensitive), and port directions as declared in the specification. Never rename, normalize casing, omit, or add ports.
+For purely combinational modules (where the interface has no clock signal), implement only direct combinational logic with zero clock latency using 'assign' or 'always_comb'; do NOT introduce clocks, registers, or state.
 Return one complete implementation with no testbench, reference module, Markdown, or explanation.
 Prefer simple, standard constructs supported by Vivado.
 """ + IMPLEMENTATION_COMPLETENESS
