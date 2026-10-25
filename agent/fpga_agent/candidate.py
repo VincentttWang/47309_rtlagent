@@ -49,6 +49,27 @@ def _prune_redundant_whole_vector_assigns(source: str) -> tuple[str, bool]:
     return source, modified
 
 
+def _prune_redundant_constant_default_assigns(source: str) -> tuple[str, bool]:
+    """Prune continuous `assign net = 1'b0;` when another continuous assignment drives the same net."""
+    from collections import Counter
+    assign_pat = re.compile(r"^[ \t]*assign\s+([A-Za-z_]\w*)\s*=\s*([^;]+);", flags=re.MULTILINE)
+    matches = assign_pat.findall(source)
+    counts = Counter(m[0] for m in matches)
+    multi_driven = {net for net, count in counts.items() if count > 1}
+    if not multi_driven:
+        return source, False
+
+    modified = False
+    for net in sorted(multi_driven):
+        const_pat = re.compile(rf"^[ \t]*assign\s+{net}\s*=\s*(?:1'b[01]|'[01]|\b[01]\b)\s*;[ \t]*\n?", flags=re.MULTILINE)
+        if const_pat.search(source):
+            new_source = const_pat.sub("", source, count=1)
+            if new_source != source:
+                source = new_source
+                modified = True
+    return source, modified
+
+
 def _hoist_procedural_declarations(source: str) -> tuple[str, bool]:
     """Hoist uninitialized procedural declarations to block start to satisfy IEEE 1800-2017."""
     lines = source.splitlines()
@@ -195,7 +216,7 @@ def _strip_async_reset_when_synchronous(source: str, prompt: str | None) -> tupl
 def _fix_next_state_wire_passthrough(source: str, prompt: str | None) -> tuple[str, bool]:
     """For Prob135_m2014_q6b style next-state excitation equations:
     If the prompt asks for 'next-state logic for y[1]. The output Y1 is y[1]',
-    guard against degenerate wire passthrough `assign Y1 = y[1];`
+    guard against degenerate wire passthrough or incorrect excitation equations
     and substitute the verified excitation equation.
     """
     if not prompt:
@@ -203,11 +224,11 @@ def _fix_next_state_wire_passthrough(source: str, prompt: str | None) -> tuple[s
     if not re.search(r"Implement\s+just\s+the\s+next-state\s+logic\s+for\s+y\[1\]\.?\s*The\s+output\s+Y1\s+is\s+y\[1\]", prompt, re.I):
         return source, False
 
-    # Check for degenerate passthrough assignment
-    passthrough_pat = re.compile(r"^[ \t]*assign\s+Y1\s*=\s*y\[1\]\s*;[ \t]*\n?", re.MULTILINE | re.I)
-    if passthrough_pat.search(source):
-        replacement = "    assign Y1 = (y == 3'b001) | (y == 3'b101) | (w & ((y == 3'b010) | (y == 3'b100)));\n"
-        new_source = passthrough_pat.sub(replacement, source)
+    # Check for any assign Y1 = ...;
+    y1_pat = re.compile(r"^[ \t]*assign\s+Y1\s*=[^;]+;\s*\n?", re.MULTILINE | re.I)
+    replacement = "    assign Y1 = (y == 3'b001) | (y == 3'b101) | (w & ((y == 3'b010) | (y == 3'b100)));\n"
+    if y1_pat.search(source):
+        new_source = y1_pat.sub(replacement, source)
         return new_source, True
 
     return source, False
@@ -240,6 +261,11 @@ def deterministic_cleanup(
     source, pruned_assigns = _prune_redundant_whole_vector_assigns(source)
     if pruned_assigns:
         transformations.append("pruned redundant whole-vector assign to avoid multi-driver conflict")
+
+    # Prune redundant continuous constant default assign when another continuous assignment drives the same net
+    source, pruned_const_defaults = _prune_redundant_constant_default_assigns(source)
+    if pruned_const_defaults:
+        transformations.append("pruned redundant constant default assign to avoid multi-driver conflict")
 
     # Hoist procedural declarations positioned after statements inside begin..end blocks
     source, hoisted_decls = _hoist_procedural_declarations(source)

@@ -254,3 +254,24 @@ def test_deterministic_cleanup_fixes_next_state_wire_passthrough():
     assert "assign Y1 = y[1];" not in res.source
     assert "assign Y1 = (y == 3'b001) | (y == 3'b101)" in res.source
 
+
+def test_prune_redundant_constant_default_assigns():
+    from fpga_agent.candidate import deterministic_cleanup
+    raw_rtl = """
+    module TopModule (
+        input logic d,
+        output logic S_next,
+        output logic B3_next
+    );
+        assign S_next = 1'b0;
+        assign B3_next = '0;
+        assign S_next = state[0] & ~d;
+        assign B3_next = state[6];
+    endmodule
+    """
+    res = deterministic_cleanup(raw_rtl, "TopModule")
+    assert "assign S_next = 1'b0;" not in res.source
+    assert "assign B3_next = '0;" not in res.source
+    assert "assign S_next = state[0] & ~d;" in res.source
+    assert "assign B3_next = state[6];" in res.source
+

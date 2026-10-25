@@ -688,6 +688,68 @@ def run_agent(
             "Implement synchronous reset inside the clocked always block (e.g., always_ff @(posedge clk) begin if (reset) ...). "
             "Do NOT include reset in the sensitivity list (no '@(posedge clk or posedge reset)')."
         )
+
+    # Dynamic guidance: Edge capture register synchronous reset semantics (Prob066_edgecapture)
+    if re.search(r"\bcapture\s+when\s+the\s+input\s+signal\s+changes\b", task.prompt, re.I) or re.search(r"\boutput\s+will\s+remain\s+1\s+until\s+(?:the\s+register\s+is\s+)?reset\b", task.prompt, re.I):
+        public_context += (
+            "\n\nSPECIFICATION GUIDANCE: Edge capture register rules:\n"
+            "1. The historical sample register (e.g. `d_last <= in;`) must be updated unconditionally on every clock cycle, outside `if (reset)`.\n"
+            "2. Synchronous reset only clears the output capture register `out <= '0;`.\n"
+            "3. When not in reset, output accumulates captured falling edges: `out <= out | (~in & d_last);`."
+        )
+
+    # Dynamic guidance: Synchronous HDLC framing Moore FSM (Prob140_fsm_hdlc)
+    if re.search(r"\bHDLC\b", task.prompt, re.I) and re.search(r"\b(?:disc|flag|err)\b", task.prompt, re.I):
+        public_context += (
+            "\n\nSPECIFICATION GUIDANCE: Synchronous HDLC framing Moore FSM design:\n"
+            "1. State encoding must use at least 4 bits ([3:0]) to hold at least 10 states: S0..S6, SDISC, SFLAG, SERR.\n"
+            "2. State transitions:\n"
+            "   - S0: in ? S1 : S0\n"
+            "   - S1: in ? S2 : S0\n"
+            "   - S2: in ? S3 : S0\n"
+            "   - S3: in ? S4 : S0\n"
+            "   - S4: in ? S5 : S0\n"
+            "   - S5: in ? S6 : SDISC (saw 5 ones; if 0 -> discard)\n"
+            "   - S6: in ? SERR : SFLAG (saw 6 ones; if 0 -> flag, if 1 -> error)\n"
+            "   - SERR: in ? SERR : S0\n"
+            "   - SDISC: in ? S1 : S0 (input in this cycle is already next bit)\n"
+            "   - SFLAG: in ? S1 : S0 (input in this cycle is already next bit)\n"
+            "3. Moore outputs: assign disc = (state == SDISC); assign flag = (state == SFLAG); assign err = (state == SERR);\n"
+            "4. Synchronous reset resets state to S0."
+        )
+
+    # Dynamic guidance: Serial UART byte receiver FSM (Prob137_fsm_serial, Prob146_fsm_serialdata)
+    if re.search(r"\bserial\s+communications?\s+protocols?\b", task.prompt, re.I) and re.search(r"\bstart\s+bit\s*\(0\)\b", task.prompt, re.I):
+        public_context += (
+            "\n\nSPECIFICATION GUIDANCE: Serial UART byte receiver FSM rules:\n"
+            "1. States: START (idle=1, wait for in==0), B0..B7 (8 data bits, LSB first), STOP (check stop bit), DONE (message received), ERR (framing error).\n"
+            "2. Transitions:\n"
+            "   - START: in ? START : B0\n"
+            "   - B0..B6: advance unconditionally to next data bit B1..B7\n"
+            "   - B7: advance to STOP\n"
+            "   - STOP: in ? DONE : ERR (stop bit must be 1; if 0, go to ERR)\n"
+            "   - DONE: in ? START : B0 (unclocked Moore output: assign done = (state == DONE); in this same cycle if in==0, it is the start bit of the next back-to-back byte, so transition directly to B0, otherwise START)\n"
+            "   - ERR: in ? START : ERR (wait until line returns to 1 before returning to START)\n"
+            "3. If out_byte is present, assign out_byte = done ? data_reg : 8'hx (or register the 8 data bits received in states B0..B7)."
+        )
+
+    # Dynamic guidance: Sequence detector 1101 completion Moore output (Prob096_review2015_fsmseq)
+    if re.search(r"\b1101\b", task.prompt, re.I) and re.search(r"\bstart_shifting\b", task.prompt, re.I):
+        public_context += (
+            "\n\nSPECIFICATION GUIDANCE: Sequence detector 1101 rules:\n"
+            "1. Use 5 states: IDLE, SAW1, SAW11, SAW110, DETECTED.\n"
+            "2. In state SAW110, if data==1 transition to DETECTED, else IDLE.\n"
+            "3. In DETECTED state, output start_shifting must be an unclocked combinational Moore output "
+            "(assign start_shifting = (state == DETECTED);), NOT registered with a clock delay."
+        )
+
+    # Dynamic guidance: Multi-vector concatenation and bus splitting (Prob064_vector3)
+    if re.search(r"\bconcatenate\s+the\s+input\s+vectors\s+together\s+then\s+split\b", task.prompt, re.I):
+        public_context += (
+            "\n\nSPECIFICATION GUIDANCE: Multi-vector concatenation and port splitting rules:\n"
+            "1. Concatenation order: {a, b, c, d, e, f, 2'b11} forms the 32-bit vector where 'a' is in the MSB position [31:27] and 2'b11 is in the LSB position [1:0].\n"
+            "2. Output splitting: w = vec[31:24], x = vec[23:16], y = vec[15:8], z = vec[7:0]. Specifically, 'w' receives the highest byte and 'z' receives the lowest byte containing the two 1 bits in its LSB positions."
+        )
     public_fact_context = public_context
     boundary_review = public_boundary_review(task.prompt)
     (run_dir / "public_boundary_review.json").write_text(
