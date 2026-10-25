@@ -305,3 +305,22 @@ def test_an_output_read_as_a_lane_and_as_a_table_column_keeps_the_column():
     zeros = bench.count("if (out !== 1'd0)")
     ones = bench.count("if (out !== 1'd1)")
     assert (zeros, ones) == (6, 2), (zeros, ones)
+
+
+def test_the_output_column_is_read_from_the_table_when_the_model_omits_it():
+    """The second 079 run dropped state_outputs and the lane reading came back.
+
+    The column is printed in the problem, so it does not depend on the model
+    repeating it: a generic "Output" heading covers the one output port the
+    other headings do not name.
+    """
+    import copy
+    ports = interface.parse(FIELDS_PROMPT)
+    payload = copy.deepcopy(FIELDS)
+    payload.pop("state_outputs")
+    machine, problems = fsm.parse(payload, ports, FIELDS_PROMPT)
+    assert machine is not None, problems
+    assert "out" not in machine.output_bits
+    assert machine.outputs["D"]["out"] == 1 and machine.outputs["C"]["out"] == 0
+    bench = fsm.bench(machine, ports)
+    assert (bench.count("if (out !== 1'd0)"), bench.count("if (out !== 1'd1)")) == (6, 2)

@@ -394,7 +394,19 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
         # in D. Reading the lane made the module and its bench wrong together,
         # so the table column wins when the two cannot both be true: the column
         # is the text, the lane is the model's reading of it.
-        table = payload.get("state_outputs") or {}
+        table = {state: dict(row) for state, row in
+                 (payload.get("state_outputs") or {}).items()
+                 if isinstance(row, dict)}
+        printed = _printed_output_columns(
+            payload.get("quote") or "",
+            [port for port in ports if port.direction == "output"])
+        for name, column in printed.items():
+            if name not in bits:
+                continue
+            for state, value in column.items():
+                row = table.setdefault(state, {})
+                if isinstance(row, dict):
+                    row.setdefault(name, value)
         if bits and transitions:
             for name in list(bits):
                 column: dict[str, int] = {}
@@ -422,7 +434,7 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
                         del bits[name]
                         break
         for state in states:
-            row = (payload.get("state_outputs") or {}).get(state)
+            row = table.get(state)
             if not isinstance(row, dict):
                 continue
             values = {}
@@ -634,6 +646,54 @@ def logic_equations(machine: Fsm, ports: tuple[interface.Port, ...]) -> dict[str
             return {}
         equations[port.name] = expression
     return equations
+
+
+GENERIC_OUTPUT = re.compile(r"^(output|outputs|out|z|result)$", re.IGNORECASE)
+
+
+def _printed_output_columns(quote: str,
+                            outputs: list[interface.Port]) -> dict[str, dict[str, int]]:
+    """Read a printed ``Output`` column straight from the quoted table.
+
+    The model does not always hand back ``state_outputs``: on the second 079 run
+    it omitted them and put ``out`` in ``output_bits`` as lane 1 of the next
+    state, which makes the module and its bench wrong together. The column is
+    printed in the problem, so the script can read it: a generic heading belongs
+    to the one output port the other headings do not name.
+    """
+    rows = [line for line in (quote or "").splitlines() if "|" in line]
+    if len(rows) < 2:
+        return {}
+    header = [cell.strip() for cell in rows[0].split("|")]
+    named = {port.name for port in outputs
+             for cell in header
+             if len(port.name) >= 4
+             and re.sub(r"[\s_]", "", cell.lower()).startswith(
+                 re.sub(r"[\s_]", "", port.name.lower()))}
+    free = [port for port in outputs if port.name not in named]
+    columns: dict[str, dict[str, int]] = {}
+    for index, cell in enumerate(header):
+        if index == 0:
+            continue
+        target = ""
+        if GENERIC_OUTPUT.match(cell) and len(free) == 1:
+            target = free[0].name
+        else:
+            match = [port.name for port in outputs
+                     if re.sub(r"[\s_]", "", cell.lower()) ==
+                     re.sub(r"[\s_]", "", port.name.lower())]
+            target = match[0] if len(match) == 1 else ""
+        if not target:
+            continue
+        values: dict[str, int] = {}
+        for line in rows[1:]:
+            cells = [item.strip() for item in line.split("|")]
+            if len(cells) <= index or not cells[0] or not cells[index].isdigit():
+                continue
+            values[cells[0]] = int(cells[index])
+        if values:
+            columns[target] = values
+    return columns
 
 
 def _moore_by_code(machine: Fsm) -> dict[str, dict[int, int]]:
