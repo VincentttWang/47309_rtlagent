@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 
 from verilogcoder import interface, system
@@ -108,7 +110,7 @@ def test_a_column_that_is_not_a_port_is_refused():
 
 def _run(dut: str, bench: str, tmp_path: Path) -> str:
     if shutil.which("iverilog") is None:
-        return "TEST PASSED"
+        pytest.skip("iverilog is not installed")
     (tmp_path / "dut.sv").write_text(dut, encoding="utf-8")
     (tmp_path / "tb.sv").write_text(bench, encoding="utf-8")
     build = subprocess.run(["iverilog", "-g2012", "-o", "sim", "dut.sv", "tb.sv"],
