@@ -20,10 +20,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-BULLET = re.compile(
-    r"^[ \t]*-[ \t]*(input|output|inout)[ \t]+([A-Za-z_]\w*)[ \t]*,?"
-    r"(?:[ \t]*\([ \t]*(\d+)[ \t]*bits?[ \t]*\))?",
-    re.IGNORECASE | re.MULTILINE)
+BULLET = re.compile(r"^[ \t]*-[ \t]*(input|output|inout)\b(.*)$",
+                    re.IGNORECASE | re.MULTILINE)
+BITS = re.compile(r"\([ \t]*(\d+)[ \t]*bits?[ \t]*\)", re.IGNORECASE)
 HEADER = re.compile(
     r"\bmodule\s+(?P<name>[A-Za-z_]\w*)\s*(?:#\s*\(.*?\)\s*)?"
     r"\((?P<ports>.*?)\)\s*;", re.DOTALL)
@@ -66,11 +65,39 @@ def _header_ports(body: str) -> tuple[Port, ...]:
     return tuple(ports)
 
 
+def _bullet_ports(text: str) -> tuple[Port, ...]:
+    """``- input ...`` lines, in either of the two phrasings the banks use.
+
+    tasks_veval writes ``- input  a`` / ``- input  in (8 bits)``; tasks_cvdp
+    writes ANSI-style ``- input  logic signed [7:0]  x_in // comment``. Reading
+    the token right after the direction made every cvdp port a port named
+    ``logic``, so the whole declaration is parsed: optional type keywords,
+    optional range, then the name, with trailing comments dropped.
+    """
+    ports: list[Port] = []
+    for match in BULLET.finditer(text or ""):
+        direction = match.group(1).lower()
+        rest = match.group(2).split("//")[0]
+        bits = BITS.search(rest)
+        span = RANGE.search(rest)
+        if bits:
+            width = int(bits.group(1))
+        elif span:
+            width = abs(int(span.group(1)) - int(span.group(2))) + 1
+        else:
+            width = 1
+        body = BITS.sub(" ", RANGE.sub(" ", rest))
+        names = [token for token in IDENT.findall(body)
+                 if token.lower() not in KEYWORDS]
+        if not names:
+            continue
+        ports.append(Port(direction=direction, name=names[-1], width=width))
+    return tuple(ports)
+
+
 def parse(text: str) -> tuple[Port, ...]:
     """Ports declared by the prompt. Empty when the text does not declare any."""
-    bullets = tuple(Port(direction=match.group(1).lower(), name=match.group(2),
-                         width=int(match.group(3) or 1))
-                    for match in BULLET.finditer(text or ""))
+    bullets = _bullet_ports(text)
     if bullets:
         return bullets
     for match in HEADER.finditer(text or ""):

@@ -284,3 +284,28 @@ def test_a_problem_with_an_output_declared_as_input_is_not_restated():
     ports = interface.parse(prompt)
     assert [p.direction for p in ports] == ["input", "input", "input"]
     assert interface.augment(prompt, ports) == prompt
+
+
+# tasks_cvdp declares ports in ANSI style, with the type keyword in the bullet.
+CVDP_PORTS = """I would like you to implement a module named TopModule with the following interface:
+
+- input  logic               clk
+- input  logic signed [7:0]  x_in
+- input  logic [1:0]         access_way // Which way was just accessed
+- output logic [15:0]        y_out
+- output logic               valid_out
+
+Description:
+Design a 4-tap FIR filter.
+"""
+
+
+def test_a_bullet_that_names_its_type_still_yields_the_port_name():
+    """Every cvdp port used to be named ``logic``: the reader took the token
+    after the direction, which on that bank is the type keyword."""
+    ports = interface.parse(CVDP_PORTS)
+    assert [(p.direction, p.name, p.width) for p in ports] == [
+        ("input", "clk", 1), ("input", "x_in", 8), ("input", "access_way", 2),
+        ("output", "y_out", 16), ("output", "valid_out", 1)]
+    assert interface.canonical(ports).startswith(
+        "module TopModule(input clk, input [7:0] x_in, input [1:0] access_way")
