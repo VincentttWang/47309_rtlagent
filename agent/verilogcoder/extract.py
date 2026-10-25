@@ -557,6 +557,10 @@ def verify(client, spec: str, equations: dict[str, str], *,
     payload = json_object(answer.text) or {}
     agree = payload.get("agree")
     if not isinstance(agree, bool):
-        return True, "no verdict in the reply", None, answer.seconds
+        # No verdict is not agreement. 079 answered with prose, the check was
+        # recorded as passed, and the wrapper went on to score L1; the caller's
+        # reaction to a "no" without a counterexample is only a trace line, so
+        # saying "not confirmed" here costs nothing and stops the trace lying.
+        return False, "no verdict in the reply", None, answer.seconds
     counter = payload if agree is False else None
     return agree, str(payload.get("why") or "").strip()[:160], counter, answer.seconds

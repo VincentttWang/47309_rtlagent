@@ -249,3 +249,59 @@ def test_a_prose_objection_about_a_signal_counts():
                                     "but diagram requires 0.")
     assert not loop._specific(None, eq, "I could not check this.")
     assert loop._specific({"signal": "out"}, eq, "")
+
+
+# Prob079_fsm3onehot: the model read ``out`` twice — as lane 1 of the next-state
+# code and as a Moore column — and the two readings disagree.
+FIELDS_PROMPT = """ - input  in
+ - input  state (4 bits)
+ - output next_state (4 bits)
+ - output out
+
+  State | Next state in=0, Next state in=1 | Output
+  A     | A, B                             | 0
+  B     | C, B                             | 0
+  C     | A, D                             | 0
+  D     | C, B                             | 1
+"""
+
+FIELDS_TABLE = ("State | Next state in=0, Next state in=1 | Output\n"
+                "  A     | A, B                             | 0\n"
+                "  B     | C, B                             | 0\n"
+                "  C     | A, D                             | 0\n"
+                "  D     | C, B                             | 1")
+
+FIELDS = {
+    "kind": "fsm", "quote": FIELDS_TABLE, "states": ["A", "B", "C", "D"],
+    "reset_state": "A", "moore": True, "inputs": ["in"],
+    "transitions": [
+        {"from": "A", "when": {"in": 0}, "to": "A"},
+        {"from": "A", "when": {"in": 1}, "to": "B"},
+        {"from": "B", "when": {"in": 0}, "to": "C"},
+        {"from": "B", "when": {"in": 1}, "to": "B"},
+        {"from": "C", "when": {"in": 0}, "to": "A"},
+        {"from": "C", "when": {"in": 1}, "to": "D"},
+        {"from": "D", "when": {"in": 0}, "to": "C"},
+        {"from": "D", "when": {"in": 1}, "to": "B"},
+    ],
+    "state_outputs": {"A": {"out": 0}, "B": {"out": 0},
+                      "C": {"out": 0}, "D": {"out": 1}},
+    "state_input": "state", "state_codes": {"A": 1, "B": 2, "C": 4, "D": 8},
+    "output_bits": {"out": 1, "next_state": [3, 2, 1, 0]},
+}
+
+
+def test_an_output_read_as_a_lane_and_as_a_table_column_keeps_the_column():
+    """079: lane 1 of the next state is 1 exactly when the next state is B,
+    while the table says out is 1 only in D. Reading the lane made module and
+    bench wrong together; the column is the text, so the column wins."""
+    ports = interface.parse(FIELDS_PROMPT)
+    machine, problems = fsm.parse(FIELDS, ports, FIELDS_PROMPT)
+    assert machine is not None, problems
+    assert "out" not in machine.output_bits
+    assert machine.state_codes and machine.outputs["D"]["out"] == 1
+    assert machine.outputs["A"]["out"] == 0
+    bench = fsm.bench(machine, ports)
+    zeros = bench.count("if (out !== 1'd0)")
+    ones = bench.count("if (out !== 1'd1)")
+    assert (zeros, ones) == (6, 2), (zeros, ones)

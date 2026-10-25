@@ -387,10 +387,40 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
 
     outputs: dict[str, dict[str, int]] = {}
     if state_input:
-        # The next-state-logic shape can still carry Moore outputs: 100_fsm3comb
-        # exposes next_state [1:0] *and* out, which is 1 in one state only. They
-        # are optional here — a problem that exposes nothing but the next state is
-        # the common case — but when they are given they must be read.
+        # An output can be read two ways: as a lane of the next-state code
+        # (output_bits) or as a Moore column (state_outputs). 079 declared both
+        # and they disagreed — out was lane 1 of the next state, which is 1
+        # exactly when the next state is B, while the table says out is 1 only
+        # in D. Reading the lane made the module and its bench wrong together,
+        # so the table column wins when the two cannot both be true: the column
+        # is the text, the lane is the model's reading of it.
+        table = payload.get("state_outputs") or {}
+        if bits and transitions:
+            for name in list(bits):
+                column: dict[str, int] = {}
+                for state in states:
+                    row = table.get(state)
+                    if not isinstance(row, dict) or name not in row:
+                        column = {}
+                        break
+                    try:
+                        column[state] = int(row[name])
+                    except (TypeError, ValueError):
+                        column = {}
+                        break
+                if not column:
+                    continue
+                for (state, values), target in transitions.items():
+                    lane = 0
+                    for bit in _spec_bits(bits[name]):
+                        lane = (lane << 1) | ((codes.get(target, 0) >> bit) & 1)
+                    if lane != column.get(state, lane):
+                        assumed.append(
+                            f"{name} as next-state lane {bits[name]} gives {lane} on "
+                            f"{state}->{target}, but the table says {column[state]} in "
+                            f"{state}; the table column is used")
+                        del bits[name]
+                        break
         for state in states:
             row = (payload.get("state_outputs") or {}).get(state)
             if not isinstance(row, dict):
