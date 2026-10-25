@@ -34,6 +34,10 @@ ILLUSTRATIVE = ("rule 90", "rule 110", "rule90", "rule110", "cellular automaton"
 
 STATE_TABLE = re.compile(r"state\s*\|\s*next|present\s+state", re.IGNORECASE)
 PORT = re.compile(r"^\s*-?\s*(?:input|output|inout)\s+([A-Za-z_]\w*)", re.IGNORECASE)
+# The word, not the prefix: 156 opens a sentence with "timer delay, referred to
+# as delay[3:0]" and ``startswith("time")`` read that as a column header. A
+# header also carries at least two signal names, so "time" alone is not one.
+TIME_HEADER = re.compile(r"^\s*time\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -93,6 +97,22 @@ def _truth_table(prompt: str) -> tuple[str, int]:
 
 
 
+def _time_header(line: str) -> bool:
+    """A row of column names: ``time  a  b  q``, not a sentence about timing.
+
+    Every waveform header in the corpus is the word followed by bare signal
+    names, so punctuation in the line or a token that is not an identifier both
+    mean prose. 156's "timer delay, referred to as delay[3:0]" fails on the word
+    boundary; "time is not important here, ..." fails on the comma.
+    """
+    tokens = line.split()
+    if len(tokens) < 3 or tokens[0].lower() != "time":
+        return False
+    if any(mark in line for mark in ",.;:"):
+        return False
+    return all(re.fullmatch(r"[A-Za-z_]\w{0,15}", token) for token in tokens[1:])
+
+
 def decide(prompt: str) -> Route:
     """The route for a problem, from its text alone. No model, no ports."""
     text = prompt or ""
@@ -109,7 +129,7 @@ def decide(prompt: str) -> Route:
                                          or "k-map" in l.lower()),
                      note="karnaugh map printed")
 
-    time_line = _line_with(text, lambda l: l.strip().lower().startswith("time"))
+    time_line = _line_with(text, _time_header)
     if time_line:
         return Route(kind="waveform", source="cue", evidence=time_line,
                      note="time column printed")

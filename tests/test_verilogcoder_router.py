@@ -124,3 +124,41 @@ def test_a_table_whose_header_is_not_port_names_is_not_a_cue():
   1990 |    12 |     3
 """)
     assert route.kind == "prose" and not route.verified
+
+
+def test_a_sentence_starting_with_timer_is_not_a_time_column():
+    """156 opens with "timer delay, referred to as delay[3:0]" and the prefix
+    test read it as a waveform header, spending an extraction call on prose."""
+    timer = """ - input clk
+ - input load
+ - input [3:0] delay
+ - output delay_done
+
+timer delay, referred to as delay[3:0]. After that, the state machine waits.
+"""
+    assert router.decide(timer).kind != "waveform"
+
+
+def test_a_real_time_header_still_routes_to_waveform():
+    wave = """ - input a
+ - input b
+ - output q
+
+time  a  b  q
+0     0  0  0
+10    0  1  1
+20    1  0  1
+"""
+    decision = router.decide(wave)
+    assert decision.kind == "waveform"
+    assert decision.evidence.strip() == "time  a  b  q"
+
+
+def test_a_bare_time_word_is_not_a_header():
+    """A header names at least two signals; "time" on its own is prose."""
+    prose = """ - input a
+ - output q
+
+time is not important here, the circuit settles within one cycle.
+"""
+    assert router.decide(prose).kind != "waveform"
