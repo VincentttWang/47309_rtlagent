@@ -394,9 +394,13 @@ UNIT_RETRY = """The unit description was refused:
 
 {problems}
 
-Answer again with the template, the port jobs and the slots. Every port of the
+Answer again with one JSON object and nothing else — no SystemVerilog, no
+explanation. Name the template, the port jobs and the slots. Every port of the
 problem must do some job, and every number in slots must be a number the problem
 states.
+
+{{"template": "counter", "roles": {{"clock": "clk", "load": "load", "data": "q"}},
+ "slots": {{"min": 0, "max": 9}}, "quote": "counts from 0 to 9"}}
 
 [Problem]
 {spec}

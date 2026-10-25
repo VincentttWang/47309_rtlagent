@@ -59,6 +59,52 @@ def test_fences_and_module_extraction():
     assert extract_module("no code") is None
 
 
+def test_baseline_extract_takes_the_module_out_of_an_unfenced_reply():
+    """The baseline prompt forbids fences, so most replies have none: 130 got a
+    whole page of prose with the module inside and shipped nothing."""
+    from verilogcoder.planner import baseline_extract
+    bare = ("Here is the module.\n"
+            "module TopModule(input logic a, output logic b);\n"
+            "  assign b = ~a;\n"
+            "endmodule\n"
+            "That counts the bits.")
+    got = baseline_extract(bare, "TopModule")
+    assert got.startswith("module TopModule") and got.rstrip().endswith("endmodule")
+    assert "prose" not in got and "bits" not in got
+    fenced = "```verilog\nmodule TopModule(); endmodule\n```"
+    assert baseline_extract(fenced, "TopModule") == "module TopModule(); endmodule\n"
+    assert baseline_extract("nothing at all", "TopModule") == "nothing at all\n"
+
+
+def test_baseline_write_asks_once_with_the_designer_system_prompt():
+    """One call, system = the designer prompt, user = the problem. Passing the
+    system text as the prompt (and a bool as system) made vLLM answer HTTP 400
+    and every fallback problem ship empty."""
+    from verilogcoder.planner import baseline_write
+
+    class Stub:
+        def __init__(self):
+            self.seen = None
+
+        def ask(self, prompt, **kwargs):
+            self.seen = (prompt, kwargs)
+
+            class Answer:
+                text = ("module TopModule(input logic a, output logic b);\n"
+                        "  assign b = ~a;\nendmodule")
+                seconds = 1.0
+            return Answer()
+
+    stub = Stub()
+    module, seconds = baseline_write(stub, "the problem text", top="TopModule")
+    prompt, kwargs = stub.seen
+    assert prompt == "the problem text"
+    assert kwargs["system"].startswith("You are an expert Verilog designer")
+    assert "TopModule" in kwargs["system"]
+    assert kwargs["max_tokens"] == 16384
+    assert module.startswith("module TopModule") and seconds == 1.0
+
+
 def test_input_ports_come_from_the_header():
     assert input_ports("module TopModule(input logic [7:0] a, input logic clk,"
                        " output logic [7:0] y);") == ("a", "clk")

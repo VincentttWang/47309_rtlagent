@@ -120,6 +120,19 @@ BASELINE_SYS = ("You are an expert Verilog designer. Reply with a single "
                 "code — no prose, no markdown fences.")
 
 
+def baseline_extract(text: str, top: str) -> str:
+    """The reply the baseline prompt asks for: code, and no fences.
+
+    A fence still wins when one shows up; without one the module is cut out of
+    the raw reply, and when even that is missing the whole reply ships — that is
+    the official baseline's contract, and an empty file scores zero either way.
+    """
+    blocks = extract_fences(text or "")
+    body = blocks[0] if blocks else (text or "")
+    match = re.search(rf"(module\s+{re.escape(top)}\b.*?endmodule)", body, re.S)
+    return (match.group(1) if match else body).strip() + "\n"
+
+
 def baseline_write(client: Client, spec: str, *, top: str = "TopModule",
                    timeout: float | None = None) -> tuple[str, float]:
     """One call, in the same shape as the contest baseline.
@@ -131,9 +144,10 @@ def baseline_write(client: Client, spec: str, *, top: str = "TopModule",
     call, 79 for this pipeline's multi-step chain) — and the budget those calls
     consume is better spent on the problems that do have a check.
     """
-    answer = client.ask(BASELINE_SYS.format(top=top), max_tokens=16384,
-                        timeout=timeout, label="baseline_write", system=True)
-    return extract_module(answer.text, top, allow_any=True) or "", answer.seconds
+    answer = client.ask(spec, max_tokens=16384, timeout=timeout,
+                        label="baseline_write",
+                        system=BASELINE_SYS.format(top=top))
+    return baseline_extract(answer.text, top), answer.seconds
 
 
 def write_testbench(client: Client, spec: str, module: str, *, top: str = "TopModule",

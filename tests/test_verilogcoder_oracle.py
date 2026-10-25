@@ -41,7 +41,19 @@ def test_ports_come_from_the_bullet_list():
     assert [(p.direction, p.name, p.width) for p in ports] == [
         ("input", "in", 8), ("output", "out", 4)]
     assert interface.canonical(ports) == (
-        "module TopModule(input logic [7:0] in, output logic [3:0] out);")
+        "module TopModule(input [7:0] in, output logic [3:0] out);")
+
+
+def test_inputs_are_nets_so_a_blocking_stimulus_cannot_lose_the_race():
+    """066 under the judge's own compile flow: ``input logic`` ports take their
+    value through an implicit assignment one delta late, so at a clock edge the
+    design samples the pre-edge input while the reference (net ports) samples
+    the new one — 6 mismatches in 266 samples, L1 instead of L3, with logic
+    identical to the reference."""
+    ports = interface.parse(POPCOUNT)
+    header = interface.canonical(ports)
+    assert "input logic" not in header
+    assert header.startswith("module TopModule(input [7:0] in,")
 
 
 def test_ports_fall_back_to_a_quoted_header():
@@ -72,7 +84,7 @@ def test_a_narrowed_port_is_a_mismatch():
 def test_the_stub_carries_every_port_and_drives_zero():
     ports = interface.parse(POPCOUNT)
     stub = interface.stub(ports)
-    assert "input logic [7:0] in" in stub and "output logic [3:0] out" in stub
+    assert "input [7:0] in" in stub and "output logic [3:0] out" in stub
     assert "assign out = '0;" in stub and stub.rstrip().endswith("endmodule")
 
 
@@ -80,7 +92,7 @@ def test_the_interface_block_is_appended_to_the_spec():
     ports = interface.parse(POPCOUNT)
     spec = interface.augment(POPCOUNT, ports)
     assert "[Interface — must match exactly]" in spec
-    assert "module TopModule(input logic [7:0] in, output logic [3:0] out);" in spec
+    assert "module TopModule(input [7:0] in, output logic [3:0] out);" in spec
     assert interface.augment(POPCOUNT, ()) == POPCOUNT
 
 

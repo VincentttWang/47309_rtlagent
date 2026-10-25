@@ -88,7 +88,7 @@ def test_a_prose_only_quote_is_refused():
 def test_synthesis_uses_the_reset_style_and_every_state():
     spec, _ = fsm.parse(machine(), PORTS, PROMPT)
     text = fsm.module(spec, PORTS)
-    assert "module TopModule(input logic clk, input logic reset, input logic w, output logic z);" in text
+    assert "module TopModule(input clk, input reset, input w, output logic z);" in text
     assert "always_ff @(posedge clk)" in text          # synchronous reset
     assert "if (reset) state <= S_A;" in text
     assert "S_B: begin" in text and "case (state)" in text

@@ -37,6 +37,19 @@ R resets the stage to zero, E shifts when high, L loads w. The reset is active
 high and synchronous with the clock.
 """
 
+# 066 as printed: the answer that made the alias necessary.
+EDGECAP = """ - input  clk
+ - input  reset
+ - input  in    (32 bits)
+ - output out   (32 bits)
+
+The module should examine each bit in the 32-bit input vector, and
+capture when the input signal changes from 1 in one clock cycle to 0 the
+next. "Capture" means that the output will remain 1 until the register is
+reset (active high synchronous reset). Assume all sequential logic is
+triggered on the positive edge of the clock.
+"""
+
 
 def timer_unit():
     ports = interface.parse(TIMER)
@@ -70,6 +83,32 @@ def test_a_unit_needs_every_port_explained():
     unit, problems = units.parse(payload, ports, TIMER)
     assert unit is None
     assert any("cannot explain" in item for item in problems)
+
+
+def test_the_model_may_name_the_template_in_kind():
+    """The escape ``{"kind": "none"}`` teaches the model to read ``kind`` as the
+    type field, so 066 answered ``kind: edge`` and was refused for it."""
+    ports = interface.parse(EDGECAP)
+    payload = {"kind": "edge",
+               "roles": {"clock": "clk", "reset": "reset", "data_in": "in",
+                         "data": "out"},
+               "slots": {"polarity": "neg", "mode": "capture",
+                         "reset_kind": "sync", "reset_active": "high",
+                         "reset_value": 0},
+               "quote": "capture when the input signal changes from 1 in one "
+                        "clock cycle to 0 the next"}
+    unit, problems = units.parse(payload, ports, EDGECAP)
+    assert unit is not None, problems
+    assert unit.template == "edge"
+
+
+def test_a_template_that_is_not_one_of_the_four_is_refused():
+    ports = interface.parse(TIMER)
+    payload = {"kind": "lfsr",
+               "roles": {"clock": "clk", "data_in": "data", "flag": "tc"},
+               "slots": {}, "quote": "at most 999"}
+    unit, problems = units.parse(payload, ports, TIMER)
+    assert unit is None and any("template must be one of" in item for item in problems)
 
 
 def test_a_role_pointing_at_the_wrong_direction_is_refused():
@@ -163,6 +202,47 @@ def test_a_register_that_ignores_its_enable_is_caught(tmp_path):
     wrong = module.replace("    else if (E) q <= w;\n", "")
     assert wrong != module
     assert "MISMATCH" in _run(wrong, units.bench(unit, ports), tmp_path)
+
+
+def edgecap_unit(polarity="neg", mode="capture"):
+    ports = interface.parse(EDGECAP)
+    payload = {"kind": "edge",
+               "roles": {"clock": "clk", "reset": "reset", "data_in": "in",
+                         "data": "out"},
+               "slots": {"polarity": polarity, "mode": mode,
+                         "reset_kind": "sync", "reset_active": "high",
+                         "reset_value": 0},
+               "quote": "capture when the input signal changes from 1 in one "
+                        "clock cycle to 0 the next"}
+    return units.parse(payload, ports, EDGECAP)
+
+
+def test_the_generated_edge_circuit_passes_its_own_bench(tmp_path):
+    unit, problems = edgecap_unit()
+    assert problems == [] and unit is not None
+    ports = interface.parse(EDGECAP)
+    assert "TEST PASSED" in _run(units.module(unit, ports),
+                                 units.bench(unit, ports), tmp_path)
+
+
+def test_a_reset_that_clears_the_shadow_register_is_caught(tmp_path):
+    """The bug the judge caught on 066: d_last keeps tracking through reset,
+    so the edge that crosses the reset boundary still captures. Clearing the
+    shadow register on reset misses it (falling) or invents one (rising)."""
+    for polarity in ("neg", "pos"):
+        unit, problems = edgecap_unit(polarity)
+        assert problems == [] and unit is not None
+        ports = interface.parse(EDGECAP)
+        module = units.module(unit, ports)
+        trigger = "~in & previous" if polarity == "neg" else "in & ~previous"
+        wrong = module.replace(
+            f"    previous <= in;\n    if (reset) begin\n      held <= 32'd0;\n"
+            f"    end else begin\n      held <= held | ({trigger});\n",
+            f"    if (reset) begin\n      previous <= 32'd0;\n      held <= 32'd0;\n"
+            f"    end else begin\n      previous <= in;\n"
+            f"      held <= held | ({trigger});\n")
+        assert wrong != module, polarity
+        assert "MISMATCH" in _run(wrong, units.bench(unit, ports), tmp_path), polarity
 
 
 def test_the_prompt_can_be_formatted():

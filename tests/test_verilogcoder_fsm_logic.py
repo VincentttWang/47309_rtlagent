@@ -96,7 +96,7 @@ def test_equations_are_computed_and_cover_the_table():
 def test_the_fallback_module_assigns_the_equation():
     spec, _ = fsm.parse(payload(), PORTS, PROMPT)
     text = fsm.logic_module(spec, PORTS)
-    assert text.startswith("module TopModule(input logic [2:0] y, input logic w, output logic Y1);")
+    assert text.startswith("module TopModule(input [2:0] y, input w, output logic Y1);")
     assert "assign Y1 =" in text and text.rstrip().endswith("endmodule")
 
 
@@ -117,7 +117,7 @@ def test_the_loop_hands_the_equations_to_the_model(monkeypatch, tmp_path):
 
     def fake_handoff(client, spec_text, equations, ports, top="TopModule", **kwargs):
         seen.update(equations)
-        body = "module TopModule(input logic [2:0] y, input logic w, output logic Y1);\n" \
+        body = "module TopModule(input [2:0] y, input w, output logic Y1);\n" \
                f"  assign Y1 = {equations['Y1']};\nendmodule\n"
         return Answer(text="```systemverilog\n" + body + "```", ok=True, seconds=2.0)
 

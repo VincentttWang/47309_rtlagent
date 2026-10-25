@@ -99,7 +99,7 @@ def test_the_minimised_expression_really_implements_the_map():
 def test_synthesis_writes_a_complete_module():
     spec, _ = kmap.parse(table_2x2(), PORTS, PROMPT)
     text = kmap.module(spec, PORTS)
-    assert text.startswith("module TopModule(input logic a, input logic b, output logic out);")
+    assert text.startswith("module TopModule(input a, input b, output logic out);")
     assert "assign out =" in text and text.rstrip().endswith("endmodule")
 
 

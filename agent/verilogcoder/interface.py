@@ -85,11 +85,21 @@ def parse(text: str) -> tuple[Port, ...]:
 def canonical(ports: tuple[Port, ...], top: str = "TopModule") -> str:
     """The header the grader will connect to, as one line.
 
-    ``logic`` rather than a bare net: copied verbatim, it still allows the
-    model to drive an output from an ``always_comb``/``always_ff`` block, which
-    a plain net would reject.
+    Inputs are plain nets, outputs are ``logic``. The judge's testbenches drive
+    inputs with blocking assignments at the clock edge, and a variable input
+    port takes its value through an implicit assignment one delta later — the
+    always block then samples the pre-edge value while the reference (a net
+    port) samples the new one. Measured on 066 under the judge's own compile
+    flow: ``input logic`` lost that race on every racy edge, 6 mismatches in
+    266 samples, L1 instead of L3, with logic identical to the reference.
+    Outputs stay ``logic`` so the model may drive them from an
+    ``always_comb``/``always_ff`` block or a continuous assign; a plain net
+    output would reject the procedural form.
     """
-    items = [f"{port.direction} logic {port.packed}{port.name}" for port in ports]
+    items = []
+    for port in ports:
+        head = "input" if port.direction == "input" else f"{port.direction} logic"
+        items.append(f"{head} {port.packed}{port.name}")
     return f"module {top}(" + ", ".join(items) + ");"
 
 
