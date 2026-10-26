@@ -10,10 +10,10 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from verilogcoder import (extract, fsm, interface, kmap, logicast, planner, prompts,
-                          invariants as inv_model, router, simulate, structbench,
-                          structure, system, tablebench, toolchoice, wavecombo,
-                          waveframes, waveform)
+from verilogcoder import (contract, extract, fsm, interface, kmap, logicast, planner,
+                          prompts, invariants as inv_model, router, simulate,
+                          structbench, structure, system, tablebench, toolchoice,
+                          wavecombo, waveframes, waveform)
 from verilogcoder import units as unit_model
 from verilogcoder.icl import ICL_EXAMPLES
 from verilogcoder.client import Client
@@ -458,9 +458,20 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         # Whether assertions exist is decided after the module, below.
         checkable = bool(unit_bench or logic_bench) or _invariant_hint(task.prompt, ports)
         if env_flag("VC_BASELINE_FALLBACK", True):
+            # This is the one place the model writes RTL with nothing behind it:
+            # no table, no drawn network, no template. Saying which shape of
+            # circuit the problem is asking for is what `main` did and what this
+            # branch did not — 134 answered a next-state-only problem with an
+            # internal register, 115 gave up and delivered `assign q = '0;`.
+            # Only the prose goes in: the problem's own words stay untouched.
+            written = contract.augment(spec, task.prompt, ports) \
+                if env_flag("VC_CONTRACT_NOTES") else spec
             started = time.monotonic()
+            shape = contract.classify(task.prompt, ports)
+            task.record("contract", 0.0, shape.operation in contract.GUIDED,
+                        shape.summary())
             module, seconds = planner.baseline_write(
-                client, spec, top=top, timeout=budget.slice(0.5, 300.0))
+                client, written, top=top, timeout=budget.slice(0.5, 300.0))
             task.record("baseline_write", seconds, bool(module.strip()),
                         "one call, baseline shape" if module.strip() else "no module block")
         else:
