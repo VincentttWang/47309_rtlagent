@@ -237,3 +237,55 @@ interface. All input and output ports are one bit unless otherwise specified.
 The module should implement a NOT gate.
 """
     assert logicast.sentences_of(prompt) == ["The module should implement a NOT gate."]
+
+
+PARITY_PROMPT = """ - input  in (8 bits)
+ - output parity
+
+We will use "even" parity, where the parity bit is just the XOR of all 8 data bits.
+"""
+PARITY_PORTS = interface.parse(PARITY_PROMPT)
+PARITY_SENTENCE = "We will use \"even\" parity, where the parity bit is just the XOR of all 8 data bits."
+PARITY_PAYLOAD = {
+    "kind": "logic",
+    "nodes": [{"id": "n1", "op": "xor_reduce", "args": ["in"], "quote": PARITY_SENTENCE}],
+    "outputs": {"parity": "n1"},
+    "sentences": [{"text": PARITY_SENTENCE, "used_by": ["n1"]}],
+}
+
+
+def test_a_reduction_sees_every_bit_of_its_operand():
+    """025 in vc157 shipped ``assign parity = in[0];``.
+
+    The node's own width is one bit (that is the width of the result), and the
+    evaluation reused it for the operand, so every reduction masked its input
+    down to bit 0. 025 and 051 both caught it — ``(^in)`` only agreed with
+    ``in[0]`` when every other bit was zero — and both still scored L1 because
+    the bench came from the same wrong evaluation.
+    """
+    spec, problems = logicast.parse(PARITY_PAYLOAD, PARITY_PORTS, PARITY_PROMPT)
+    assert problems == [] and spec is not None
+    stimuli, values = logicast.evaluate(spec, PARITY_PORTS)
+    for stimulus, value in zip(stimuli, values):
+        assert value["parity"] == bin(stimulus["in"]).count("1") % 2
+    text = logicast.module(spec, PARITY_PORTS, stimuli, values)
+    assert "assign parity = (^in);" in text
+
+
+def test_every_reduction_operator_reads_its_whole_operand():
+    """and/or/xor reduce, and their negations, all share the same masking bug."""
+    for four_bits, expected in [(0b0000, 0), (0b1000, 0), (0b1111, 1), (0b0001, 0)]:
+        assert logicast._apply("and_reduce", [four_bits], 4) == expected
+    for four_bits, expected in [(0b0000, 0), (0b1000, 1), (0b0001, 1)]:
+        assert logicast._apply("or_reduce", [four_bits], 4) == expected
+    for four_bits, expected in [(0b0000, 0), (0b1000, 1), (0b0011, 0), (0b0111, 1)]:
+        assert logicast._apply("xor_reduce", [four_bits], 4) == expected
+
+
+def test_a_wide_reduction_is_written_as_the_operator_not_a_128_term_sop():
+    """Both forms are correct; a reader has to be able to check one of them."""
+    spec, _ = logicast.parse(PARITY_PAYLOAD, PARITY_PORTS, PARITY_PROMPT)
+    stimuli, values = logicast.evaluate(spec, PARITY_PORTS)
+    expression = logicast.expressions(spec, PARITY_PORTS, stimuli, values)["parity"]
+    assert expression == "(^in)"
+    assert len(expression) < 40          # the minimised SOP is ~4000 characters

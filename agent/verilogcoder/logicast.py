@@ -339,6 +339,30 @@ def _arg_value(arg: str, values: dict[str, int], stimulus: dict[str, int]) -> in
     return stimulus[arg]
 
 
+def _operand_width(node: Node, widths: dict[str, int], local: dict[str, int]) -> int:
+    """The width of the widest operand, ignoring the width of the result.
+
+    ``_node_width`` answers "how wide is the value this node produces", which is
+    one bit for a reduction and comparisons. That is the right answer for the
+    result and the wrong one for the operand: ``and_reduce`` of an 8-bit port has
+    to see all eight bits, and masking the operand down to a single bit turned
+    every reduction into "keep bit 0". 025 (even parity = XOR of 8 bits) shipped
+    ``assign parity = in[0];`` and 051 shipped ``assign out_and = in[0];`` from
+    exactly this, each passing its own bench because the bench came from the same
+    wrong evaluation.
+    """
+    width = 1
+    for arg in node.args:
+        if "[" in arg:
+            continue
+        base = arg.split("[", 1)[0]
+        if base in widths:
+            width = max(width, widths[base])
+        elif base in local:
+            width = max(width, local[base])
+    return max(1, width)
+
+
 def _apply(op: str, args: list[int], width: int) -> int:
     mask = _mask(width)
     if op in {"and", "nand"}:
@@ -420,25 +444,12 @@ def _apply(op: str, args: list[int], width: int) -> int:
 
 def _node_width(node: Node, widths: dict[str, int], local: dict[str, int]) -> int:
     """The width of the widest operand: a bitwise op does not widen a value."""
-    width = 1
-    for arg in node.args:
-        if "[" in arg:
-            continue
-        base = arg.split("[", 1)[0]
-        if base in widths:
-            width = max(width, widths[base])
-        elif base in local:
-            width = max(width, local[base])
+    width = _operand_width(node, widths, local)
     if node.op in {"eq", "ne", "lt", "le", "gt", "ge", "land", "lor", "lnot",
                    "and_reduce", "or_reduce", "xor_reduce",
                    "nand_reduce", "nor_reduce", "xnor_reduce"}:
         return 1
     if node.op == "prio":
-        width = 1
-        for arg in node.args:
-            base = arg.split("[", 1)[0]
-            if "[" not in arg and base in widths:
-                width = max(width, widths[base])
         return max(1, (width - 1).bit_length())
     if node.op == "mux":
         # sel, then, else: the width comes from the two data arms
@@ -448,6 +459,36 @@ def _node_width(node: Node, widths: dict[str, int], local: dict[str, int]) -> in
             if "[" not in arg and base in widths:
                 width = max(width, widths[base])
         return width
+    if node.op in {"add", "sub", "mul", "div", "mod", "shl", "shr", "sar"}:
+        # Arithmetic keeps the width the problem declared. A 4-bit adder that
+        # wraps is what "truncated to four bits on overflow" asks for, so the
+        # truth table must wrap too. 009 still needs more room than its operands
+        # give it — three 1-bit terms summing to 0..3 — and gets it from the
+        # output port width, applied when the value is read out.
+        return width
+    return width
+
+
+def _carry_width(node: Node, node_id: str, graph: Logic,
+                 widths: dict[str, int], local: dict[str, int]) -> int:
+    """How wide a reduction or an arithmetic node must be evaluated.
+
+    Two shapes need more room than their own result width:
+
+    * a reduction has to see every bit it reduces — ``and_reduce`` of an 8-bit
+      port is one bit wide and must still be handed all eight bits;
+    * an arithmetic chain has to carry: 009's popcount is ``out[0] + out[1] +
+      out[2]`` over three 1-bit inputs, whose result is 3 and needs two bits,
+      and the problem gave it a two-bit output port for exactly that reason.
+
+    Both take the wider of the operand widths and the width of the output port
+    the node feeds. A 4-bit adder keeps its 4-bit operand width, so the wrap the
+    problem asks for still happens.
+    """
+    width = _operand_width(node, widths, local)
+    for name, target in graph.outputs.items():
+        if target == node_id:
+            width = max(width, widths.get(name, 1))
     return width
 
 
@@ -472,9 +513,14 @@ def evaluate(graph: Logic, ports: tuple[interface.Port, ...]
             node = graph.nodes[node_id]
             width = _node_width(node, widths, local)
             args = [_arg_value(arg, local, stimulus) for arg in node.args]
-            local[node_id] = _apply(node.op, args, width)
+            if node.op in REDUCE or node.op in ARITH:
+                local[node_id] = _apply(node.op, args,
+                                        _carry_width(node, node_id, graph, widths, local))
+            else:
+                local[node_id] = _apply(node.op, args, width)
             local_width[node_id] = width
-        values.append({name: local[target] for name, target in graph.outputs.items()})
+        values.append({name: local[target] & _mask(widths.get(name, 1))
+                       for name, target in graph.outputs.items()})
         stimuli.append(stimulus)
     return stimuli, values
 
@@ -484,12 +530,9 @@ def all_tableable(graph: Logic) -> bool:
     return all(node.op in TABLEABLE for node in graph.nodes.values())
 
 
-def expressions(graph: Logic, ports: tuple[interface.Port, ...],
-                stimuli: list[dict], values: list[dict]) -> dict[str, str]:
-    """One expression per output port: minimised SOP, or the operator chain."""
-    if not all_tableable(graph):
-        return {name: _render_node(graph, target, ports) for name, target in graph.outputs.items()}
-
+def _minimised_sop(graph: Logic, ports: tuple[interface.Port, ...],
+                   values: list[dict]) -> dict[str, str]:
+    """Each output bit as a minimised sum of products over the input bit names."""
     inputs = [port for port in ports if port.direction == "input"]
     names, widths = [], []
     for port in inputs:
@@ -517,17 +560,47 @@ def expressions(graph: Logic, ports: tuple[interface.Port, ...],
     return result
 
 
+def expressions(graph: Logic, ports: tuple[interface.Port, ...],
+                stimuli: list[dict], values: list[dict]) -> dict[str, str]:
+    """One expression per output port: the shorter of the SOP and the operator chain.
+
+    Both describe the same function, so the choice is readability and nothing
+    else. The minimised sum of products is what the problem usually asks for and
+    wins whenever it is compact. It is not compact for a reduction: ``and_reduce``
+    over an 8-bit port minimises to a 128-term SOP where the drawn network was
+    one operator, and 025 lost its whole line to a 4000-character expression. The
+    chain is the same function written as it was drawn, so the shorter text is
+    taken and the bench — which comes from the truth table, not from the text —
+    still decides whether either is right.
+    """
+    chain = {name: _render_node(graph, target, ports) for name, target in graph.outputs.items()}
+    if not all_tableable(graph):
+        return chain
+    sop = _minimised_sop(graph, ports, values)
+    return {name: sop.get(name, chain[name])
+            if len(sop.get(name, "")) <= len(chain[name]) else chain[name]
+            for name in chain}
+
+
+_GATE = {"and": "&", "or": "|", "xor": "^", "nand": "&", "nor": "|", "xnor": "^"}
+
+
 def _render_node(graph: Logic, node_id: str, ports: tuple[interface.Port, ...]) -> str:
     node = graph.nodes[node_id]
     args = []
     for arg in node.args:
         base = arg.split("[", 1)[0]
         args.append(_render_node(graph, base, ports) if base in graph.nodes else arg)
-    if node.op in {"and", "or", "xor"}:
-        return "(" + f" {node.op} ".join(args) + ")"
-    if node.op in {"nand", "nor", "xnor"}:
-        op = node.op[:-1]
-        return f"~({f' {op} '.join(args)})"
+    if node.op in _GATE:
+        # ``a xor b`` and ``~(a xno b)`` are what the operator table is called in
+        # prose, not what Verilog calls them. The chain is only used when it is
+        # shorter than the minimised sum of products, so a word spelling here
+        # reached the delivered file: 012 shipped ``~(a xno b)``.
+        symbol = _GATE[node.op]
+        joined = f" {symbol} ".join(args)
+        if node.op in {"nand", "nor", "xnor"}:
+            return f"~({joined})"
+        return f"({joined})"
     if node.op in {"sop", "pos"}:
         sign = " | " if node.op == "sop" else " & "
         return "(" + sign.join(args) + ")"
