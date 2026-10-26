@@ -289,3 +289,37 @@ def test_a_wide_reduction_is_written_as_the_operator_not_a_128_term_sop():
     expression = logicast.expressions(spec, PARITY_PORTS, stimuli, values)["parity"]
     assert expression == "(^in)"
     assert len(expression) < 40          # the minimised SOP is ~4000 characters
+
+
+XOR_PROMPT = """ - input  a
+ - input  b
+ - output out
+
+The output is high when exactly one of a and b is high.
+"""
+XOR_PORTS = interface.parse(XOR_PROMPT)
+XOR_SENTENCE = "The output is high when exactly one of a and b is high."
+
+
+def _gate_payload(op):
+    return {"kind": "logic",
+            "nodes": [{"id": "n1", "op": op, "args": ["a", "b"], "quote": XOR_SENTENCE}],
+            "outputs": {"out": "n1"},
+            "sentences": [{"text": XOR_SENTENCE, "used_by": ["n1"]}]}
+
+
+def test_a_gate_is_rendered_with_verilog_operators_not_their_prose_names():
+    """``a xor b`` and ``~(a xno b)`` are what the operator table calls them.
+
+    The chain is only used when it beats the minimised SOP on length, so a word
+    spelling here stayed hidden until the shorter form was chosen — 012 then
+    re-rendered as ``assign out = ~(a xno b);``, which does not compile.
+    """
+    for op, expected in [("xor", "(a ^ b)"), ("xnor", "~(a ^ b)"),
+                         ("and", "(a & b)"), ("nand", "~(a & b)"),
+                         ("or", "(a | b)"), ("nor", "~(a | b)")]:
+        spec, problems = logicast.parse(_gate_payload(op), XOR_PORTS, XOR_PROMPT)
+        assert problems == [] and spec is not None, op
+        chain = logicast._render_node(spec, "n1", XOR_PORTS)
+        assert chain == expected, (op, chain)
+        assert " xor " not in chain and " xno " not in chain and " and " not in chain

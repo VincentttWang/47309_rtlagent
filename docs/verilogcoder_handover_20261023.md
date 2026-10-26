@@ -147,9 +147,23 @@ skipped 的那个是 pyslang 前端测试，装 `agent/frontend-requirements.txt
 
 | 文档 | 状态 |
 | --- | --- |
+| `docs/branch_merge_audit_20261026.md` | **有效，先读这份**。用云端 runs 的逐题证据审计了 main/WYH 的机制，逐条给了命中率；多数"可移植"的旧设想实测为 0，不要再重做一遍 |
 | `docs/refactor_verilogcoder_port_20261022.md` | 有效。架构方案原文。注意其中 P0/P1/P2 分期已被"一口气做到 P3"的决定取代 |
 | `docs/rtlagent2026_official/SCORING.md` | 有效。官方判分标准 |
 | `docs/04_SERVER_END_TO_END_MIGRATION_AND_VERIFICATION.md`、`Q&A.md` | 有效。端到端链路和常见问题 |
 | `docs/WYH_HANDOFF_20261022.md` | 过期。描述已删除的规则层架构，只适合当交接文档写法参考 |
 | `docs/refactor_plan_20261022.md`、`refactor_completion_20261022.md`、`regression_review_20261020.md`、`specialization_audit_20261020.md` | 过期。全部关于已删除的规则层 |
 | 根目录 `README.md`、`REPORT.md` | 过期。旧架构旧跑分 |
+
+## 10. 2026-10-26 追加：几处旧结论已被实测推翻
+
+详见 `docs/branch_merge_audit_20261026.md`。要点：
+
+1. **`port_audit_20261023.md` 第 2 节把"迟到声明重定位"列为"可考虑"是错的**。
+   用真实 xvlog 验证过，`always` 块里"先语句后 `integer i;`"本来就能编译，
+   main 那 60 行 pyslang 修的是一个不存在的错误，不要再移植。
+2. **不要按"题面没有时钟端口"来禁止时序 RTL**（WYH `5b59355` 的做法）。
+   它会把 `always_comb` + `logic` 中间变量误判成时序电路，在 vc145 上 4 例里误伤 3 例。
+3. **画图路径（`logicast`）有三个位宽/渲染缺陷已修**，commit `ef4e329`。
+   如果看到归约算子输出退化成 `in[0]`，或者表达式里出现 `a xor b`、`~(a xno b)`，
+   那是修复前的行为，不要当新问题查。
