@@ -8,7 +8,7 @@ if [ -f "$ROOT/env.sh" ]; then
     source "$ROOT/env.sh" >/dev/null 2>&1 || true
 fi
 
-export MODEL_NAME="${MODEL_NAME:-gpt-oss-20b}"
+export MODEL_NAME="${MODEL_NAME:-qwen3.8-27b}"
 export PYTHONPATH="$ROOT/agent${PYTHONPATH:+:$PYTHONPATH}"
 export FPGA_TASK_PROCESS_GROUP=1
 

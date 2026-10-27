@@ -131,6 +131,107 @@ def _remove_redundant_ansi_port_declaration(
     return source, False
 
 
+# --------------------------------------------------------------------------
+# Proactive normalization
+#
+# Everything below is applied to *every* candidate before the first compile.
+# Each rule targets a construct that either cannot compile at all (so the
+# original could never score) or that contradicts a declaration already
+# present in the same file. No rule depends on a diagnostic string, and no
+# rule can fire on code that is already legal and consistent.
+# --------------------------------------------------------------------------
+
+PROCEDURAL_STATEMENT_TARGET = re.compile(
+    r"(?m)(?:^|[;:)]\s*|\bbegin\b|\belse\b|\bend\b)\s*"
+    r"(?P<name>[A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)?(?:<=|=(?!=))"
+)
+BODY_VARIABLE_DECLARATION = re.compile(
+    r"(?m)^\s*(?:reg|logic|bit|var|wire)\b[^;\n]*\b(?P<name>{signal})\b"
+)
+
+
+def _strip_comments(source: str) -> str:
+    """Remove comments so prose in a comment cannot look like an assignment."""
+
+    source = re.sub(r"/\*.*?\*/", " ", source, flags=re.DOTALL)
+    return re.sub(r"//[^\n]*", " ", source)
+
+
+def _procedural_assignment_targets(source: str) -> list[str]:
+    """Identifiers on the left of a procedural assignment, in source order."""
+
+    code = _strip_comments(source)
+    without_continuous = re.sub(
+        r"\bassign\b\s*.*?;", "", code, flags=re.DOTALL | re.IGNORECASE
+    )
+    seen: dict[str, None] = {}
+    for match in PROCEDURAL_STATEMENT_TARGET.finditer(without_continuous):
+        seen.setdefault(match.group("name"), None)
+    return list(seen)
+
+
+def _has_separate_variable_declaration(source: str, signal: str) -> bool:
+    """True when the module body already declares the signal as a variable."""
+
+    pattern = BODY_VARIABLE_DECLARATION.pattern.format(signal=re.escape(signal))
+    return bool(re.search(pattern, source))
+
+
+SINGLE_VALUE_PACKED_RANGE = re.compile(
+    r"(?P<prefix>\b(?:input|output|inout|wire|reg|logic|bit)\b"
+    r"(?:\s+(?:wire|reg|logic|bit|signed|unsigned|var))*\s*)"
+    r"\[\s*(?P<upper>\d+)\s*\]"
+)
+INDEXED_PART_SELECT = re.compile(
+    r"\[\s*(?P<base>[A-Za-z_]\w*(?:\s*\*\s*\d+)?)\s*\+\s*(?P<offset>\d+)"
+    r"\s*:\s*(?P=base)\s*\]"
+)
+
+
+def normalize_unambiguous_syntax(source: str) -> tuple[str, list[str]]:
+    """Repair constructs that are invalid or self-contradictory on their own terms.
+
+    Returns the rewritten source and a list of human-readable actions. The
+    function is idempotent: a second pass over its own output changes nothing.
+    """
+
+    repaired = source
+    actions: list[str] = []
+
+    # (1) A bare ``output q`` is an implicit net; assigning it inside a
+    #     procedural block is illegal. SystemVerilog needs ``output logic q``.
+    for signal in _procedural_assignment_targets(repaired):
+        if _has_separate_variable_declaration(repaired, signal):
+            continue
+        repaired, count = _declare_output_variable(repaired, signal)
+        if count:
+            actions.append(
+                f"declared procedurally assigned output {signal} as logic"
+            )
+
+    # (2) ``reg [15] q`` is a single-value packed range; the only reading that
+    #     keeps the intended width is ``[15:0]``.
+    repaired, count = SINGLE_VALUE_PACKED_RANGE.subn(
+        lambda match: match.group("prefix") + f"[{match.group('upper')}:0]",
+        repaired,
+    )
+    if count:
+        actions.append(f"expanded {count} single-value packed range(s) to [N:0]")
+
+    # (3) ``v[sel*4 + 3 : sel*4]`` uses a variable base with the illegal
+    #     ``[msb:lsb]`` form; ``[sel*4 +: 4]`` is the equivalent indexed select.
+    def _to_indexed(match: re.Match[str]) -> str:
+        return f"[{match.group('base')} +: {int(match.group('offset')) + 1}]"
+
+    repaired, count = INDEXED_PART_SELECT.subn(_to_indexed, repaired)
+    if count:
+        actions.append(
+            f"converted {count} variable range select(s) to indexed part-select"
+        )
+
+    return repaired, actions
+
+
 def apply_deterministic_repairs(
     source: str,
     *,

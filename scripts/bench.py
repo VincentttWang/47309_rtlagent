@@ -72,7 +72,7 @@ def ensure_environment() -> None:
                 break
 
     if "MODEL_NAME" not in os.environ:
-        os.environ["MODEL_NAME"] = "gpt-oss-20b"
+        os.environ["MODEL_NAME"] = "qwen3.8-27b"
     if "LLM_BASE_URL" not in os.environ:
         os.environ["LLM_BASE_URL"] = "http://127.0.0.1:8000/v1"
     if "EDA_TMP" not in os.environ:
@@ -534,8 +534,8 @@ def main() -> int:
         help="生成完成后自动调用 Vivado 2026.1 进行官方 L0~L3 分级评测",
     )
     parser.add_argument(
-        "--stream", action="store_true",
-        help="边生成边并发判级 (生成一道立即评测一道)",
+        "--stream", action=argparse.BooleanOptionalAction, default=True,
+        help="边生成边并发判级（默认开启；用 --no-stream 关闭）",
     )
     parser.add_argument(
         "--workers", type=int, default=3,

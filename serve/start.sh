@@ -2,13 +2,21 @@
 # Start resident processes in independent sessions; return once ready.
 set -eo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# 唯一配置源：env.sh。此前本脚本自行复制了一份 MODEL_NAME 默认值，
+# 导致声明与启动参数长期漂移（gpt-oss-20b vs qwen3.8-27b）。
+if [ -f "$ROOT/env.sh" ]; then
+    # shellcheck disable=SC1091
+    source "$ROOT/env.sh" >/dev/null 2>&1 || true
+fi
 export PYTHONPATH="$ROOT/agent${PYTHONPATH:+:$PYTHONPATH}"
 export MODEL_PROFILE="${MODEL_PROFILE:-gptoss}"
 if [ "$MODEL_PROFILE" = awq ]; then
     export MODEL_NAME="${MODEL_NAME:-qwen3-14b-awq}"
 else
-    export MODEL_NAME="${MODEL_NAME:-gpt-oss-20b}"
+    export MODEL_NAME="${MODEL_NAME:-qwen3.8-27b}"
 fi
+# 推理后端：llamacpp（GGUF，默认，比赛使用）/ vllm
+export SERVE_BACKEND="${SERVE_BACKEND:-llamacpp}"
 export LLM_BASE_URL="${LLM_BASE_URL:-http://127.0.0.1:8000/v1}"
 export EDA_TMP="${EDA_TMP:-/var/tmp/eda}"
 export AGENT_TMP="${AGENT_TMP:-/var/tmp}"
@@ -43,14 +51,19 @@ model_ready() {
 api_ready() {
     python3 -m fpga_agent.service_health api >/dev/null 2>&1
 }
+if [ "$SERVE_BACKEND" = vllm ]; then
+    SERVE_SCRIPT="$ROOT/serve/vllm.sh"
+else
+    SERVE_SCRIPT="$ROOT/serve/serve_llamacpp.sh"
+fi
 if ! model_ready; then
     # A live endpoint serving another model must not be silently reused.
     if curl -fsS --max-time 3 "$LLM_BASE_URL/models" >/dev/null 2>&1; then
         echo "Inference endpoint is up but its model/context is incompatible; check MODEL_NAME and MAX_MODEL_LEN before restarting it." >&2
         exit 1
     fi
-    setsid bash "$ROOT/serve/vllm.sh" >"$LOG_DIR/vllm.log" 2>&1 </dev/null 9>&- &
-    wait_ready "$!" vllm model_ready
+    setsid bash "$SERVE_SCRIPT" >"$LOG_DIR/model.log" 2>&1 </dev/null 9>&- &
+    wait_ready "$!" "$SERVE_BACKEND" model_ready
 fi
 if [ -n "${FPGACHINA_TOKEN:-}" ]; then
     if ! api_ready; then

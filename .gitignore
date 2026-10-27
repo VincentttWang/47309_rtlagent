@@ -1,96 +1,31 @@
-# ============================================================
-# 1. 密钥与敏感配置（绝不入库）
-# ============================================================
-*.env
-.env
-.env.*
-!.env.example
-agent/.env
-
-# ============================================================
-# 2. 大文件、模型权重与压缩归档（严禁提交进 Git）
-# ============================================================
-models/
-*.safetensors
-*.bin
-*.pt
-*.pth
-*.gguf
-*.awq
-*.zip
-*.tar.gz
-*.7z
-agent_cloud_deploy.zip
-
-# ============================================================
-# 3. 评测数据集、实验报告与动态生成物（不入库，只保留流程与链路源码）
-# ============================================================
-standard_data/
-outputs/
-output/
-course_deck_build/
-agent/outputs/
-runs/
-docs/*REPORT*.md
-docs/*report*.md
-!docs/EXPERIMENT_REPORT.md
-*eval_report*.json
-*checkpoint*.json
-eval_report_*.json
-checkpoint_*.json
-
-
-# ============================================================
-# 4. 参考实现与外部工程（含独立 .git，防止 submodule/gitlink 污染）
-# ============================================================
-/example/
-examples/
-teamwork/
-
-# ============================================================
-# 5. EDA 仿真与综合中间件（Vivado / xsim / iverilog）
-# ============================================================
-.Xil/
-agent/.Xil/
-xsim.dir/
-hd_visual/
-*.pb
-*.jou
-*.log
-*.wdb
-*.vcd
-*.vvp
-*.str
-*.dcp
-*.bit
-*.bit.bin
-*.checkpoint
-
-# ============================================================
-# 6. Python 运行与虚拟环境
-# ============================================================
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
-.venv/
-venv/
-env/
-ENV/
 .pytest_cache/
+.ipynb_checkpoints/
 *.egg-info/
-.coverage
-htmlcov/
 
-# ============================================================
-# 7. 操作系统与 IDE 缓存
-# ============================================================
+# 编辑器 / 系统
 .DS_Store
-Thumbs.db
-desktop.ini
 .vscode/
 .idea/
 *.swp
-*.swo
-.Trash-0/
-.workbuddy/
-.claude/
+
+# 备份与临时文件（打包前务必清干净）
+*.bak
+*.bak_*
+*.orig
+*~
+*.rej
+
+# 运行产物：体积大且含模型输出，不入库
+runs/
+runs_*/
+serve/logs/
+artifacts/
+diagnostics/
+*.log
+
+# 数据与权重：另行分发，见 docs/RUNBOOK.md
+datasets/
+model/*.gguf

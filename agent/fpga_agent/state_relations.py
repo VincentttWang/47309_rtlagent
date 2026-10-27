@@ -34,7 +34,12 @@ class StateMachine:
 def compile_state_machine(signals, parameters, contract, *, max_states=16, max_transitions=128):
     """Validate structure/coverage, NOT whether a model read the prose correctly."""
     ports={p.name:p for p in contract.ports}
-    if any(not p.width_known or not 1<=p.width<=4096 or p.direction=='inout' for p in ports.values()):
+    # width_known=False 有两种来源：(a) 无显式位宽 -> 标量，width=1 本来就是对的；
+    # (b) 参数化位宽 [W-1:0] -> 真的未知。只有 (b) 才该拒绝，否则像 Prob138 这种
+    # “all ports are one bit unless otherwise specified” 的题会被整题判死（0 字节）。
+    def _unknown_vector(p):
+        return p.packed_range is not None and not p.width_known
+    if any(_unknown_vector(p) or not 1<=p.width<=4096 or p.direction=='inout' for p in ports.values()):
         raise ValueError('unsupported public interface')
     if not isinstance(signals,dict) or any(not isinstance(n,str) or n not in ports for n in signals.values()):
         raise ValueError('unbound public state/event roles')
@@ -52,7 +57,7 @@ def compile_state_machine(signals, parameters, contract, *, max_states=16, max_t
         if set(signals)!={'state'} or contract.reset_ports:
             raise ValueError('external state must not infer a reset/history')
         state_port=ports[signals['state']]
-        if state_port.direction!='input' or not state_port.width_known or state_port.width>16:
+        if state_port.direction!='input' or (state_port.packed_range is not None and not state_port.width_known) or state_port.width>16:
             raise ValueError('invalid current state input')
         if reset_state is not None:raise ValueError('external state has no inferred reset')
         excluded={state_port.name,*contract.clock_ports}
@@ -69,10 +74,10 @@ def compile_state_machine(signals, parameters, contract, *, max_states=16, max_t
         excluded=set(signals.values())
     if set(inputs)!={p.name for p in ports.values() if p.direction=='input'}-excluded:
         raise ValueError('unmodeled input or event used as data')
-    if any(not ports[n].width_known or ports[n].signed for n in inputs) or sum(ports[n].width for n in inputs)>4:
+    if any((ports[n].packed_range is not None and not ports[n].width_known) or ports[n].signed for n in inputs) or sum(ports[n].width for n in inputs)>4:
         raise ValueError('finite input domain exceeds 16 valuations')
     outputs={p.name:p for p in ports.values() if p.direction=='output'}
-    if not outputs or any(not p.width_known or p.signed for p in outputs.values()):
+    if not outputs or any((p.packed_range is not None and not p.width_known) or p.signed for p in outputs.values()):
         raise ValueError('unestablished output width')
     def output_values(value):
         if not isinstance(value,dict) or any(n not in outputs or type(v) is not int or not 0<=v<(1<<outputs[n].width) for n,v in value.items()):

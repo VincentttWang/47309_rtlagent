@@ -22,7 +22,11 @@ from fpga_agent.provenance import runtime_profiles
 
 
 def preserve_diagnostics(scratch: Path, output_dir: Path) -> None:
-    """Keep bounded text evidence, not tool workdirs or an answer cache."""
+    """Keep bounded text evidence, not tool workdirs or an answer cache.
+
+    Disabled by default: the official contract asks for solution.v and trace.jsonl only.
+    Enable with EXPORT_DIAGNOSTICS=1 when you need to inspect a run afterwards.
+    """
     destination = output_dir / "diagnostics"
     copied, skipped, total = [], [], 0
     for name in ("initial_generation", "public_self_test", "controller", "model_repairs"):
@@ -138,9 +142,9 @@ def solve(input_dir: Path, output_dir: Path) -> None:
                 model=model,
                 temperature=runtime_profiles()["official_20261017"]["temperature"],
                 top_p=runtime_profiles()["official_20261017"]["top_p"],
-                max_tokens=_integer("LLM_MAX_TOKENS", _integer("AGENT_MAX_TOKENS",4096)),
+                max_tokens=_integer("LLM_MAX_TOKENS", _integer("AGENT_MAX_TOKENS", 6144)),
                 seed=0,
-                reasoning_effort=reasoning_request_policy(model, "none")["sent_effort"],
+                reasoning_effort=os.environ.get("AGENT_REASONING_EFFORT", "low"),
                 reasoning_mode="adaptive",
                 read_routing="hybrid",
                 reading_max_tokens=_integer("READING_MAX_TOKENS", 4096),
@@ -186,10 +190,13 @@ def solve(input_dir: Path, output_dir: Path) -> None:
                         rtl = Path(candidate).read_text(encoding="utf-8")
                         if has_complete_top_module(rtl, "TopModule"):
                             solution_file.write_text(rtl, encoding="utf-8")
-                    try:
-                        preserve_diagnostics(run_dir, output_dir)
-                    except OSError as error:
-                        record("diagnostics_export_error", error=type(error).__name__, excerpt=str(error))
+                    # 官方契约只要求 solution.v 与 trace.jsonl；诊断导出默认关闭，
+                    # 需要留证据时显式设置 EXPORT_DIAGNOSTICS=1。
+                    if os.getenv("EXPORT_DIAGNOSTICS", "0") == "1":
+                        try:
+                            preserve_diagnostics(run_dir, output_dir)
+                        except OSError as error:
+                            record("diagnostics_export_error", error=type(error).__name__, excerpt=str(error))
                 record(
                     "agent_result", rc=0, passed=result.get("passed"),
                     termination_reason=result.get("termination_reason"),

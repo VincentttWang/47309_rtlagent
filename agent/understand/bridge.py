@@ -29,6 +29,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -45,6 +46,9 @@ from understand.toolchain import ToolContext, run_task  # noqa: E402
 
 STYLE_ZH = {"combinational": "组合逻辑", "sequential": "时序逻辑", "latch": "锁存器"}
 CLOCK_FIELD = {"none": "无", "": "无"}
+RESET_PORT_NAME = re.compile(
+    r"^(?:a?reset\w*|a?rst\w*|s?rst\w*|resetn?|reset_n)$", re.IGNORECASE
+)
 SOURCE_ZH = {
     "table": "确定性工具链（表格直接推导）",
     "minimize": "确定性工具链（化简后，已自证与原表逐组合一致）",
@@ -312,9 +316,6 @@ def render_spec_markdown(context: ToolContext) -> str:
         "- 组合逻辑优先用 `assign` 直接写出布尔表达式——上面的每一条条件本身就是表达式；"
     )
     lines.append(
-        "- 若条件包含位拼接（如 `{x[2],x[3],x[0],x[1]}`），必须**严格保留该位拼接表达式**（可声明中间 wire/logic），严禁将其随意简写或替换为整端口向量，否则排列错位将直接导致逻辑错误；"
-    )
-    lines.append(
         "- 若改用 `always` 块，被它驱动的**输出端口必须声明为 `output logic`**"
         "（SystemVerilog）或 `output reg`（Verilog-2001），否则无法通过编译；"
     )
@@ -355,6 +356,26 @@ def render_spec_markdown(context: ToolContext) -> str:
         lines.extend(tag_lines)
         lines.append("")
 
+    # 接口声明了复位端口、但题面没写复位动作时，契约里逐信号的"复位：无"会被
+    # 读成"这个端口不用管"。Prob136 就是这样丢了复位，200 个采样里错了 21 个。
+    # 端口在接口表里是硬事实，所以这里必须给出默认动作，而不是留空。
+    reset_ports = [
+        port.name for port in context.ports
+        if port.direction == "input" and RESET_PORT_NAME.match(port.name)
+    ]
+    reset_described = any(signal.reset != "none" for signal in contract.signals.values())
+    reset_default = reset_ports and not reset_described
+    if reset_default:
+        names = "、".join(f"`{name}`" for name in reset_ports)
+        lines.append("## 题面未写明的复位")
+        lines.append("")
+        lines.append(
+            f"接口里有复位端口 {names}，但题面没有规定复位动作和复位值。"
+            "按复位有效时回到**初始状态**（状态机的起始状态）处理，"
+            "时序跟随题面的时钟约定；不要忽略这个端口，也不要让它悬空。"
+        )
+        lines.append("")
+
     lines.append("## 行为契约")
     lines.append("")
     lines.append(
@@ -370,6 +391,9 @@ def render_spec_markdown(context: ToolContext) -> str:
         if signal.clock != "none":
             clock = f"{signal.clock}（{signal.clock_edge or 'pos'} 沿）"
         reset = "无"
+        if signal.reset == "none" and reset_default and signal.clock != "none":
+            reset = f"题面未写明；接口有 {'、'.join(reset_ports)}，按回到初始状态处理"
+
         if signal.reset != "none":
             level = {"high": "高电平", "low": "低电平", "none": ""}.get(signal.reset_level, "")
             kind_zh = {"sync": "同步", "async": "异步", "none": ""}.get(signal.reset_kind, "")

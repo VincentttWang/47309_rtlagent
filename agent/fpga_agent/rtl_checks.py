@@ -15,9 +15,26 @@ from fpga_agent.literal_checks import (
 )
 
 
+PORT_KEYWORD_BLACKLIST = {
+    "input", "output", "inout", "wire", "reg", "logic", "parameter", "parameters",
+    "internal", "implementation", "module", "endmodule", "function", "task",
+    "begin", "end", "always", "assign", "case", "if", "else", "note", "notes",
+    "interface",
+}
+
+PORT_SECTION_PATTERN = re.compile(
+    r"(?P<dir>Input|Output|Inout)\s+ports?\s*:\s*(?P<body>.*?)(?=\n\s*(?:Input\b|Output\b|Inout\b|Internal\b|Implementation\b|Parameters?\b|State\b|Notes?\b|Module\b|Function\b|Signals?\b|\d+\.|\*|#+|$))",
+    re.IGNORECASE | re.DOTALL,
+)
+
 PORT_BULLET = re.compile(
-    r"^[ \t]*-[ \t]*(input|output|inout)[ \t]+([A-Za-z_]\w*)[ \t]*,?"
-    r"(?:[ \t]*\([ \t]*(\d+)[ \t]+bits?[ \t]*\))?",
+    r"^[ \t]*-[ \t]*(?P<dir>input|output|inout)[ \t]+"
+    r"(?:(?:wire|reg|logic|signed|unsigned)[ \t]+)*"
+    r"(?:\[(?P<rng1>[^\]]+)\][ \t]*)?"
+    r"(?P<name>[A-Za-z_]\w*)"
+    r"(?:[ \t]*\[(?P<rng2>[^\]]+)\])?"
+    r"[ \t]*,?"
+    r"(?:[ \t]*\([ \t]*(?P<bits>\d+)[ \t]+bits?[ \t]*\))?",
     flags=re.IGNORECASE | re.MULTILINE,
 )
 PROMPT_TOP_MODULE_HEADER = re.compile(
@@ -133,44 +150,90 @@ def public_interface_evidence(prompt: str) -> dict:
     """
     ports: list[PortContract] = []
     for match in PORT_BULLET.finditer(prompt):
+        name = match.group("name")
+        if name.lower() in PORT_KEYWORD_BLACKLIST:
+            continue
+        direction = match.group("dir").lower()
+        rng = match.group("rng1") or match.group("rng2")
+        bits = match.group("bits")
+        width = int(bits) if bits else 1
+        width_known = bool(bits)
+        packed_range = None
+        if rng:
+            rng = rng.strip()
+            num_m = re.match(r"(\d+)\s*:\s*0", rng)
+            if num_m:
+                width = int(num_m.group(1)) + 1
+                width_known = True
+            else:
+                width_known = False
+            packed_range = f"[{rng}]"
         ports.append(
             PortContract(
-                direction=match.group(1).lower(),
-                name=match.group(2),
-                width=int(match.group(3) or 1),
+                direction=direction,
+                name=name,
+                width=width,
+                packed_range=packed_range,
+                width_known=width_known,
             )
         )
     if not ports:
-        sec_pattern = re.compile(
-            r"(?P<dir>Input|Output|Inout)\s+ports?\s*:\s*(?P<body>.*?)(?=\n\s*(?:Input|Output|Internal|Implementation|Parameters|Module|\d+\.|$))",
-            re.IGNORECASE | re.DOTALL,
-        )
-        for sec in sec_pattern.finditer(prompt):
+        for sec in PORT_SECTION_PATTERN.finditer(prompt):
             direction = sec.group("dir").lower()
             body = sec.group("body")
             for line in body.splitlines():
                 line = line.strip()
                 if not line or line.startswith("//"):
                     continue
-                m = re.match(r"^([A-Za-z_]\w*)(?:\s*\[([^\]]+)\])?\s*:", line)
+                m = re.match(
+                    r"^(?:-\s*)?(?:(?:input|output|inout|wire|reg|logic)\s+)?(?:\[([^\]]+)\]\s*)?([A-Za-z_]\w*)(?:\s*\[([^\]]+)\])?\s*:(.*)$",
+                    line,
+                    re.IGNORECASE,
+                )
                 if m:
-                    name = m.group(1)
-                    rng = m.group(2)
+                    rng = m.group(1) or m.group(3)
+                    name = m.group(2)
+                    desc = m.group(4)
+                    if name.lower() in PORT_KEYWORD_BLACKLIST:
+                        continue
                     width = 1
-                    width_known = True
+                    width_known = False
+                    packed_range = None
                     if rng:
+                        rng = rng.strip()
                         num_m = re.match(r"(\d+)\s*:\s*0", rng)
                         if num_m:
                             width = int(num_m.group(1)) + 1
+                            width_known = True
                         else:
                             width = 1
                             width_known = False
+                        packed_range = f"[{rng}]"
+                    else:
+                        wm = re.search(
+                            r"\b(?:data\s+)?width\s+of\s+(\d+)\s+bits?\b|\b(\d+)\s*-?\s*bits?\b",
+                            desc,
+                            re.IGNORECASE,
+                        )
+                        if wm:
+                            bits_str = wm.group(1) or wm.group(2)
+                            w = int(bits_str)
+                            if w > 1:
+                                width = w
+                                width_known = True
+                                packed_range = f"[{w-1}:0]"
+                            elif w == 1:
+                                width = 1
+                                width_known = True
+                        else:
+                            width = 1
+                            width_known = True
                     ports.append(
                         PortContract(
                             direction=direction,
                             name=name,
                             width=width,
-                            packed_range=f"[{rng}]" if rng else None,
+                            packed_range=packed_range,
                             width_known=width_known,
                         )
                     )
@@ -1612,6 +1675,16 @@ def check_candidate(
         if result.state_relation_audit.get('status') == 'conflict':
             result.issues.append(CheckIssue('error', 'public_next_state_conflict',
                                            result.state_relation_audit['message']))
+    # Labelled port templates ("Input ports:" / "Output ports:") are the only
+    # interface statement some specifications make. When the dashed-list
+    # contract produced nothing, hold the candidate to that template: a module
+    # that drops a declared port cannot elaborate against any harness.
+    if not result.expected_ports:
+        from fpga_agent.spec_interface import interface_mismatches
+        for message in interface_mismatches(prompt, source):
+            result.issues.append(
+                CheckIssue("error", "declared_interface_mismatch", message)
+            )
     record(
         "check_candidate",
         rc=0 if result.passed else 1,

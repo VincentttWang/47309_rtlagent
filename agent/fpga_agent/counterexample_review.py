@@ -372,7 +372,7 @@ def review_counterexample(*, client, model, task, evidence, test_source, run_dir
             response = client.generate(model=model, messages=messages, temperature=0.0,
                 top_p=0.01, max_tokens=2048, reasoning_effort="none",
                 response_format={"type": "json_object"}, stream=True,
-                timeout_seconds=remaining / (2-index), seed=None if seed is None else seed+index*104729)
+                timeout_seconds=min(remaining, max(remaining / (2-index), 60.0)), seed=None if seed is None else seed+index*104729)
             (run_dir / f"review_{index+1}.json").write_text(json.dumps({
                 "text": response.text, "finish_reason": response.finish_reason}), encoding="utf-8")
             if response.finish_reason in ('timeout', 'length'):

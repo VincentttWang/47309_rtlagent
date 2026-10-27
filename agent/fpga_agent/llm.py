@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import hashlib
 import uuid
 import socket
@@ -44,6 +45,51 @@ def reasoning_request_policy(model: str, requested: str | None, *, qwen_template
     }
 
 
+CONTEXT_PER_SLOT_DEFAULT = 16384
+OUTPUT_RESERVE_DEFAULT = 512
+MIN_OUTPUT_TOKENS_DEFAULT = 256
+CHAT_TEMPLATE_TOKEN_OVERHEAD = 64
+
+
+def _int_env(name: str, default: int) -> int:
+    try:
+        return int(float(os.environ.get(name, "") or default))
+    except (TypeError, ValueError):
+        return default
+
+
+def estimate_prompt_tokens(base_url: str, messages: list[dict[str, str]]) -> int:
+    """Count prompt tokens before sending so the completion budget can shrink.
+
+    llama.cpp exposes /tokenize, which is exact and cheap (no inference). The
+    fallback is deliberately conservative: over-estimating the prompt only
+    costs a slightly smaller completion budget, while under-estimating risks
+    truncating the prompt itself, which is far more damaging.
+    """
+    text = "".join(f"{m.get('role', '')}\n{m.get('content') or ''}\n" for m in messages)
+    body = json.dumps({"content": text}).encode("utf-8")
+    # llama.cpp serves /tokenize at the server root, while the OpenAI-compatible
+    # chat endpoint lives under /v1. Try both without guessing the deployment.
+    roots = [base_url.rstrip("/")]
+    if roots[0].endswith("/v1"):
+        roots.append(roots[0][:-3])
+    for root in roots:
+        try:
+            request = urllib.request.Request(
+                root + "/tokenize", data=body,
+                headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(request, timeout=5) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            tokens = payload.get("tokens")
+            if isinstance(tokens, list) and tokens:
+                return len(tokens) + CHAT_TEMPLATE_TOKEN_OVERHEAD
+        except Exception:
+            continue
+    # Offline fallback. English RTL prompts run near 4.5 chars/token, Chinese
+    # near 1.5; 3.2 is the conservative middle and never under-counts badly.
+    return int(len(text) / 3.2) + 12 * len(messages)
+
+
 @dataclass(frozen=True)
 class GenerationResponse:
     text: str
@@ -66,6 +112,10 @@ class GenerationTimeoutError(TimeoutError):
 class DeadlineClient:
     """Constrain a whole stage, including its retries and nested reviews."""
 
+    # A late stage must not be starved into an instant timeout: a call that is
+    # already generating needs at least this long to be worth attempting.
+    MIN_CALL_SECONDS = 60.0
+
     def __init__(self, client, deadline: float, *, first_call_timeout_seconds: float | None = None):
         self.client, self.deadline = client, deadline
         self.first_call_timeout_seconds = first_call_timeout_seconds
@@ -80,7 +130,8 @@ class DeadlineClient:
                                          GenerationResponse(text="", model=kwargs["model"], elapsed_seconds=0,
                                                             finish_reason="timeout"))
         requested = kwargs.get("timeout_seconds")
-        kwargs["timeout_seconds"] = min(remaining, float(requested) if requested is not None else remaining)
+        budget = float(requested) if requested is not None else remaining
+        kwargs["timeout_seconds"] = max(min(remaining, budget), min(self.MIN_CALL_SECONDS, budget))
         if self.first_call_timeout_seconds is not None:
             kwargs["timeout_seconds"] = min(kwargs["timeout_seconds"], self.first_call_timeout_seconds)
             # A failed/timeout call also spends the initial-call allowance.
@@ -139,6 +190,19 @@ class OpenAICompatibleClient:
         if reasoning_effort == "none" and model in self._models_rejecting_none_effort:
             reasoning_effort = "low"
         policy["sent_effort"] = reasoning_effort
+        # Dynamic completion budget: prompt + max_tokens must fit one llama.cpp
+        # slot. A fixed cap either starves long prompts (truncating the spec,
+        # worse than truncating the answer) or wastes headroom on short ones.
+        # LLM_MAX_TOKENS stays the declared upper bound.
+        declared_max_tokens = max_tokens
+        context_per_slot = _int_env("LLM_CONTEXT_PER_SLOT", CONTEXT_PER_SLOT_DEFAULT)
+        prompt_tokens = estimate_prompt_tokens(
+            self.endpoint.rsplit("/chat/completions", 1)[0], messages)
+        headroom = context_per_slot - prompt_tokens - _int_env(
+            "LLM_OUTPUT_RESERVE", OUTPUT_RESERVE_DEFAULT)
+        if headroom < max_tokens:
+            max_tokens = max(
+                _int_env("LLM_MIN_OUTPUT_TOKENS", MIN_OUTPUT_TOKENS_DEFAULT), int(headroom))
         payload: dict[str, object] = {
             "model": model,
             "messages": messages,
@@ -183,6 +247,8 @@ class OpenAICompatibleClient:
         record("llm_request", request_id=request_id, model=model,
                request_sha256=hashlib.sha256(body).hexdigest(),
                temperature=temperature, top_p=top_p, max_tokens=max_tokens, seed=seed,
+               max_tokens_declared=declared_max_tokens, prompt_tokens_estimate=prompt_tokens,
+               context_per_slot=context_per_slot,
                timeout_seconds=request_timeout, request_policy=policy,
                response_format=response_format, stream=stream)
 
@@ -281,7 +347,8 @@ class OpenAICompatibleClient:
                     return recorded_response(partial_response("stop"))
                 result = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as error:
-            record("llm_error", request_id=request_id, error="HTTPError", http_status=error.code)
+            record("llm_error", request_id=request_id, error="HTTPError", http_status=error.code,
+                   elapsed_seconds=round(time.monotonic() - started, 3))
             detail = error.read().decode("utf-8", errors="replace")
             # Some OpenAI-compatible servers (notably vLLM's GPT-OSS
             # endpoint) reject reasoning_effort="none" because their schema
@@ -317,12 +384,14 @@ class OpenAICompatibleClient:
             ) from error
         except GenerationTimeoutError as error:
             record("llm_error", request_id=request_id, error="GenerationTimeoutError",
+                   elapsed_seconds=error.partial_response.elapsed_seconds,
                    content_characters=len(error.partial_response.text),
                    reasoning_characters=len(error.partial_response.reasoning or ""),
                    usage=error.partial_response.usage)
             raise
         except urllib.error.URLError as error:
-            record("llm_error", request_id=request_id, error="URLError")
+            record("llm_error", request_id=request_id, error="URLError",
+                   elapsed_seconds=round(time.monotonic() - started, 3))
             if isinstance(error.reason, (TimeoutError, socket.timeout)):
                 raise GenerationTimeoutError(
                     "Local model generation timed out", partial_response("timeout")
@@ -332,6 +401,7 @@ class OpenAICompatibleClient:
             ) from error
         except (TimeoutError, socket.timeout) as error:
             record("llm_error", request_id=request_id, error="TimeoutError",
+                   elapsed_seconds=round(time.monotonic() - started, 3),
                    content_characters=sum(map(len, text_parts)),
                    reasoning_characters=sum(map(len, reasoning_parts)), usage=streamed_usage)
             raise GenerationTimeoutError(

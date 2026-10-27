@@ -1,17 +1,17 @@
 {
   "schema_version": 1,
   "model": {
-    "served_name": "gpt-oss-20b",
-    "source": "https://huggingface.co/openai/gpt-oss-20b",
-    "revision": "6cee5e81ee83917806bbde320786a8fb61efebee",
-    "quantization": "MXFP4"
+    "served_name": "qwen3.8-27b",
+    "source": "file:///workspace/model/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q6_K.gguf",
+    "revision": "sha256:539041d2cf400b02f53a53cae54339ea65103d276645a34a68eac1c8d69a9db3",
+    "quantization": "Q6_K (GGUF)"
   },
   "service": {
-    "max_model_len": 24576,
+    "max_model_len": 16384,
     "dtype": "auto",
-    "quantization": "mxfp4",
-    "reasoning_parser": "openai_gptoss",
-    "max_num_seqs": 1
+    "quantization": "q6_k",
+    "reasoning_parser": "qwen3",
+    "max_num_seqs": 2
   },
   "alternatives": {
     "awq": {

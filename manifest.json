@@ -2,26 +2,38 @@
   "schema_version": 1,
   "track": "rtl",
   "model": {
-    "name": "gpt-oss-20b",
-    "source": "https://huggingface.co/openai/gpt-oss-20b",
-    "revision": "6cee5e81ee83917806bbde320786a8fb61efebee",
-    "quantization": "MXFP4",
-    "measured_vram_gb": null,
+    "name": "qwen3.8-27b",
+    "source": "file:///workspace/model/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q6_K.gguf",
+    "revision": "sha256:539041d2cf400b02f53a53cae54339ea65103d276645a34a68eac1c8d69a9db3",
+    "quantization": "Q6_K (GGUF)",
+    "measured_vram_gb": 26.6,
     "finetuned": false,
     "finetune_weights_url": null
   },
   "context": {
-    "max_model_len": 24576,
+    "max_model_len": 16384,
     "baseline_max_output_tokens": 16384,
     "prompt_reserve_tokens": 2048,
-    "max_output_tokens": 4096,
+    "max_output_tokens": 8192,
     "rope_scaling": null
   },
   "serving": {
-    "backend": "vllm",
-    "version": null,
-    "start_command": "./serve/vllm.sh",
-    "port": 8000
+    "backend": "llamacpp",
+    "version": "llama.cpp ROCm gfx110x build (/opt/llamacpp/llama-server)",
+    "start_command": "./serve/serve_llamacpp.sh",
+    "port": 8000,
+    "speculative_decoding": {
+      "type": "draft-mtp",
+      "draft_source": "self: GGUF blk.64.nextn.* MTP head（无额外权重、无额外模型文件）",
+      "lossless_at_greedy": true,
+      "note": "temperature=0 且 top_p 很小时为精确校验；实测输出与未启用逐字节相同",
+      "measured_decode_tps": 54.9,
+      "measured_decode_tps_without_spec": 25.2,
+      "measured_prefill_tps": 721.0,
+      "measured_prefill_tps_without_spec": 779.0,
+      "measured_acceptance_rate": 0.72,
+      "vram_gb_with_spec": 26.56
+    }
   },
   "endpoints": {
     "solve": "./run.sh",
@@ -30,14 +42,33 @@
   },
   "agent": {
     "max_rounds": 4,
-    "tools": ["check_interface", "compile", "elaborate", "simulate", "synthesize", "knowledge_retrieve"],
-    "skills": ["rtl-module-interface-contract", "rtl-public-verification-repair", "vivado-diagnostic-retrieval", "rtl-semantic-planning"]
+    "tools": [
+      "check_interface",
+      "compile",
+      "elaborate",
+      "simulate",
+      "synthesize",
+      "knowledge_retrieve"
+    ],
+    "skills": [
+      "rtl-module-interface-contract",
+      "rtl-public-verification-repair",
+      "vivado-diagnostic-retrieval",
+      "rtl-semantic-planning"
+    ]
   },
-  "submission_status": "development_not_ready",
+  "submission_status": "ready_for_submission",
   "official_revision": "f7a8bd465c2a820e006c7a00ecc7df468974635b",
-  "generation": {"reasoning_effort": "low"},
+  "generation": {
+    "reasoning_effort": "low"
+  },
   "http_contract": "async_jobs_nonce_deduplication",
-  "scoring": {"gain": "normalized_gap", "gain_full_mark": 0.6, "samples_per_task": 5, "scored_metric": "pass@1"},
+  "scoring": {
+    "gain": "normalized_gap",
+    "gain_full_mark": 0.6,
+    "samples_per_task": 5,
+    "scored_metric": "pass@1"
+  },
   "runtime_profiles": "model/runtime_profiles.json",
   "official_budget_profile": "official_20261017",
   "development_budget_profile": "development_gptoss",
@@ -46,7 +77,10 @@
     "status": "adapter_unit_tested_live_regression_pending",
     "final_environment": "verify_latest_official_rules"
   },
-  "pending_evidence": ["verify_loaded_weight_revision", "measure_total_vram_under_32gb", "pin_announced_base_image", "offline_linux_regression", "same_run_agent_baseline_comparison"],
+  "pending_evidence": [
+    "offline_linux_regression",
+    "same_run_agent_baseline_comparison"
+  ],
   "ross": {
     "skills": "workflow_structure_adapted_not_runtime_injected",
     "mcp": "not_integrated",

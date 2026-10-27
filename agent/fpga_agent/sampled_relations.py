@@ -101,7 +101,7 @@ def audit_sampled_relations(*,client,model,task,source,run_dir,timeout_seconds,s
         try:
             response=client.generate(model=model,messages=messages,temperature=0,top_p=0.01,
                 max_tokens=2048,reasoning_effort='none',response_format={'type':'json_object'},stream=True,
-                timeout_seconds=remaining/(2-index),seed=None if seed is None else seed+index*104729)
+                timeout_seconds=min(remaining,max(remaining/(2-index),60.0)),seed=None if seed is None else seed+index*104729)
             (run_dir/f'derivation_{index+1}.json').write_text(json.dumps({'messages':messages,
                 'text':response.text,'finish_reason':response.finish_reason},indent=2),encoding='utf-8')
             if response.finish_reason in ('timeout','length'):raise ValueError('incomplete relation')

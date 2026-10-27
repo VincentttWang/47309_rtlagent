@@ -369,7 +369,7 @@ def review_semantic_plan(
         remaining = max(0.0, budget - (time.monotonic() - started))
         result = _review_single_batch(
             **{**arguments, "seed": None if seed is None else seed + index * 101},
-            timeout_seconds=min(remaining, remaining / (len(scopes)-index)),
+            timeout_seconds=min(remaining, max(remaining / (len(scopes)-index), 60.0)),
             required_rules=scope, focus_only=True,
         )
         checks.extend(result.rule_checks)

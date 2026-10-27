@@ -53,8 +53,9 @@ if [ "$MODEL_PROFILE" = awq ]; then
     export MODEL_NAME="${MODEL_NAME:-qwen3-14b-awq}"
     export MODEL_DIR="${MODEL_DIR:-/workspace/models/qwen3-14b-awq}"
 else
-    export MODEL_NAME="${MODEL_NAME:-gpt-oss-20b}"
-    export MODEL_DIR="${MODEL_DIR:-/workspace/models/gpt-oss-20b}"
+    export MODEL_NAME="${MODEL_NAME:-qwen3.8-27b}"
+    export MODEL_DIR="${MODEL_DIR:-/workspace/model/Qwen3.8-27B-GGUF}"
+    export MODEL_GGUF="${MODEL_GGUF:-$MODEL_DIR/Qwen3.8-27B-Q6_K.gguf}"
 fi
 export LOCAL_LLM_API_KEY="none"
 
@@ -74,17 +75,29 @@ export FPGA_DEADLINE_S="${FPGA_DEADLINE_S:-900}"
 # ==============================================================================
 export PYTHONPATH="$ROOT/agent:${PYTHONPATH:-}"
 export AGENT_MAX_ROUNDS="4"
-export AGENT_MAX_TOKENS="${AGENT_MAX_TOKENS:-${LLM_MAX_TOKENS:-4096}}"
-export READING_MAX_TOKENS="${READING_MAX_TOKENS:-4096}"
+# 输出上限：官方 baseline.py 硬编码 MAX_TOKENS=16384，而 agent 此前实际只拿到 4096
+# （下一行原来的 ${LLM_MAX_TOKENS:-4096} 覆盖了 official_entry.py 里 6144 的默认值，
+#   所以"6144"从未生效过）。实测生成 token 分布 p50=851 / p90=2535 / p99=6804，
+# 4096 会截掉约 1~2% 的长输出。
+# 取 8192：覆盖 p99(6804) 并留 1388 token 余量。
+# 注意这是"申报上限"，llm.py 会再按 headroom = 每槽(16384) − prompt − 512 裁剪，
+# 实际取 min(申报值, headroom)。所以抬高申报值对长 prompt 无害（仍被 headroom 截到同一值），
+# 只对小 prompt 生效：prompt ≤ 7680 时才能真拿到 8192。
+# 若后续把服务改为 -c 36864 -np 2（18432/槽），可直接提到 16384 与官方基线完全对齐。
+export LLM_MAX_TOKENS="${LLM_MAX_TOKENS:-8192}"
+export AGENT_MAX_TOKENS="${AGENT_MAX_TOKENS:-${LLM_MAX_TOKENS}}"
+# 读题/规划此前固定 4096，实测有 2 次 finish_reason=length（Prob144 planning、Prob154 reading）。
+# 两段都改为跟随 LLM_MAX_TOKENS，并保留独立覆盖口子。
+export READING_MAX_TOKENS="${READING_MAX_TOKENS:-${LLM_MAX_TOKENS}}"
 export READING_OUTPUT_FORMAT="${READING_OUTPUT_FORMAT:-json_schema}"
-export PLANNING_MAX_TOKENS="4096"
+export PLANNING_MAX_TOKENS="${PLANNING_MAX_TOKENS:-${LLM_MAX_TOKENS}}"
 
 # 默认关闭 Agent 内部完整综合；独立最终评分仍正常综合。
 # 仅在开发诊断时显式设置 AGENT_SYNTHESIS=1。
 export AGENT_SYNTHESIS="${AGENT_SYNTHESIS:-0}"
 
 # Vivado License 许可文件配置
-export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-2100@vivado-lic.fpgachina.svc.cluster.local}"
+export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-/workspace/Xilinx.lic}"
 export FLEXLM_TIMEOUT="${FLEXLM_TIMEOUT:-300000000}"
 
 echo "[*] 环境加载完毕: Vivado=$(which vivado 2>/dev/null || echo '未检测到，请确认镜像路径'), 模型后端=$LLM_BASE_URL, 临时盘=$EDA_TMP"

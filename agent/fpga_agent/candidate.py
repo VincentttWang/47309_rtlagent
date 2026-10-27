@@ -250,6 +250,13 @@ def _reconcile_port_casing(
 
     casing_map = {p.name.lower(): p.name for p in expected_ports}
 
+    VERILOG_KEYWORDS = {
+        "input", "output", "inout", "wire", "reg", "logic", "parameter", "localparam",
+        "module", "endmodule", "function", "task", "begin", "end", "always", "always_ff",
+        "always_comb", "always_latch", "assign", "case", "default", "if", "else", "for",
+        "generate", "endgenerate", "genvar", "int", "integer", "signed", "unsigned",
+    }
+
     header_pattern = re.compile(
         rf"(\bmodule\s+{re.escape(design_top)}\b\s*(?:#\s*\(.*?\)\s*)?\()(.*?)(\)\s*;)",
         flags=re.DOTALL,
@@ -264,6 +271,8 @@ def _reconcile_port_casing(
 
     for ident in set(re.findall(r"\b[A-Za-z_]\w*\b", header_body)):
         ident_lower = ident.lower()
+        if ident_lower in VERILOG_KEYWORDS:
+            continue
         if ident_lower in casing_map and casing_map[ident_lower] != ident:
             correct_name = casing_map[ident_lower]
             new_header_body = re.sub(rf"\b{re.escape(ident)}\b", correct_name, new_header_body)
@@ -340,6 +349,13 @@ def deterministic_cleanup(
     source, fixed_casing = _reconcile_port_casing(source, design_top, prompt)
     if fixed_casing:
         transformations.append("reconciled module port names and casing to match public interface specification")
+
+    # Proactive syntax normalization: constructs that cannot compile are
+    # repaired before the first compile instead of after it, so a candidate is
+    # never scored while carrying a known-illegal declaration.
+    from fpga_agent.deterministic_repair import normalize_unambiguous_syntax
+    source, normalized_actions = normalize_unambiguous_syntax(source)
+    transformations.extend(normalized_actions)
 
     # Interface mismatches belong to diagnostics/model repair. Rewriting a
     # range from width alone can change indices and hence RTL behavior.

@@ -59,8 +59,27 @@ or assign it to an intermediate wire; never replace a permuted slice concatenati
 the raw vector port name directly.
 When truth tables or Karnaugh maps use 1-based variable notation (e.g. x[1]..x[N] for an N-bit vector x),
 map x[k] to physical bit x[k-1], preserving the specified row/column variable order.
-Strictly preserve exact port names, exact letter casing (case-sensitive), and port directions as declared in the specification. Never rename, normalize casing, omit, or add ports.
-For purely combinational modules (where the interface has no clock signal), implement only direct combinational logic with zero clock latency using 'assign' or 'always_comb'; do NOT introduce clocks, registers, or state.
+Worked example for a 4-bit port x where columns are x[1]x[2] and rows are x[3]x[4]:
+row label x[3]x[4] has MSB x[3] (physical bit 2) and LSB x[4] (physical bit 3), so row bits are {x[2], x[3]};
+column label x[1]x[2] has MSB x[1] (physical bit 0) and LSB x[2] (physical bit 1), so column bits are {x[0], x[1]};
+the combined grid coordinate {row, col} is therefore {x[2], x[3], x[0], x[1]} -- check every cell against it.
+General rule covering both 0-based and 1-based maps: when the columns are labelled x[c]x[d] and the rows x[a]x[b],
+the cell is selected by the 4-bit index {x[a], x[b], x[c], x[d]} with the leftmost label as the MSB --
+e.g. columns x[0]x[1] with rows x[2]x[3] means the index is {x[2], x[3], x[0], x[1]}.
+When the specification says 'set/reset to 1' for a multi-bit vector (e.g. 16-bit or 32-bit), it means
+the numeric integer 1 (e.g. 16'd1, only the LSB set); NEVER fill all bits with 1 (such as 16'hFFFF)
+unless the specification explicitly says all-ones.
+For edge detection or sticky event capture circuits with reset: reset clears ONLY the output capture
+register (e.g. out <= 0); input history/delay registers (e.g. prev_in <= in, d_last <= in) must sample
+the input unconditionally on every clock cycle and must NOT be cleared in the if(reset) branch,
+otherwise transitions during or immediately after reset are lost.
+Preserve exact port names, letter casing, and directions as specified in the interface.
+For purely combinational modules (where the interface has no clock signal), implement direct combinational logic with zero clock latency using 'assign' or 'always_comb'; do NOT introduce clocks, registers, or state.
+In sequential logic (always_ff):
+- Reset polarity: signals named 'rst_n', 'reset_n', or ending with '_n' or '_b' are active-low (use 'if (!rst_n)' with negedge sensitivity); signals named 'rst' or 'reset' are active-high (use 'if (rst)' with posedge sensitivity).
+- Complete Reset Assignment: in the reset branch, explicitly assign every declared register, state variable, and registered output to an initial value (<= '0' or default), EXCEPT pure input-history/sampling registers (e.g. prev_in, d_last, *_d that only remember the previous input) -- those sample unconditionally and must never be gated by reset.
+In combinational blocks (always_comb):
+- Assign default values to all outputs at the beginning of the block to eliminate inferred latches and simulation glitches.
 Return one complete implementation with no testbench, reference module, Markdown, or explanation.
 Prefer simple, standard constructs supported by Vivado.
 """ + IMPLEMENTATION_COMPLETENESS
@@ -1591,7 +1610,7 @@ def run_agent(
             + "\nThe rejected plan is deliberately omitted. Do not reproduce the rejected pattern. "
             "Generate RTL directly from the public specification, derived contract, and these corrections."
         )
-    final_reasoning_effort = reasoning_request_policy(generation_config.model, "none")["sent_effort"]
+    final_reasoning_effort = reasoning_request_policy(generation_config.model, generation_config.reasoning_effort)["sent_effort"]
 
     def persist_code_stream(snapshot: GenerationResponse) -> None:
         _write_semantic_card_response(initial_dir / "code_generation_partial.txt", snapshot)

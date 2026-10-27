@@ -1315,9 +1315,16 @@ def generate_public_self_test(
             {'vector_relation.json':dict(prompt_sha256=resolution['prompt_sha256'],relation=vector_row)}))
     state_row=resolution.get('selected_state_machine')
     state_history=None
+    machine=None
     if state_row:
         from fpga_agent.state_relations import compile_state_machine, state_machine_scenarios
-        machine=compile_state_machine(state_row['signals'],state_row['parameters'],contract)
+        try:
+            machine=compile_state_machine(state_row['signals'],state_row['parameters'],contract)
+        except (ValueError,TypeError,KeyError,IndexError,RuntimeError) as error:
+            # 关系编译失败只降级为“无状态机自测”，绝不能让整题 0 字节退出
+            resolution['state_relation_error']=f'{type(error).__name__}: {error}'[:400]
+            state_row=None
+    if state_row and machine is not None:
         literal_state=extract_state_logic(contract,task.prompt)
         if literal_state is not None:
             from fpga_agent.state_relations import compare_literal_state_logic
