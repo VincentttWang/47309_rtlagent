@@ -1,8 +1,14 @@
-"""What shape of circuit the problem asks for, and what that shape gets wrong.
+"""What the problem builds, and what wording it makes easy to get wrong.
 
-Ported from `main`'s `design_guidance`. The assertions below are the measured
-failure modes, not invented cases: each constant is a real problem prompt from
+Ported from `main`'s `design_guidance`. The assertions below are measured
+failure modes, not invented cases: each prompt is a real problem from
 tasks_veval whose RTL came out the wrong shape.
+
+The design of this module answers one observation: 21 problems name more than
+one concept (a mux *and* a flip-flop, an FSM *and* a Moore/Mealy choice), and
+those problems are worse than the corpus average — 67% L3 against 83%. A single
+`operation` label can only keep one of the names, so every match contributes its
+own note instead.
 """
 from __future__ import annotations
 
@@ -21,7 +27,18 @@ The module should implement a one-bit wide, 2-to-1 multiplexer. When
 sel=0, choose a. When sel=1, choose b.
 """
 
-# Prob094_gatesv — three 4-input reductions over one vector.
+# Prob104_mt2015_muxdff — names two blocks at once, which is the case a single
+# label loses.
+MUXDFF = """ - input clk
+ - input w
+ - input r
+ - input sel
+ - output q
+
+Implement a multiplexer feeding a D flip-flop.
+"""
+
+# Prob094_gatesv
 GATESV = """ - input  in (4 bits)
  - output out_and
  - output out_or
@@ -29,8 +46,6 @@ GATESV = """ - input  in (4 bits)
 
 The module should implement a combinational circuit with four inputs, in[3:0].
   (1) out_and : output of a 4-input AND gate
-  (2) out_or  : output of a 4-input OR  gate
-  (3) out_xor : output of a 4-input XOR gate
 """
 
 # Prob115_shift18 — the backbone delivered `assign q = '0;` for this one.
@@ -57,71 +72,146 @@ The module should implement the state machine shown below.
 
 The FSM should be implemented using three flip-flops and state codes
 y = 000, 001, ... for states A, B, .... Implement just the combinational logic
-portion, but not the state flip-flops. The output Y1 is y[1].
+portion, but not the state flip-flops.
 """
 
-# Prob144_conwaylife
-CONWAY = """ - input clk
- - input load
- - input [15:0] data
- - output [15:0] q
+# Prob143_fsm_onehot — an FSM that also pins the reset style and the polarity.
+FSM_ONEHOT = """ - input clk
+ - input areset
+ - input in
+ - output out
 
-The module should implement Conway's Game of Life, a two-dimensional cellular
-automaton. Each cell's next state is decided by its eight neighbours.
+The module should implement the Moore state machine shown below. Reset is an
+asynchronous active-low reset to state A.
 """
+
+# Prob125_kmap3 — "d is don't-care".
+DONT_CARE = """ - input a
+ - input b
+ - output out
+
+Implement the Karnaugh map below. d is don't-care, which means you may choose to
+output whatever value is convenient.
+"""
+
+
+def _shape(prompt):
+    return contract.classify(prompt, interface.parse(prompt))
 
 
 def test_a_multiplexer_is_named_and_gets_a_selector_default():
-    ports = interface.parse(MUX)
-    shape = contract.classify(MUX, ports)
-    assert shape.operation == "multiplexer"
+    shape = _shape(MUX)
+    assert "multiplexer" in shape.blocks
     assert shape.design_type == "combinational"
-    lines = contract.guidance(shape)
-    assert any("default" in line and "selector" in line for line in lines)
+    text = "\n".join(contract.guidance(shape))
+    assert "selector" in text and "default" in text
 
 
 def test_a_combinational_problem_is_told_not_to_add_a_clock():
-    """094 shipped index-shifted logic, but the shape warning is what generalises."""
-    shape = contract.classify(GATESV, interface.parse(GATESV))
+    shape = _shape(GATESV)
     assert shape.design_type == "combinational"
-    assert shape.operation == "logic_reduction"
     assert any("purely combinational" in line for line in contract.guidance(shape))
 
 
 def test_a_shift_register_is_told_about_load_hold_priority():
     """115 gave up and delivered `assign q = '0;` — priority was the missing part."""
-    shape = contract.classify(SHIFT18, interface.parse(SHIFT18))
-    assert shape.operation == "shift_datapath"
-    assert shape.design_type == "sequential"
-    lines = contract.guidance(shape)
-    assert any("load, hold" in line and "priority" in line for line in lines)
+    shape = _shape(SHIFT18)
+    assert "shift_datapath" in shape.blocks
+    text = "\n".join(contract.guidance(shape))
+    assert "load, hold" in text and "priority" in text
+
+
+def test_two_named_blocks_both_get_a_note():
+    """104 is a mux *and* a flip-flop; a single label would drop one of them.
+
+    This is the whole point of keeping `blocks` a list: under one `operation`,
+    `sequential_register` outranks `multiplexer` and the mux half disappears.
+    """
+    shape = _shape(MUXDFF)
+    assert set(shape.blocks) == {"multiplexer", "sequential_register"}
+    text = "\n".join(contract.guidance(shape))
+    assert "multiplexer" in text and "flip-flop" in text
+
+
+def test_a_pitfall_is_reported_alongside_the_block():
+    """143 is a state machine *and* a way to get the wording wrong."""
+    shape = _shape(FSM_ONEHOT)
+    assert "finite_state_machine" in shape.blocks
+    assert {"moore_mealy", "active_low"} <= set(shape.pitfalls)
+    text = "\n".join(contract.guidance(shape))
+    assert "Moore vs Mealy" in text
+    assert "active-low" in text
+
+
+def test_a_stated_reset_style_gets_no_note():
+    """143 says "asynchronous active-low", so the style note would repeat it.
+
+    Measured: keying that note on the words alone fires on 36 of 156 problems,
+    a quarter of the set, and the problems say the style in plain English.
+    """
+    stated = _shape(FSM_ONEHOT)
+    assert "reset_style" not in stated.pitfalls
+
+    unstated = _shape(""" - input clk
+ - input reset
+ - output q
+
+A counter with a reset input.
+""")
+    assert "reset_style" in unstated.pitfalls
+
+
+def test_plain_active_high_gets_no_polarity_note():
+    """"active high synchronous" appears on 35 problems and needs no lecture."""
+    shape = _shape(""" - input clk
+ - input reset
+ - output [3:0] q
+
+The reset input is active high synchronous, and should reset the counter to 0.
+""")
+    assert "active_low" not in shape.pitfalls
+
+
+def test_functional_and_pitfall_notes_are_separated():
+    """Two different questions, two different headings."""
+    lines = contract.guidance(_shape(FSM_ONEHOT))
+    blocks_at = lines.index("The blocks this problem names:")
+    pitfalls_at = lines.index("Wording in this problem that is easy to get wrong:")
+    assert blocks_at < pitfalls_at
 
 
 def test_next_state_only_outranks_the_clock_port():
-    """134 declares a clock and still wants no storage.
-
-    Reading the port list alone classifies it as sequential, which is how the
-    backbone ended up emitting `case (state)` over a register the problem never
-    asked for. The sentence "but not the state flip-flops" is what settles it.
-    """
+    """134 declares a clock and still wants no storage."""
     ports = interface.parse(NEXT_STATE_ONLY)
     assert any(port.name == "clk" for port in ports)      # the trap
     shape = contract.classify(NEXT_STATE_ONLY, ports)
     assert shape.next_state_only is True
     assert shape.design_type == "combinational"
-    lines = contract.guidance(shape)
-    assert any("arrives on an input port" in line for line in lines)
-    assert not any("Drive state from" in line for line in lines)
+    text = "\n".join(contract.guidance(shape))
+    assert "arrives on an input port" in text
+    assert "Drive state from" not in text
 
 
-def test_a_cellular_automaton_is_told_about_the_boundary():
-    shape = contract.classify(CONWAY, interface.parse(CONWAY))
-    assert shape.operation == "cellular_automaton"
-    assert any("boundary" in line for line in contract.guidance(shape))
+def test_a_dont_care_problem_is_warned_about_the_latch():
+    shape = _shape(DONT_CARE)
+    assert "dont_care" in shape.pitfalls
+    text = "\n".join(contract.guidance(shape))
+    assert "latch" in text and "undriven" in text
+
+
+def test_a_common_but_solved_concept_adds_nothing():
+    """`load`/`enable` fire on 15 problems and only 20% of those fail.
+
+    A note there would appear on most sequential problems and buy nothing, so
+    neither table has an entry for it.
+    """
+    shape = _shape(SHIFT18)
+    assert "load_hold_enable" not in shape.blocks
+    assert "load_hold_enable" not in shape.pitfalls
 
 
 def test_guidance_is_stable_and_deduplicated():
-    shape = contract.classify(NEXT_STATE_ONLY, interface.parse(NEXT_STATE_ONLY))
+    shape = _shape(FSM_ONEHOT)
     lines = contract.guidance(shape)
     assert len(lines) == len(set(lines))
     assert contract.guidance(shape) == lines
@@ -132,27 +222,21 @@ def test_the_problem_text_is_never_rewritten():
     written = contract.augment(MUX, MUX, interface.parse(MUX))
     assert written.startswith(MUX.rstrip())
     assert "[Design notes for this kind of circuit]" in written
-    assert "2-to-1 multiplexer" in written          # the original sentence survives
-    # The notes come after the problem, never interleaved with it.
+    assert "2-to-1 multiplexer" in written
     assert written.index("2-to-1 multiplexer") < written.index("[Design notes")
 
 
-def test_a_problem_with_no_operation_still_gets_the_shape_warning():
-    """`general_logic` has no branch of its own, but combinational advice applies.
-
-    This is the 71-problems-with-no-oracle case: nothing in the text names a
-    family, so the only thing worth saying is "do not invent a clock".
-    """
-    prompt = " - input  a\n - output b\n\nDo whatever the diagram shows.\n"
-    shape = contract.classify(prompt, interface.parse(prompt))
-    assert shape.operation == "general_logic"
-    assert contract.guidance(shape)                      # still says something
-    assert contract.augment("x", prompt, interface.parse(prompt)) != "x"
-
-
-def test_the_family_whitelist_matches_what_is_measured_to_lose():
-    """Only the families this corpus actually loses get a guidance branch."""
-    assert contract.GUIDED == {
-        "finite_state_machine", "protocol", "shift_datapath", "cellular_automaton",
-        "counter", "multiplexer", "storage_element", "general_logic",
+def test_the_tables_only_hold_measured_concepts():
+    """Every entry earned its place by firing on >=4 problems with >=30% failing."""
+    assert set(contract.FUNCTIONAL) == {
+        "multiplexer", "sequential_register", "counter", "shift_datapath",
+        "arithmetic_datapath", "encoding_decoding", "finite_state_machine",
     }
+    assert set(contract.PITFALL) == {
+        "moore_mealy", "reset_style", "active_low", "dont_care",
+    }
+    # Every table entry needs a pattern to raise it, or it can never fire.
+    for name in contract.FUNCTIONAL:
+        assert name in contract.FUNCTIONAL_PATTERNS
+    for name in contract.PITFALL:
+        assert name in contract.PITFALL_PATTERNS

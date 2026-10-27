@@ -158,6 +158,153 @@ GUIDED = {
     "counter", "multiplexer", "storage_element", "general_logic",
 }
 
+# ---------------------------------------------------------------------------
+# Two kinds of note, kept apart on purpose.
+#
+# A problem can name more than one thing at once — `mt2015_muxdff` is a mux
+# *and* a flip-flop, `fsm_onehot` is an FSM *and* a Moore/Mealy choice — and on
+# this corpus the multi-name problems are measurably worse (21 problems, 67%
+# L3, against 83% overall). Letting the first match win, which is what a single
+# `operation` does, throws away the other half of those problems.
+#
+# So every match contributes, and the two kinds carry different shapes:
+#
+#   FUNCTIONAL  what the block is and how it is normally written   ("build this")
+#   PITFALL     the mistake this wording invites, stated as a contrast
+#                                                                  ("do not do that")
+#
+# Both tables are gated by what the run data shows: a keyword earns its note
+# only when it fires on at least four problems and at least 30% of those are
+# not L3. Concepts that are common but already solved (`load`/`enable`, 15
+# problems and 20% failing) are deliberately absent — they would add a
+# paragraph to most problems and buy nothing.
+# ---------------------------------------------------------------------------
+
+# name -> (label, "what it is" line, "how to write it" line)
+FUNCTIONAL: dict[str, tuple[str, str, str]] = {
+    "multiplexer": (
+        "multiplexer",
+        "It selects one of several inputs according to a selector.",
+        "Cover every selector value the specification implies and give the "
+        "selection one complete default; a mux is combinational, so no clock.",
+    ),
+    "sequential_register": (
+        "flip-flop",
+        "It holds a value across clock edges; the value it shows is the one "
+        "stored on the previous edge.",
+        "Use one `always_ff` for the storage, assign the whole vector there, "
+        "and read the pre-edge value where the specification means the old one.",
+    ),
+    "counter": (
+        "counter",
+        "It steps through values on each clock, wrapping or stopping at a bound.",
+        "Size the state to hold every value named, and make enable, reset, "
+        "terminal count and wrap-around priority explicit rather than implied.",
+    ),
+    "shift_datapath": (
+        "shift register",
+        "It moves bits along the vector by one or more positions per clock.",
+        "Make load, hold and each shift direction's priority explicit, and check "
+        "the fill bits shifted in at both ends.",
+    ),
+    "arithmetic_datapath": (
+        "adder / arithmetic",
+        "It combines values arithmetically rather than bit by bit.",
+        "Work out the result width the specification needs: an adder's carry "
+        "makes the result wider than its operands unless the problem says wrap.",
+    ),
+    "encoding_decoding": (
+        "encoder / decoder",
+        "It maps a code word to a one-hot or binary form, or the reverse.",
+        "Give every declared input code its own output assignment and a default "
+        "for the codes the specification does not list.",
+    ),
+    "finite_state_machine": (
+        "state machine",
+        "It moves between named states on clock edges, with outputs decided by "
+        "the state (Moore) or by the state and inputs together (Mealy).",
+        "Separate state storage from next-state and output logic, and cover "
+        "every state the encoding allows even where the specification is silent.",
+    ),
+}
+
+# name -> (label, contrast line, consequence line)
+PITFALL: dict[str, tuple[str, str, str]] = {
+    "moore_mealy": (
+        "Moore vs Mealy",
+        "A Moore output depends on the state alone and is stable for the whole "
+        "state; a Mealy output also depends on the current inputs and can change "
+        "without a clock edge.",
+        "Decide which one the specification asks for before writing the output "
+        "logic: putting an input term in a Moore output, or a state-only term in "
+        "a Mealy output, changes the timing even when the truth table agrees.",
+    ),
+    "reset_style": (
+        "synchronous vs asynchronous reset",
+        "A synchronous reset is tested inside the clocked block and only takes "
+        "effect on an edge; an asynchronous reset is in the sensitivity list and "
+        "takes effect immediately.",
+        "This problem declares a reset but does not say which style it is: "
+        "follow whatever the specification does say and do not add a reset edge "
+        "to the sensitivity list on a guess. Putting the edge in for a "
+        "synchronous reset passes simulation against a testbench that samples at "
+        "the edge and then behaves differently in synthesis.",
+    ),
+    "active_low": (
+        "active-low control",
+        "A signal named `resetn`, `rstn` or described as active-low means 0 "
+        "asserts it and 1 releases it — the opposite of the plain `reset` most "
+        "problems use.",
+        "Test the level the specification states, not the level the name "
+        "suggests: writing `if (resetn)` for an active-low reset inverts the "
+        "whole reset behavior, and the error only shows on the cycles around a "
+        "reset event.",
+    ),
+    "dont_care": (
+        "don't-care entries",
+        "The specification explicitly permits any output for some inputs.",
+        "Use those entries to simplify, but do not let them leave a signal "
+        "undriven: an unassigned output becomes a latch in combinational logic "
+        "and `x` in simulation. Assign a concrete value to every path.",
+    ),
+}
+
+# Names above are detection names; these are the patterns that raise them.
+#
+# The bar is "does the problem leave this open?". A note that repeats what the
+# problem already said in plain words is just prompt noise, and this corpus
+# shows how much of it there would be: "active high synchronous" appears on 35
+# problems, so a polarity/style note keyed on those words would fire on a
+# quarter of the set and tell the model nothing it had not just read.
+PITFALL_PATTERNS: dict[str, str] = {
+    "moore_mealy": r"\b(?:moore|mealy)\b",
+    # Only when no style is stated: a reset that is called neither synchronous
+    # nor asynchronous is the case where getting it wrong is undetectable
+    # until synthesis.
+    "reset_style": r"\breset_style_unstated\b",
+    # Active-low is worth spelling out because the port *name* is the only cue
+    # (`resetn`/`rstn`) and it is the opposite of the default `reset`.
+    "active_low": (r"\bactive[- ]?low\b|\bresetn\b|\brstn\b|\baresetn\b"),
+    "dont_care": r"don'?t[\s-]?care",
+}
+
+# Functional names reuse the classifier's own patterns.
+FUNCTIONAL_PATTERNS: dict[str, str] = {name: pattern
+                                       for name, pattern in FEATURE_PATTERNS
+                                       if name in FUNCTIONAL}
+
+# "The reset style is not stated" is a fact about the whole problem, not a word
+# to match: it is true when a reset port exists and neither style is named.
+RESET_STYLE_STATED = re.compile(
+    r"\b(?:synchronous|asynchronous|sync|async)\b", re.IGNORECASE)
+
+
+def _raises(name: str, lowered: str, reset_ports: tuple[str, ...]) -> bool:
+    """Does this problem need the note called ``name``?"""
+    if name == "reset_style":
+        return bool(reset_ports) and not RESET_STYLE_STATED.search(lowered)
+    return re.search(PITFALL_PATTERNS[name], lowered) is not None
+
 
 @dataclass(frozen=True)
 class Contract:
@@ -168,6 +315,8 @@ class Contract:
     reset_ports: tuple[str, ...]
     next_state_only: bool
     features: tuple[str, ...]
+    blocks: tuple[str, ...] = ()      # every functional block the text names
+    pitfalls: tuple[str, ...] = ()    # every pitfall the text raises
 
     @property
     def sequential(self) -> bool:
@@ -184,11 +333,12 @@ class Contract:
 
     def summary(self) -> str:
         kind = ", ".join(self.clock_ports) or "no clock"
-        return f"{self.operation} ({self.design_type}, {kind})"
+        named = "+".join(self.blocks) or "no named block"
+        return f"{named} ({self.design_type}, {kind})"
 
 
 def classify(prompt: str, ports: tuple[interface.Port, ...] | None = None) -> Contract:
-    """Name the operation, from the prompt text and the port list alone."""
+    """Name what the problem builds and what it makes easy to get wrong."""
     text = prompt or ""
     lowered = text.lower()
     ports = ports if ports is not None else interface.parse(text)
@@ -206,16 +356,25 @@ def classify(prompt: str, ports: tuple[interface.Port, ...] | None = None) -> Co
 
     operation = next((name for name in PRIMARY_OPERATION_ORDER
                       if name in features), "general_logic")
+
+    # Every match contributes, not just the first: a problem that is both a mux
+    # and a flip-flop gets both notes.
+    blocks = tuple(name for name in FUNCTIONAL
+                   if re.search(FUNCTIONAL_PATTERNS[name], lowered))
+    pitfalls = tuple(name for name in PITFALL
+                     if _raises(name, lowered, reset_ports))
     return Contract(operation=operation, clock_ports=clock_ports,
                     reset_ports=reset_ports, next_state_only=next_state_only,
-                    features=tuple(dict.fromkeys(features)))
+                    features=tuple(dict.fromkeys(features)),
+                    blocks=blocks, pitfalls=pitfalls)
 
 
 def guidance(contract: Contract) -> tuple[str, ...]:
-    """The sentences this class of circuit needs to be written correctly.
+    """The sentences this problem needs, grouped by what they answer.
 
-    Nothing here is an expected value: every line says how a shape of circuit is
-    built, which is why the same six sentences serve any problem of that shape.
+    Nothing here is an expected value: every line describes how a block is
+    built or how a wording is misread, which is why the same lines serve any
+    problem of that kind.
     """
     lines: list[str] = []
 
@@ -237,29 +396,14 @@ def guidance(contract: Contract) -> tuple[str, ...]:
             f"Drive state from {clock} only; if {reset} is declared, give it priority "
             f"over normal updates and use the polarity the specification states."
         )
-        lines.append(
-            "Separate state storage from next-state and output logic, and give the "
-            "combinational half complete defaults so no path infers a latch."
-        )
 
     if contract.operation == "finite_state_machine" and contract.next_state_only:
         # 134/143/150: the state is an input port. A register here is the bug the
-        # problem is warning about, and the combinational paragraph above already
-        # said not to add one — so this line says what to compute instead.
+        # problem is warning about.
         lines.append(
             "The current state arrives on an input port, so compute the next-state "
             "and output signals directly from it; do not add state storage, and do "
             "not add a clock edge even if the interface declares a clock."
-        )
-    elif contract.operation in {"finite_state_machine", "protocol"}:
-        lines.append(
-            "Preserve the specified transition priority and reset behavior, and cover "
-            "every state the encoding allows even if the specification leaves it open."
-        )
-    elif contract.operation == "shift_datapath":
-        lines.append(
-            "Make load, hold, and each shift direction's priority explicit, and check "
-            "the fill bits at both ends; preserve signed arithmetic shift if asked."
         )
     elif contract.operation == "cellular_automaton":
         lines += [
@@ -268,21 +412,25 @@ def guidance(contract: Contract) -> tuple[str, ...]:
             "Honor only the update controls the specification declares; do not invent "
             "rollback, recovery, or extra enable signals.",
         ]
-    elif contract.operation == "counter":
-        lines.append(
-            "Make enable, reset, terminal count, and rollover priority explicit, and "
-            "size the state to hold every value the specification names."
-        )
-    elif contract.operation == "multiplexer":
-        lines.append(
-            "Implement one complete combinational selection with an explicit default "
-            "for selector values the specification does not cover."
-        )
     elif contract.operation == "storage_element":
         lines.append(
             "Preserve the level-sensitive hold behavior and the stated reset/enable "
             "priority; do not invent a clock edge."
         )
+
+    # --- one block per thing the problem names ------------------------------
+    if contract.blocks:
+        lines.append("The blocks this problem names:")
+        for name in contract.blocks:
+            label, what, how = FUNCTIONAL[name]
+            lines.append(f"  {label} — {what} {how}")
+
+    # --- one entry per wording trap -----------------------------------------
+    if contract.pitfalls:
+        lines.append("Wording in this problem that is easy to get wrong:")
+        for name in contract.pitfalls:
+            label, contrast, consequence = PITFALL[name]
+            lines.append(f"  {label} — {contrast} {consequence}")
 
     return tuple(dict.fromkeys(lines))
 
@@ -291,16 +439,17 @@ def augment(spec: str, prompt: str,
             ports: tuple[interface.Port, ...] | None = None) -> str:
     """``spec`` with this problem's design notes appended.
 
-    Returns ``spec`` unchanged when the class yields nothing: a problem that
-    cannot be classified gets no extra text rather than a generic paragraph,
-    because the measured cost of generic advice on this corpus is zero and the
-    cost of wrong advice is not.
+    Returns ``spec`` unchanged when nothing applies: a problem nobody can name
+    gets no extra text rather than a generic paragraph, because the measured
+    cost of generic advice on this corpus is zero and the cost of wrong advice
+    is not.
     """
     contract = classify(prompt, ports)
     lines = guidance(contract)
     if not lines:
         return spec
-    body = "\n".join(f"- {line}" for line in lines)
+    body = "\n".join(line if line.startswith("  ") else f"- {line}"
+                     for line in lines)
     return (spec.rstrip()
             + "\n\n[Design notes for this kind of circuit]\n"
             + body
