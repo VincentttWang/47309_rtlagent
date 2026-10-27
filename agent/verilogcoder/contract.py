@@ -169,103 +169,89 @@ GUIDED = {
 #
 # So every match contributes, and the two kinds carry different shapes:
 #
-#   FUNCTIONAL  what the block is and how it is normally written   ("build this")
-#   PITFALL     the mistake this wording invites, stated as a contrast
-#                                                                  ("do not do that")
+#   FUNCTIONAL  what the block is, as a definition      ("this is a mux")
+#   PITFALL     what is ambiguous about the wording      ("check which reset")
 #
-# Both tables are gated by what the run data shows: a keyword earns its note
-# only when it fires on at least four problems and at least 30% of those are
-# not L3. Concepts that are common but already solved (`load`/`enable`, 15
+# Both are statements of fact and nothing else. No advice, no imperative
+# ("cover every value", "use one always_ff"): the first version of this module
+# carried those, and they did damage. `mux256to1v` read "give the selection one
+# complete default" and answered `assign out = '0;` — a default value, on every
+# row, which is not a multiplexer at all. A definition cannot be misread that
+# way: knowing that a mux selects one of several inputs says nothing about
+# `'0` and does not compete with the problem's own instructions.
+#
+# Both tables are also gated by what the run data shows: a keyword earns its
+# note only when it fires on at least four problems and at least 30% of those
+# are not L3. Concepts that are common but already solved (`load`/`enable`, 15
 # problems and 20% failing) are deliberately absent — they would add a
 # paragraph to most problems and buy nothing.
 # ---------------------------------------------------------------------------
 
-# name -> (label, "what it is" line, "how to write it" line)
-FUNCTIONAL: dict[str, tuple[str, str, str]] = {
+# name -> (label, definition)
+FUNCTIONAL: dict[str, tuple[str, str]] = {
     "multiplexer": (
         "multiplexer",
-        "It selects one of several inputs according to a selector.",
-        "Cover every selector value the specification implies and give the "
-        "selection one complete default; a mux is combinational, so no clock.",
+        "A multiplexer selects one of several inputs and passes it to the output; "
+        "the selector says which one.",
     ),
     "sequential_register": (
         "flip-flop",
-        "It holds a value across clock edges; the value it shows is the one "
-        "stored on the previous edge.",
-        "Use one `always_ff` for the storage, assign the whole vector there, "
-        "and read the pre-edge value where the specification means the old one.",
+        "A flip-flop latches the input value at a clock edge and holds it until the "
+        "next one; the output is the value captured one edge earlier.",
     ),
     "counter": (
         "counter",
-        "It steps through values on each clock, wrapping or stopping at a bound.",
-        "Size the state to hold every value named, and make enable, reset, "
-        "terminal count and wrap-around priority explicit rather than implied.",
+        "A counter advances its value by one step on each clock, and either wraps "
+        "back to a bound or stops there.",
     ),
     "shift_datapath": (
         "shift register",
-        "It moves bits along the vector by one or more positions per clock.",
-        "Make load, hold and each shift direction's priority explicit, and check "
-        "the fill bits shifted in at both ends.",
+        "A shift register moves the stored bits along by one or more positions per "
+        "clock; bits shifted past the end are dropped and vacated positions are filled.",
     ),
     "arithmetic_datapath": (
         "adder / arithmetic",
-        "It combines values arithmetically rather than bit by bit.",
-        "Work out the result width the specification needs: an adder's carry "
-        "makes the result wider than its operands unless the problem says wrap.",
+        "An arithmetic block combines its operands by addition, subtraction or "
+        "multiplication, so the result can carry beyond the widest operand.",
     ),
     "encoding_decoding": (
         "encoder / decoder",
-        "It maps a code word to a one-hot or binary form, or the reverse.",
-        "Give every declared input code its own output assignment and a default "
-        "for the codes the specification does not list.",
+        "An encoder or decoder converts between a compact binary code and a form "
+        "where each code has its own line, or the reverse.",
     ),
     "finite_state_machine": (
         "state machine",
-        "It moves between named states on clock edges, with outputs decided by "
-        "the state (Moore) or by the state and inputs together (Mealy).",
-        "Separate state storage from next-state and output logic, and cover "
-        "every state the encoding allows even where the specification is silent.",
+        "A state machine holds one of several states and moves to another on a clock "
+        "edge depending on its inputs; the output is decided by the state alone "
+        "(Moore) or by the state together with the inputs (Mealy).",
     ),
 }
 
-# name -> (label, contrast line, consequence line)
-PITFALL: dict[str, tuple[str, str, str]] = {
+# name -> (label, what is ambiguous)
+PITFALL: dict[str, tuple[str, str]] = {
     "moore_mealy": (
         "Moore vs Mealy",
-        "A Moore output depends on the state alone and is stable for the whole "
-        "state; a Mealy output also depends on the current inputs and can change "
-        "without a clock edge.",
-        "Decide which one the specification asks for before writing the output "
-        "logic: putting an input term in a Moore output, or a state-only term in "
-        "a Mealy output, changes the timing even when the truth table agrees.",
+        "These are the two ways an output can depend on inputs: a Moore output "
+        "depends on the state alone and is stable for the whole state, while a Mealy "
+        "output depends on the state and the current inputs together and so can "
+        "change without a clock edge.",
     ),
     "reset_style": (
         "synchronous vs asynchronous reset",
-        "A synchronous reset is tested inside the clocked block and only takes "
-        "effect on an edge; an asynchronous reset is in the sensitivity list and "
-        "takes effect immediately.",
-        "This problem declares a reset but does not say which style it is: "
-        "follow whatever the specification does say and do not add a reset edge "
-        "to the sensitivity list on a guess. Putting the edge in for a "
-        "synchronous reset passes simulation against a testbench that samples at "
-        "the edge and then behaves differently in synthesis.",
+        "A reset can be synchronous, tested inside the clocked block and taking "
+        "effect on an edge, or asynchronous, in the sensitivity list and taking "
+        "effect immediately; this problem declares a reset without saying which.",
     ),
     "active_low": (
         "active-low control",
-        "A signal named `resetn`, `rstn` or described as active-low means 0 "
-        "asserts it and 1 releases it — the opposite of the plain `reset` most "
-        "problems use.",
-        "Test the level the specification states, not the level the name "
-        "suggests: writing `if (resetn)` for an active-low reset inverts the "
-        "whole reset behavior, and the error only shows on the cycles around a "
-        "reset event.",
+        "An active-low signal is asserted by 0 and released by 1, which is the "
+        "opposite of an ordinary active-high one; names such as `resetn` and `rstn` "
+        "are the usual sign of it.",
     ),
     "dont_care": (
         "don't-care entries",
-        "The specification explicitly permits any output for some inputs.",
-        "Use those entries to simplify, but do not let them leave a signal "
-        "undriven: an unassigned output becomes a latch in combinational logic "
-        "and `x` in simulation. Assign a concrete value to every path.",
+        "A don't-care entry marks an input combination whose output the "
+        "specification deliberately leaves free to be anything.",
     ),
 }
 
@@ -370,67 +356,64 @@ def classify(prompt: str, ports: tuple[interface.Port, ...] | None = None) -> Co
 
 
 def guidance(contract: Contract) -> tuple[str, ...]:
-    """The sentences this problem needs, grouped by what they answer.
+    """The facts worth stating about this problem, and nothing more.
 
-    Nothing here is an expected value: every line describes how a block is
-    built or how a wording is misread, which is why the same lines serve any
-    problem of that kind.
+    Every line is a definition or a distinction — what a thing is, or which of
+    two things the wording leaves open. There is no imperative here on purpose:
+    the specification already says what to build, and an extra instruction can
+    only compete with it or be mistaken for it.
     """
     lines: list[str] = []
 
     if contract.design_type == "combinational":
-        # The single most common failure in the run data: a problem whose whole
-        # interface is combinational, answered with a clocked module. 134 and
-        # 143 both did exactly this. A next-state-only problem lands here too,
-        # even when its interface carries a clock port.
-        lines += [
-            "Keep the implementation purely combinational; do not introduce a clock, "
-            "a reset, internal state, or latency the specification does not declare.",
-            "Use explicit default assignments inside combinational procedural logic "
-            "and give every output exactly one complete driver.",
-        ]
-    else:
-        clock = contract.clock_ports[0] if contract.clock_ports else "the clock"
-        reset = contract.reset_ports[0] if contract.reset_ports else "the reset"
+        # A combinational problem has no stored state: what it outputs follows
+        # from the inputs at the same moment. 134 and 143 both answered this
+        # shape with a clocked module.
         lines.append(
-            f"Drive state from {clock} only; if {reset} is declared, give it priority "
-            f"over normal updates and use the polarity the specification states."
+            "This is a combinational circuit: every output follows from the current "
+            "inputs at the same moment, with no clock and no stored state."
+        )
+    else:
+        clock = contract.clock_ports[0] if contract.clock_ports else "a clock"
+        reset = contract.reset_ports[0] if contract.reset_ports else None
+        where = f" (reset is {reset})" if reset else ""
+        lines.append(
+            f"This is a clocked circuit: its stored value changes on the {clock} "
+            f"edge{where}."
         )
 
     if contract.operation == "finite_state_machine" and contract.next_state_only:
-        # 134/143/150: the state is an input port. A register here is the bug the
-        # problem is warning about.
+        # 134/143/150: the state is an input port, not something this module holds.
         lines.append(
-            "The current state arrives on an input port, so compute the next-state "
-            "and output signals directly from it; do not add state storage, and do "
-            "not add a clock edge even if the interface declares a clock."
+            "The current state is an input to this module rather than something it "
+            "stores, so only the next-state and output values are its own logic."
         )
     elif contract.operation == "cellular_automaton":
-        lines += [
-            "Derive every cell from the current-state neighbourhood the specification "
-            "names, and verify the boundary mapping at both ends.",
-            "Honor only the update controls the specification declares; do not invent "
-            "rollback, recovery, or extra enable signals.",
-        ]
+        lines.append(
+            "This is a cellular automaton: each cell's next value comes from the "
+            "current values of the cells next to it, and cells at the two ends have "
+            "no neighbour on the outside."
+        )
     elif contract.operation == "storage_element":
         lines.append(
-            "Preserve the level-sensitive hold behavior and the stated reset/enable "
-            "priority; do not invent a clock edge."
+            "A latch is level-sensitive rather than edge-triggered: it passes its "
+            "input through while the control is at its active level and holds the "
+            "last value when the control goes away."
         )
 
-    # --- one block per thing the problem names ------------------------------
+    # --- one definition per thing the problem names -------------------------
     if contract.blocks:
         lines.append("The blocks this problem names:")
         for name in contract.blocks:
-            label, what, how = FUNCTIONAL[name]
-            lines.append(f"  {label} — {what} {how}")
+            label, definition = FUNCTIONAL[name]
+            lines.append(f"  {label} — {definition}")
 
-    # --- one entry per wording trap -----------------------------------------
+    # --- one entry per thing the wording leaves open ------------------------
     if contract.pitfalls:
-        lines.append("Wording in this problem that is easy to get wrong:")
+        lines.append("What this problem's wording leaves open:")
         for name in contract.pitfalls:
-            label, contrast, consequence = PITFALL[name]
-            lines.append(f"  {label} — {contrast} {consequence}")
+            label, what = PITFALL[name]
+            lines.append(f"  {label} — {what}")
 
     return tuple(dict.fromkeys(lines))
 

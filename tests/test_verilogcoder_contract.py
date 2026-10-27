@@ -99,26 +99,26 @@ def _shape(prompt):
     return contract.classify(prompt, interface.parse(prompt))
 
 
-def test_a_multiplexer_is_named_and_gets_a_selector_default():
+def test_a_multiplexer_is_described_as_selecting_one_input():
     shape = _shape(MUX)
     assert "multiplexer" in shape.blocks
     assert shape.design_type == "combinational"
     text = "\n".join(contract.guidance(shape))
-    assert "selector" in text and "default" in text
+    assert "selects one of several inputs" in text
 
 
-def test_a_combinational_problem_is_told_not_to_add_a_clock():
+def test_a_combinational_problem_is_stated_to_have_no_stored_state():
     shape = _shape(GATESV)
     assert shape.design_type == "combinational"
-    assert any("purely combinational" in line for line in contract.guidance(shape))
+    assert any("no clock and no stored state" in line
+               for line in contract.guidance(shape))
 
 
-def test_a_shift_register_is_told_about_load_hold_priority():
-    """115 gave up and delivered `assign q = '0;` — priority was the missing part."""
+def test_a_shift_register_is_described_as_moving_bits():
     shape = _shape(SHIFT18)
     assert "shift_datapath" in shape.blocks
     text = "\n".join(contract.guidance(shape))
-    assert "load, hold" in text and "priority" in text
+    assert "moves the stored bits along" in text
 
 
 def test_two_named_blocks_both_get_a_note():
@@ -141,6 +141,25 @@ def test_a_pitfall_is_reported_alongside_the_block():
     text = "\n".join(contract.guidance(shape))
     assert "Moore vs Mealy" in text
     assert "active-low" in text
+
+
+def test_no_note_gives_an_instruction():
+    """Every note states a fact; none of them tells the model what to write.
+
+    The first version carried lines like "cover every selector value and give
+    the selection one complete default". `mux256to1v` read that as an
+    instruction and answered `assign out = '0;`, a default value on every row.
+    A definition cannot be acted on that way, so this test pins the style:
+    no imperative verbs, no "use", "make", "give", "do not".
+    """
+    banned = ("use ", "make ", "give ", "do not ", "ensure ", "keep ",
+              "separate ", "cover every", "work out ", "size the", "check ")
+    for prompt in (MUX, MUXDFF, GATESV, SHIFT18, FSM_ONEHOT, DONT_CARE):
+        shape = _shape(prompt)
+        for line in contract.guidance(shape):
+            body = line.split("—", 1)[-1].lower()
+            for phrase in banned:
+                assert phrase not in body, (prompt[:20], phrase, line[:80])
 
 
 def test_a_stated_reset_style_gets_no_note():
@@ -176,7 +195,7 @@ def test_functional_and_pitfall_notes_are_separated():
     """Two different questions, two different headings."""
     lines = contract.guidance(_shape(FSM_ONEHOT))
     blocks_at = lines.index("The blocks this problem names:")
-    pitfalls_at = lines.index("Wording in this problem that is easy to get wrong:")
+    pitfalls_at = lines.index("What this problem's wording leaves open:")
     assert blocks_at < pitfalls_at
 
 
@@ -188,15 +207,15 @@ def test_next_state_only_outranks_the_clock_port():
     assert shape.next_state_only is True
     assert shape.design_type == "combinational"
     text = "\n".join(contract.guidance(shape))
-    assert "arrives on an input port" in text
-    assert "Drive state from" not in text
+    assert "current state is an input" in text
+    assert "clocked circuit" not in text
 
 
-def test_a_dont_care_problem_is_warned_about_the_latch():
+def test_a_dont_care_problem_is_described_as_free():
     shape = _shape(DONT_CARE)
     assert "dont_care" in shape.pitfalls
     text = "\n".join(contract.guidance(shape))
-    assert "latch" in text and "undriven" in text
+    assert "leaves free to be anything" in text
 
 
 def test_a_common_but_solved_concept_adds_nothing():
