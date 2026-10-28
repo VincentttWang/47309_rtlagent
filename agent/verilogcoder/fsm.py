@@ -737,19 +737,29 @@ _OUTPUT_ORDER = re.compile(r"\(([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)+)\)")
 
 def _arrow_output_columns(quote: str, outputs: list[interface.Port],
                           prompt: str = "") -> dict[str, dict[str, int]]:
-    """Read the ``S7 (0, 1) --0--> S0`` shape: the outputs in a tuple.
+    """Read the outputs printed next to each state in ``S (o) --0--> T`` rows.
 
-    The heading says what order that tuple is in — 143 prints "the outputs are
-    given as ``(out1, out2)``". That sentence is outside the quoted table, so
-    the order is looked for in the problem first and in the quote second.
-    Without it the tuple is unreadable, and the last 143 run handed ``out1`` and
-    ``out2`` back as lanes of the next-state code instead, which made both equal
-    ``next_state[0]`` and made the module and its own bench agree on it.
+    Two printings of the same idea are covered:
 
-    Only a run of bare output names counts as the order, so the value tuples
-    ``(0, 0)`` on the rows and conditions like ``(in=1)`` are skipped.
+    * a position tuple — 143 writes ``S7 (0, 1) --0--> S0`` and says the order
+      is ``(out1, out2)``. That sentence sits outside the quoted table, so the
+      order is looked for in the problem first and in the quote second.
+    * ``name=value`` — 150 writes ``Count (counting=1)`` and ``S ()`` for "no
+      output asserted", with the outputs named where they are defined.
+
+    Both were being handed back as lanes of the next-state code instead: 143's
+    ``out1``/``out2`` became ``next_state[0]`` twice over, and 150's ``done``,
+    ``counting`` and ``shift_ena`` became the lanes for Wait, Count and B3 —
+    each one the *next-state* equation rather than the output equation. The
+    module and its own bench then agreed on the wrong answer.
+
+    A row that names some outputs gives the unnamed ones 0, which is what the
+    problems say ("assume outputs are 0").
     """
     names = {port.name for port in outputs}
+    rows = [(match.group(1), match.group(2))
+            for match in _ARROW_ROW.finditer(quote or "")]
+
     order: list[str] = []
     for text in (prompt, quote):
         for match in _OUTPUT_ORDER.finditer(text or ""):
@@ -759,20 +769,33 @@ def _arrow_output_columns(quote: str, outputs: list[interface.Port],
                 break
         if order:
             break
-    if not order:
+
+    labelled: set[str] = set()
+    for _, inner in rows:
+        for part in inner.split(","):
+            head, _, tail = part.partition("=")
+            if head.strip() in names and tail.strip().isdigit():
+                labelled.add(head.strip())
+    if not order and not labelled:
         return {}
 
-    columns: dict[str, dict[str, int]] = {name: {} for name in order}
-    rows = 0
-    for match in _ARROW_ROW.finditer(quote or ""):
-        state = match.group(1)
-        values = [part.strip() for part in match.group(2).split(",")]
-        if len(values) != len(order) or not all(value.isdigit() for value in values):
+    columns: dict[str, dict[str, int]] = {}
+    for state, inner in rows:
+        cells = [part.strip() for part in inner.split(",")] if inner.strip() else []
+        if cells and all(cell.isdigit() for cell in cells):
+            if order and len(cells) == len(order):
+                for name, value in zip(order, cells):
+                    columns.setdefault(name, {})[state] = int(value)
             continue
-        rows += 1
-        for name, value in zip(order, values):
-            columns[name][state] = int(value)
-    return columns if rows else {}
+        got: dict[str, int] = {}
+        for cell in cells:
+            head, _, tail = cell.partition("=")
+            head, tail = head.strip(), tail.strip()
+            if head in names and tail.isdigit():
+                got[head] = int(tail)
+        for name in labelled:
+            columns.setdefault(name, {})[state] = got.get(name, 0)
+    return columns if columns else {}
 
 
 def _moore_by_code(machine: Fsm) -> dict[str, dict[int, int]]:

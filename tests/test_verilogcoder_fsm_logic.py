@@ -453,3 +453,65 @@ def test_a_tuple_output_is_read_instead_of_being_taken_as_a_lane():
     equations = fsm.logic_equations(machine, ports)
     assert equations["out1"] == "1'b0"
     assert equations["out2"] == "state[1]"
+
+
+# --- outputs printed as name=value, empty parentheses meaning zero ------------
+
+LABEL_PROMPT = """ - input  d
+ - input  state (3 bits)
+ - output next_state (3 bits)
+ - output flag
+
+The module should implement the following Moore state machine:
+
+state   (output)      --input--> next state
+-------------------------------------------
+  S     ()            --d=0--> S
+  S     ()            --d=1--> A
+  A     (flag=1)      --d=0--> A
+  A     (flag=1)      --d=1--> B
+  B     ()            --d=0--> B
+  B     ()            --d=1--> S
+
+Unless otherwise stated in the diagram, assume outputs are 0.
+"""
+
+LABEL_QUOTE = ("state   (output)      --input--> next state\n"
+               "-------------------------------------------\n"
+               "  S     ()            --d=0--> S\n"
+               "  S     ()            --d=1--> A\n"
+               "  A     (flag=1)      --d=0--> A\n"
+               "  A     (flag=1)      --d=1--> B\n"
+               "  B     ()            --d=0--> B\n"
+               "  B     ()            --d=1--> S")
+
+LABEL_PAYLOAD = {
+    "kind": "fsm", "quote": LABEL_QUOTE,
+    "states": ["S", "A", "B"], "reset_state": "S", "moore": True,
+    "inputs": ["d"],
+    "transitions": [
+        {"from": "S", "when": {"d": 0}, "to": "S"},
+        {"from": "S", "when": {"d": 1}, "to": "A"},
+        {"from": "A", "when": {"d": 0}, "to": "A"},
+        {"from": "A", "when": {"d": 1}, "to": "B"},
+        {"from": "B", "when": {"d": 0}, "to": "B"},
+        {"from": "B", "when": {"d": 1}, "to": "S"},
+    ],
+    "state_input": "state", "state_codes": {"S": 1, "A": 2, "B": 4},
+    "output_bits": {"next_state": [2, 1, 0], "flag": 1},
+}
+
+
+def test_a_name_value_output_is_not_taken_as_a_lane():
+    """150: `flag` was handed over as lane 1 of the next state, so the output
+    equation became the next-state equation for A instead of A's own output."""
+    ports = interface.parse(LABEL_PROMPT)
+    machine, problems = fsm.parse(dict(LABEL_PAYLOAD), ports, LABEL_PROMPT)
+
+    assert machine is not None, problems
+    assert "flag" not in machine.output_bits
+    assert machine.outputs["S"] == {"flag": 0}
+    assert machine.outputs["A"] == {"flag": 1}
+    assert machine.outputs["B"] == {"flag": 0}
+    equations = fsm.logic_equations(machine, ports)
+    assert equations["flag"] == "state[1]"
