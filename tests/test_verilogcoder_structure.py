@@ -152,37 +152,37 @@ The module implements a 4-bit shift register: load loads data, ena shifts it.
 """
 
 
-def test_an_expert_module_that_drops_an_input_is_refused(monkeypatch, tmp_path):
-    """085: the unit template never read ena, and its own bench shifted with it.
+def test_a_module_that_drops_an_input_is_reported(monkeypatch, tmp_path):
+    """085: a module that never reads ena is reported, not shipped silently.
 
-    The module is refused after synthesis and the prose path writes it instead,
-    so the bench that would have passed the wrong reading is never built.
+    Nothing is behind a model-written module to take over, so it is not refused —
+    042 and 058 wrote modules with unused inputs too — but the trace names the
+    port that has no job instead of letting it through unmentioned.
     """
     from verilogcoder import extract, loop, planner
     from verilogcoder import units as unit_model
     from verilogcoder.task import Budget, TaskState
 
-    good = ("module TopModule(input clk, input areset, input load, input ena,\n"
-            "                 input [3:0] data, output logic [3:0] q);\n"
-            "  always_ff @(posedge clk or posedge areset) begin\n"
-            "    if (areset) q <= 4'd0;\n"
-            "    else if (load) q <= data;\n"
-            "    else if (ena) q <= q[3:1];\n"
-            "  end\nendmodule\n")
-
     class StubUnit:
         def summary(self):
             return "stub unit"
 
+    calls = []
+
+    def write(client, text, *, top="TopModule", timeout=None):
+        calls.append(text)
+        return SHIFT4, 0.0
+
     monkeypatch.setattr(extract, "units", lambda *a, **k: (StubUnit(), "stub unit"))
-    monkeypatch.setattr(unit_model, "module", lambda *a, **k: SHIFT4)
+    monkeypatch.setattr(unit_model, "notes", lambda *a, **k: "This block is a shift register.")
     monkeypatch.setattr(unit_model, "bench", lambda *a, **k: "module tb; endmodule\n")
     monkeypatch.setattr(extract, "invariants", lambda *a, **k: (None, "unused here"))
-    monkeypatch.setattr(planner, "baseline_write", lambda *a, **k: (good, 0.0))
+    monkeypatch.setattr(planner, "baseline_write", write)
 
     task = TaskState(task_id="t", prompt=SHIFT4_TASK)
     result = loop.solve(task, object(), Budget(total_seconds=300), tmp_path, max_debug=0)
 
     stages = {stage.name: stage.ok for stage in task.attempts}
     assert stages.get("structure") is False
-    assert result.module == good
+    assert len(calls) == 1
+    assert result.module == SHIFT4

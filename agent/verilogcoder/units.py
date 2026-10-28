@@ -1,4 +1,4 @@
-"""E2, the unit expert: slots in, a circuit out, properties to check it.
+"""E2, the unit expert: one fill that names the unit, and a bench to check it.
 
 The problems this expert serves are the standard sequential units — flip-flops,
 counters, shift registers, edge detectors. They are 86 of the corpus and, measured
@@ -6,17 +6,27 @@ against the single-shot baseline, the pipeline is *behind* on them (W6: 33 of 41
 against the baseline's 37). The losses are not problems the model cannot solve:
 031/054/060/061/080 were right on the first version and the repair loop broke them.
 
-So this expert does not try to write a better circuit than the model. It removes
-the model from the part that does not need it:
+What is left here is the fill, not a code generator:
 
-    one call fills slots and port roles  ->  the template emits RTL and a bench
-                                        ->  properties run against the emitted RTL
+    one call fills port roles and numeric slots
+        -> notes() says, in sentences, which port is the clock and what the numbers are
+        -> bench() writes directed checks from the same slots
+        -> the module itself is written by baseline_write from those sentences
 
-A property comes from the template, not from the slots, so a slot filled wrong is
-caught by a check the fill could not have written. What it cannot catch is a
-problem read backwards — 022 drew a mux with its arms swapped and its own bench
-agreed — so every numeric slot must also appear as a literal in the problem, and
-a port the template cannot explain refuses the whole problem.
+The generator that used to emit the module is gone: 031 came out as ``logic q``
+beside ``output logic q`` plus ``assign q = q`` because the internal register and
+the output port shared a name, and the edge template had no "both edges" value
+for 045 to fill, so a wrong slot was the only thing it could fill. Both are
+generator bugs that its own bench could not see, since the bench came from the
+same slots. The fill is still worth its call — it decides which port is the
+clock and what the numbers are — and the bench is still an independent check of
+whatever module arrives, because it comes from the problem's properties rather
+than from the module's text.
+
+What the bench cannot catch is a problem read backwards (022 drew a mux with its
+arms swapped and the property agreed), so every numeric slot must also appear as
+a literal in the problem, and a port the fill cannot explain refuses the whole
+problem.
 """
 from __future__ import annotations
 
@@ -241,57 +251,6 @@ def _register_width(unit: Unit, ports) -> int:
     return 1
 
 
-def _header(unit: Unit, ports, top: str) -> list[str]:
-    """The port list, in the problem's own order and widths.
-
-    Inputs are declared as plain nets, outputs as ``logic``. A variable input
-    port takes its value through an implicit assignment, which propagates a
-    delta after the driver's blocking assignment — and the judge's testbenches
-    drive inputs with blocking assignments *at* the clock edge. Measured on 066
-    under the judge's own compile flow: ``input logic`` lost that race on every
-    racy edge and mismatched the reference 6 samples out of 266 (L1 instead of
-    L3) with logic that was otherwise identical. Plain nets see the new value in
-    the same active region, exactly like the corpus reference implementations.
-    Outputs stay ``logic`` so either a procedural block or a continuous assign
-    may drive them.
-    """
-    used = {name: role for role, name in unit.roles.items()}
-    parts = []
-    for port in ports:
-        role = used[port.name]
-        span = f"[{port.width - 1}:0] " if port.width > 1 else ""
-        parts.append(f"input {span}{port.name}" if port.direction == "input"
-                     else f"output logic {span}{port.name}")
-    return [f"module {top}(", "  " + ",\n  ".join(parts) + ");"]
-
-
-def _reset_block(unit: Unit, ports, indent: str) -> list[str]:
-    """The reset branch, or nothing when the unit has no reset port."""
-    reset = unit.roles.get("reset")
-    if not reset:
-        return []
-    value = unit.slot("reset_value")
-    if unit.slot("reset_kind") == "async":
-        return [f"{indent}if ({reset}) begin"]
-    return [f"{indent}if ({reset}) begin"]
-
-
-def _reset_condition(unit: Unit) -> str:
-    """``reset`` or ``~resetn``: the port clears when the condition holds."""
-    reset = unit.roles.get("reset")
-    if not reset:
-        return ""
-    return reset if unit.slot("reset_active") == "high" else f"~{reset}"
-
-
-def _sensitivity(unit: Unit, ports) -> str:
-    reset = unit.roles.get("reset")
-    if reset and unit.slot("reset_kind") == "async":
-        edge = "posedge" if unit.slot("reset_active") == "high" else "negedge"
-        return f"@(posedge {unit.roles['clock']} or {edge} {reset})"
-    return f"@(posedge {unit.roles['clock']})"
-
-
 _LABEL = {"dff": "a flip-flop", "counter": "a counter",
           "shift": "a shift register", "edge": "an edge detector"}
 
@@ -334,119 +293,6 @@ def notes(unit: Unit, ports) -> str:
     if unit.quote:
         lines.append(f'  The problem says: "{unit.quote}"')
     return "\n".join(lines)
-
-
-def module(unit: Unit, ports, top: str = "TopModule") -> str:
-    """The circuit. No model is involved past the slot fill."""
-    clock = unit.roles["clock"]
-    data = unit.roles.get("data")
-    width = _register_width(unit, ports)
-    reset = unit.roles.get("reset")
-    enable = unit.roles.get("enable")
-    load = unit.roles.get("load")
-    source = unit.roles.get("data_in")
-    reset_value = unit.slot("reset_value")
-    span = f"[{width - 1}:0] " if width > 1 else ""
-    zero = _lit(width, reset_value)
-    header = _header(unit, ports, top)
-
-    # ---- edge detector: a previous-value register and a held flag ----------
-    if unit.template == "edge":
-        lines = list(header)
-        lines.append(f"  logic {span}previous;")
-        lines.append(f"  logic {span}held;")
-        lines.append(f"  always_ff {_sensitivity(unit, ports)} begin")
-        # The shadow register tracks the input even while reset is high: 066's
-        # reference registers d_last unconditionally, so an edge that crosses
-        # the reset boundary still captures. Clearing it on reset would miss
-        # that edge (falling) or invent one that never happened (rising).
-        lines.append(f"    previous <= {source};")
-        if reset:
-            lines.append(f"    if ({_reset_condition(unit)}) begin")
-            lines.append(f"      held <= {_lit(width, reset_value)};")
-            lines.append("    end else begin")
-            body = "      "
-        else:
-            body = "    "
-        trigger = (f"{source} & ~previous" if unit.slot("polarity") == "pos"
-                   else f"~{source} & previous")
-        lines.append(f"{body}held <= held | ({trigger});" if unit.slot("mode") == "capture"
-                     else f"{body}held <= ({trigger});")
-        if reset:
-            lines.append("    end")
-        lines.append("  end")
-        if data:
-            lines.append(f"  assign {data} = held;")
-        return "\n".join(lines + ["endmodule"]) + "\n"
-
-    # ---- shift register of more than one stage: its own register ----------
-    stages = unit.slot("stages") if unit.template == "shift" else 1
-    if stages > 1:
-        lines = list(header)
-        lines.append(f"  logic [{stages * width - 1}:0] pipe;")
-        lines.append(f"  always_ff {_sensitivity(unit, ports)} begin")
-        pad = "    "
-        if reset:
-            lines.append(f"    if ({_reset_condition(unit)}) "
-                         f"pipe <= {stages * width}'d{reset_value};")
-            pad = "    else "
-        if load:
-            lines.append(f"{pad}if ({load}) pipe <= {{{source}, "
-                         f"pipe[{stages * width - 1}:{width}]}};")
-            pad = "    else "
-        lines.append(f"{pad}pipe <= {{pipe[{stages * width - width - 1}:0], {source}}};")
-        lines.append("  end")
-        if data:
-            lines.append(f"  assign {data} = pipe[{stages * width - 1}:"
-                         f"{stages * width - width}];")
-        return "\n".join(lines + ["endmodule"]) + "\n"
-
-    # ---- one register, optionally reset / loaded / enabled ----------------
-    # No ``initial`` anywhere: Vivado refuses a variable driven by both an
-    # initial block and an always_ff (VRFC 10-3818), and the official judge
-    # elaborates with xelab. The bench establishes state with a reset or a load
-    # before it checks anything.
-    lines = list(header)
-    lines.append(f"  logic {span}q;")
-    lines.append(f"  always_ff {_sensitivity(unit, ports)} begin")
-    pad = "    "
-    if reset:
-        lines.append(f"    if ({_reset_condition(unit)}) q <= {zero};")
-        pad = "    else "
-    if unit.template in {"dff", "shift"}:
-        # Priority: reset, then load, then enable. Without an enable the
-        # register takes the input every cycle, which is the plain D flip-flop.
-        if load:
-            lines.append(f"{pad}if ({load}) q <= {source};")
-            pad = "    else "
-        if enable:
-            lines.append(f"{pad}if ({enable}) q <= {source};")
-        else:
-            lines.append(f"{pad}q <= {source};")
-    elif unit.template == "counter":
-        if load:
-            lines.append(f"{pad}if ({load}) q <= {source};")
-            pad = "    else "
-        if enable:
-            lines.append(f"{pad}if ({enable}) begin")
-            pad = "      "
-        up = unit.slot("direction") == "up"
-        wrap = unit.slot("at_end") == "wrap"
-        end_value = unit.slot("max") if up else unit.slot("min")
-        step = (f"(q == {end_value}) ? {unit.slot('wrap_to')} : "
-                f"q {'+' if up else '-'} 1'b1") if wrap else \
-               (f"(q == {end_value}) ? q : q {'+' if up else '-'} 1'b1")
-        lines.append(f"{pad}q <= {step};")
-        if enable:
-            lines.append("      end")
-    lines.append("  end")
-    if data:
-        lines.append(f"  assign {data} = q;")
-    flag = unit.roles.get("flag")
-    if flag and unit.template == "counter":
-        terminal = unit.slot("min") if unit.slot("direction") == "down" else unit.slot("max")
-        lines.append(f"  assign {flag} = (q == {terminal});")
-    return "\n".join(lines + ["endmodule"]) + "\n"
 
 
 # -------------------------------------------------------------- the bench ----
