@@ -397,3 +397,59 @@ def test_too_wide_to_minimise_gives_up_instead_of_merging():
     started = time.monotonic()
     assert fsm._minimise(ones, dont_cares, names) == ""
     assert time.monotonic() - started < 5.0
+
+
+# --- outputs printed as a tuple after the state -------------------------------
+#
+# 143 prints ``S7 (0, 1) --0--> S0`` and says the tuple is "(out1, out2)". The
+# model handed both outputs back as lanes of the next-state code instead, which
+# made out1 and out2 both equal next_state[0]; the module and its bench agreed
+# with each other and both disagreed with the diagram. The tuple is printed, so
+# the script reads it and the table column wins over the lane.
+
+ARROW_PROMPT = """ - input  in
+ - input  state (2 bits)
+ - output next_state (2 bits)
+ - output out1
+ - output out2
+
+Given the follow state machine with 1 input and 2 outputs (the outputs
+are given as "(out1, out2)"):
+
+  S0 (0, 0) --0--> S0
+  S0 (0, 0) --1--> S1
+  S1 (0, 1) --0--> S0
+  S1 (0, 1) --1--> S1
+
+The outputs are zero unless otherwise specified.
+"""
+
+ARROW_QUOTE = ("  S0 (0, 0) --0--> S0\n  S0 (0, 0) --1--> S1\n"
+               "  S1 (0, 1) --0--> S0\n  S1 (0, 1) --1--> S1")
+
+ARROW_PAYLOAD = {
+    "kind": "fsm", "quote": ARROW_QUOTE,
+    "states": ["S0", "S1"], "reset_state": "S0", "moore": True,
+    "inputs": ["in"],
+    "transitions": [
+        {"from": "S0", "when": {"in": 0}, "to": "S0"},
+        {"from": "S0", "when": {"in": 1}, "to": "S1"},
+        {"from": "S1", "when": {"in": 0}, "to": "S0"},
+        {"from": "S1", "when": {"in": 1}, "to": "S1"},
+    ],
+    "state_input": "state", "state_codes": {"S0": 1, "S1": 2},
+    "output_bits": {"next_state": [1, 0], "out1": 0, "out2": 0},
+}
+
+
+def test_a_tuple_output_is_read_instead_of_being_taken_as_a_lane():
+    ports = interface.parse(ARROW_PROMPT)
+    machine, problems = fsm.parse(dict(ARROW_PAYLOAD), ports, ARROW_PROMPT)
+
+    assert machine is not None, problems
+    assert "out1" not in machine.output_bits and "out2" not in machine.output_bits
+    assert machine.outputs["S0"] == {"out1": 0, "out2": 0}
+    assert machine.outputs["S1"] == {"out1": 0, "out2": 1}
+    equations = fsm.logic_equations(machine, ports)
+    assert equations["out1"] == "1'b0"
+    assert equations["out2"] == "state[1]"

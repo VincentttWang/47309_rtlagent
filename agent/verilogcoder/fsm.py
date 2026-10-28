@@ -400,13 +400,18 @@ def parse(payload: dict, ports: tuple[interface.Port, ...],
         printed = _printed_output_columns(
             payload.get("quote") or "",
             [port for port in ports if port.direction == "output"])
-        for name, column in printed.items():
-            if name not in bits:
-                continue
-            for state, value in column.items():
-                row = table.setdefault(state, {})
-                if isinstance(row, dict):
-                    row.setdefault(name, value)
+        arrowed = _arrow_output_columns(
+            payload.get("quote") or "",
+            [port for port in ports if port.direction == "output"],
+            prompt)
+        for source in (printed, arrowed):
+            for name, column in source.items():
+                if name not in bits:
+                    continue
+                for state, value in column.items():
+                    row = table.setdefault(state, {})
+                    if isinstance(row, dict):
+                        row.setdefault(name, value)
         if bits and transitions:
             for name in list(bits):
                 column: dict[str, int] = {}
@@ -724,6 +729,50 @@ def _printed_output_columns(quote: str,
         if values:
             columns[target] = values
     return columns
+
+
+_ARROW_ROW = re.compile(r"^\s*(\w+)\s*\(([^)]*)\)\s*--[^>]*-->\s*(\w+)", re.M)
+_OUTPUT_ORDER = re.compile(r"\(([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)+)\)")
+
+
+def _arrow_output_columns(quote: str, outputs: list[interface.Port],
+                          prompt: str = "") -> dict[str, dict[str, int]]:
+    """Read the ``S7 (0, 1) --0--> S0`` shape: the outputs in a tuple.
+
+    The heading says what order that tuple is in — 143 prints "the outputs are
+    given as ``(out1, out2)``". That sentence is outside the quoted table, so
+    the order is looked for in the problem first and in the quote second.
+    Without it the tuple is unreadable, and the last 143 run handed ``out1`` and
+    ``out2`` back as lanes of the next-state code instead, which made both equal
+    ``next_state[0]`` and made the module and its own bench agree on it.
+
+    Only a run of bare output names counts as the order, so the value tuples
+    ``(0, 0)`` on the rows and conditions like ``(in=1)`` are skipped.
+    """
+    names = {port.name for port in outputs}
+    order: list[str] = []
+    for text in (prompt, quote):
+        for match in _OUTPUT_ORDER.finditer(text or ""):
+            items = [item.strip() for item in match.group(1).split(",")]
+            if all(item in names for item in items):
+                order = items
+                break
+        if order:
+            break
+    if not order:
+        return {}
+
+    columns: dict[str, dict[str, int]] = {name: {} for name in order}
+    rows = 0
+    for match in _ARROW_ROW.finditer(quote or ""):
+        state = match.group(1)
+        values = [part.strip() for part in match.group(2).split(",")]
+        if len(values) != len(order) or not all(value.isdigit() for value in values):
+            continue
+        rows += 1
+        for name, value in zip(order, values):
+            columns[name][state] = int(value)
+    return columns if rows else {}
 
 
 def _moore_by_code(machine: Fsm) -> dict[str, dict[int, int]]:
