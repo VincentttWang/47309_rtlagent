@@ -606,7 +606,8 @@ def _var_names(machine: Fsm, width: int, widths: list[int]) -> list[str]:
 # round finished in 180 seconds. Beyond this many items, grow each row instead:
 # that path never enumerates the don't-cares.
 POOL_LIMIT = 64
-EXPAND_LIMIT = 20          # 2^20 whole-space enumeration is the most this may cost
+EXPAND_LIMIT = 20          # 2^20 whole-space enumeration is the most this may cost;
+                           # wider than this and _minimise gives up instead of merging
 
 
 def _minimise(ones: set[int], dont_cares: set[int], names: list[str]) -> str:
@@ -614,7 +615,13 @@ def _minimise(ones: set[int], dont_cares: set[int], names: list[str]) -> str:
     size = len(names)
     if not ones:
         return "1'b0"
-    if len(ones | dont_cares) > POOL_LIMIT and size <= EXPAND_LIMIT:
+    if len(ones | dont_cares) > POOL_LIMIT:
+        # Merging is quadratic in the pool, so past this many items it does not
+        # finish. Growing needs the complement, which is 2**size — past that
+        # width there is nothing cheap left, and the caller falls back to the
+        # model rather than spend the deadline here.
+        if size > EXPAND_LIMIT:
+            return ""
         zeros = set(range(1 << size)) - ones - dont_cares
         primes = boolmin.prime_implicants_expand(ones, zeros, size)
     else:

@@ -1,6 +1,8 @@
 """Next-state logic shape: computed equations, model wraps them, bench drives it."""
 from __future__ import annotations
 
+import time
+
 from verilogcoder import fsm, interface
 
 PORTS = (interface.Port("input", "y", 3), interface.Port("input", "w", 1),
@@ -381,3 +383,17 @@ def test_the_empty_state_code_is_not_a_dont_care():
     assert len(rows) == 20
     assert 0 not in dont_cares and 1 not in dont_cares     # state = 0, both inputs
     assert 20 in dont_cares and 2047 in dont_cares         # unnamed codes stay free
+
+
+def test_too_wide_to_minimise_gives_up_instead_of_merging():
+    """Past EXPAND_LIMIT there is no cheap path left, so the caller gets "" and
+    falls back to the model. Before this guard the wide pool went to the merge
+    anyway and ate the whole deadline (143/150 were 900 s of nothing)."""
+    size = 22
+    names = [f"b{i}" for i in range(size)]
+    ones = {0, 1, 2}
+    dont_cares = set(range(3, 1 << size))
+
+    started = time.monotonic()
+    assert fsm._minimise(ones, dont_cares, names) == ""
+    assert time.monotonic() - started < 5.0
