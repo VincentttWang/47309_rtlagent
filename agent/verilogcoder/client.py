@@ -9,6 +9,30 @@ from fpga_agent.llm import GenerationTimeoutError, OpenAICompatibleClient
 
 from verilogcoder.task import Budget
 
+# Two knobs that only exist because decode speed is a property of the backend.
+# The 300 s cap and the 16384-token output budget were both sized for vLLM on a
+# 20B model (~100 tok/s): the largest call then finished in under two minutes.
+# On the 27B GGUF backend measured on this box, decode is 25 tok/s, so a full
+# 16384-token answer needs 655 s — the client gave up at 300 s with zero tokens
+# returned, and every stage recorded "no JSON" while the server was healthy.
+# Neither knob is a logic change, so both default to the old behaviour.
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+
+
+TIMEOUT_CAP = _env_float("VC_LLM_TIMEOUT_CAP", 300.0)
+MAX_OUTPUT = _env_int("VC_LLM_MAX_OUTPUT", 0)      # 0 = leave the caller's value
+
 
 @dataclass
 class Answer:
@@ -35,7 +59,7 @@ class Client:
         self.inner = OpenAICompatibleClient(
             base_url=base_url or os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8000/v1"),
             api_key=api_key or os.environ.get("LOCAL_LLM_API_KEY"),
-            timeout_seconds=max(30.0, min(300.0, budget.remaining())),
+            timeout_seconds=max(30.0, min(TIMEOUT_CAP, budget.remaining())),
         )
 
     def ask(self, prompt: str, *, max_tokens: int = 2048,
@@ -45,6 +69,8 @@ class Client:
         if remaining <= 10:
             return self._record(label, prompt, Answer(error="deadline exhausted before the call"))
         seconds = min(remaining, timeout or remaining)
+        if MAX_OUTPUT:
+            max_tokens = min(max_tokens, MAX_OUTPUT)
         try:
             response = self.inner.generate(
                 model=self.model,
