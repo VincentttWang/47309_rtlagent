@@ -79,7 +79,78 @@ def _combine(first: tuple, second: tuple) -> tuple | None:
 def prime_implicants(ones: set[int], dont_cares: set[int], n_vars: int) -> list[tuple]:
     """求全部素蕴涵项。"""
 
-    current = [bits_of(index, n_vars) for index in sorted(ones | dont_cares)]
+    return _primes([bits_of(index, n_vars) for index in sorted(ones | dont_cares)],
+                   ones, n_vars)
+
+
+def prime_implicants_expand(ones: set[int], zeros: set[int],
+                            n_vars: int) -> list[tuple]:
+    """Primes for a sparse function: grow each minterm until a zero blocks it.
+
+    ``prime_implicants`` needs every minterm of ``ones | dont_cares`` to be in the
+    pool, because merging removes one literal at a time and each intermediate form
+    has to exist. A wide state vector makes that pool enormous — 143 has 20 named
+    rows and 2028 unnamed codes — and feeding the unnamed codes in as large cubes
+    instead does not work either: the intermediates disappear and merging stalls
+    without removing a single literal.
+
+    Growing from ``ones`` only needs the boundary, never the pool. A literal may
+    be dropped while the cube that results still misses every zero, so the cost is
+    ``len(ones) × n_vars × len(zero cubes)`` instead of quadratic in the pool. The
+    don't-cares need not be enumerated at all: a code that is neither one nor zero
+    is free by construction, which is what a don't-care means.
+
+    Literals are dropped from the least significant upward. The other order widens
+    the cube across the high bits first, after which the low bits can no longer be
+    dropped: 143's ``out1`` came out as eight negated state bits with the high
+    order, and as ``state[8] | state[9]`` with this one.
+    """
+
+    blocked = cubes(zeros, n_vars)
+    primes: list[tuple] = []
+    for index in sorted(ones):
+        cube = list(bits_of(index, n_vars))
+        for bit in range(n_vars - 1, -1, -1):
+            if cube[bit] is None:
+                continue
+            trial = list(cube)
+            trial[bit] = None
+            if any(_meets(trial, other) for other in blocked):
+                continue
+            cube = trial
+        primes.append(tuple(cube))
+    return primes
+
+
+def _meets(first, second) -> bool:
+    """Whether two cubes share at least one minterm."""
+
+    for a, b in zip(first, second):
+        if a is not None and b is not None and a != b:
+            return False
+    return True
+
+
+def cubes(indices: set[int], n_vars: int) -> list[tuple]:
+    """Cover ``indices`` with disjoint cubes, in the same tuple form.
+
+    Used to keep the zero set small enough to test a growing cube against: 143's
+    zero rows are a handful, but a 13-variable table can have thousands.
+
+    A cube is an implicant whose ``None`` entries do not matter, so this is the
+    object ``prime_implicants`` merges; the result is a cover, not a set of primes.
+    """
+
+    result: list[tuple] = []
+    for low, high in _runs(sorted(indices)):
+        result.extend(_dyadic(low, high, n_vars))
+    return result
+
+
+def _primes(start: list[tuple], ones: set[int], n_vars: int) -> list[tuple]:
+    """Merge down from an arbitrary set of implicants; keep what covers ``ones``."""
+
+    current = sorted(set(start), key=sort_key)
     primes: set[tuple] = set()
 
     while current:
@@ -98,6 +169,44 @@ def prime_implicants(ones: set[int], dont_cares: set[int], n_vars: int) -> list[
 
     # 只保留至少覆盖一个"必须覆盖"最小项的素蕴涵项
     return [p for p in sorted(primes, key=sort_key) if any(covers(p, m, n_vars) for m in ones)]
+
+
+def _runs(values: list[int]) -> list[tuple[int, int]]:
+    """``[1,2,3,7,9]`` -> ``[(1,3), (7,7), (9,9)]``."""
+
+    if not values:
+        return []
+    runs: list[tuple[int, int]] = []
+    low = previous = values[0]
+    for value in values[1:]:
+        if value != previous + 1:
+            runs.append((low, previous))
+            low = value
+        previous = value
+    runs.append((low, previous))
+    return runs
+
+
+def _dyadic(low: int, high: int, n_vars: int) -> list[tuple]:
+    """Split ``[low, high]`` into aligned power-of-two blocks, largest first."""
+
+    out: list[tuple] = []
+    while low <= high:
+        free = 0
+        while (free < n_vars and low % (1 << (free + 1)) == 0
+               and low + (1 << (free + 1)) - 1 <= high):
+            free += 1
+        out.append(_cube(low, free, n_vars))
+        low += 1 << free
+    return out
+
+
+def _cube(low: int, free: int, n_vars: int) -> tuple:
+    """The block that holds ``low`` and every value differing from it in the
+    low ``free`` bits."""
+
+    return tuple(None if n_vars - 1 - bit < free else (low >> (n_vars - 1 - bit)) & 1
+                 for bit in range(n_vars))
 
 
 def minimum_cover(primes: list[tuple], ones: set[int], n_vars: int) -> list[tuple]:

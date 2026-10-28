@@ -576,8 +576,18 @@ def _logic_rows(machine: Fsm, ports: tuple[interface.Port, ...]):
             rows[(code << input_bits) | index] = machine.state_codes[
                 machine.transitions[(state, values)]]
     occupied = {machine.state_codes[state] for state in machine.states}
+    # Every code the table never mentions is a don't-care, except the empty one.
+    # `state` is an input port here, so a code outside the table can still arrive —
+    # 143 says so ("the input state[9:0] can be a combinational of multiple states")
+    # and its own reference answers them by OR-ing the bits that are set: a code
+    # holding S2 and S4 behaves like both. That rule leaves the all-zero code
+    # answering 0, "the outputs are zero unless otherwise specified", and it is
+    # the one non-empty case that has to be pinned: with it free, the minimiser
+    # answers `~state[6] & ~state[5] & ~in` for 143's next_state[0], which is 1 on
+    # the empty state where the reference says 0. Pinning it costs nothing and
+    # forces every term to name a set bit, which is the shape the reference has.
     dont_cares = {((code << input_bits) | low)
-                  for code in range(1 << width) if code not in occupied
+                  for code in range(1 << width) if code not in occupied and code
                   for low in range(1 << input_bits)}
     return rows, dont_cares, width, widths
 
@@ -590,12 +600,25 @@ def _var_names(machine: Fsm, width: int, widths: list[int]) -> list[str]:
     return names
 
 
+# The merge starts from every item in ``ones | dont_cares`` and compares them in
+# pairs, so its cost is quadratic in that count — paid once per output bit. 143
+# puts 2048 items in there (20 named rows plus 2028 unnamed state codes) and no
+# round finished in 180 seconds. Beyond this many items, grow each row instead:
+# that path never enumerates the don't-cares.
+POOL_LIMIT = 64
+EXPAND_LIMIT = 20          # 2^20 whole-space enumeration is the most this may cost
+
+
 def _minimise(ones: set[int], dont_cares: set[int], names: list[str]) -> str:
     """Smallest SOP that covers ``ones`` and touches nothing outside them."""
     size = len(names)
     if not ones:
         return "1'b0"
-    primes = boolmin.prime_implicants(ones, dont_cares, size)
+    if len(ones | dont_cares) > POOL_LIMIT and size <= EXPAND_LIMIT:
+        zeros = set(range(1 << size)) - ones - dont_cares
+        primes = boolmin.prime_implicants_expand(ones, zeros, size)
+    else:
+        primes = boolmin.prime_implicants(ones, dont_cares, size)
     cover = boolmin.minimum_cover(primes, ones, size)
     covered = {index for index in range(1 << size)
                if any(boolmin.covers(item, index, size) for item in cover)}

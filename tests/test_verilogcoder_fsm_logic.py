@@ -324,3 +324,60 @@ def test_the_output_column_is_read_from_the_table_when_the_model_omits_it():
     assert machine.outputs["D"]["out"] == 1 and machine.outputs["C"]["out"] == 0
     bench = fsm.bench(machine, ports)
     assert (bench.count("if (out !== 1'd0)"), bench.count("if (out !== 1'd1)")) == (6, 2)
+
+
+# --- a state vector wide enough that the pool cannot be enumerated ------------
+#
+# 143 names 10 of its 1024 codes. With every unnamed code taken as a don't-care
+# the merge pool is 2048 items, and pairing them never finished a round in 180 s,
+# so the problem could not be answered at all. Growing from the named rows instead
+# never enumerates the unnamed ones.
+
+WIDE10_PORTS = (interface.Port("input", "state", 10), interface.Port("input", "in", 1),
+                interface.Port("output", "next_state", 10),
+                interface.Port("output", "out1", 1), interface.Port("output", "out2", 1))
+
+MOORE10 = {"S7": (0, 1), "S8": (1, 0), "S9": (1, 1)}
+
+
+def wide10_machine():
+    """143 as printed: ten one-hot codes, one input, two outputs, and a note that
+    the state may hold several bits at once."""
+    codes = {f"S{i}": 1 << i for i in range(10)}
+    when_one = {0: 2, 1: 4, 2: 8, 3: 16, 4: 32, 5: 64, 6: 128, 7: 128, 8: 2, 9: 2}
+    when_zero = {0: 1, 1: 1, 2: 1, 3: 1, 4: 1, 5: 256, 6: 512, 7: 1, 8: 1, 9: 1}
+    by_code = {code: name for name, code in codes.items()}
+    transitions = {(f"S{i}", (value,)): by_code[(when_one if value else when_zero)[i]]
+                   for i in range(10) for value in (0, 1)}
+    outputs = {name: {"out1": MOORE10.get(name, (0, 0))[0],
+                      "out2": MOORE10.get(name, (0, 0))[1]} for name in codes}
+    return fsm.Fsm(states=tuple(codes), reset_state="S0", reset_style="",
+                   reset_level="", inputs=("in",), transitions=transitions,
+                   outputs=outputs, state_input="state", state_codes=codes,
+                   output_bits={"next_state": tuple(range(9, -1, -1))})
+
+
+def test_a_wide_state_vector_still_produces_the_reference_shape():
+    """The reference is `out1 = state[8] | state[9]`, and each next-state lane is
+    one term per source state. Those are the shapes that come out of growing."""
+    machine = wide10_machine()
+    equations = fsm.logic_equations(machine, WIDE10_PORTS)
+
+    assert equations["out1"] == "state[8] | state[9]"
+    assert equations["out2"] == "state[7] | state[9]"
+    lanes = equations["next_state"].strip("{}").split(", ")
+    assert len(lanes) == 10
+    assert lanes[0] == "state[6] & ~in"                  # next_state[9]
+    assert "state[0] & in" in lanes[8] and "state[8] & in" in lanes[8]
+    assert lanes[9] == ("state[0] & ~in | state[1] & ~in | state[2] & ~in | "
+                        "state[3] & ~in | state[4] & ~in | state[7] & ~in | "
+                        "state[8] & ~in | state[9] & ~in")
+
+
+def test_the_empty_state_code_is_not_a_dont_care():
+    """The all-zero code answers 0 in the reference; leaving it free let the
+    minimiser answer `~state[6] & ~state[5] & ~in`, which is 1 there."""
+    rows, dont_cares, width, widths = fsm._logic_rows(wide10_machine(), WIDE10_PORTS)
+    assert len(rows) == 20
+    assert 0 not in dont_cares and 1 not in dont_cares     # state = 0, both inputs
+    assert 20 in dont_cares and 2047 in dont_cares         # unnamed codes stay free
