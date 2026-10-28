@@ -402,11 +402,15 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
             else:
                 logic_bench = ""
 
-    # A clocked problem that prints no table: say which standard unit it is,
-    # fill its slots, and let the template emit the circuit and its checks. The
-    # model never writes RTL here, so a slot filled wrong is what fails — and a
-    # slot filled wrong is caught by a property the fill could not have written.
+    # A clocked problem that prints no table: say which standard unit it is and
+    # fill its slots. The fill no longer emits the module. It did, and that is
+    # what broke: 031 came out as ``logic q`` beside ``output logic q`` plus
+    # ``assign q = q``, and the edge template has no "both edges" value for 045
+    # to fill. What the fill is good at is naming the ports and the numbers, so
+    # it produces sentences and the module is written from them. Its property
+    # bench still comes from the slots, which is a check prose alone cannot give.
     unit_bench = ""
+    unit_notes = ""
     if (not module and not logic_bench and ports and env_flag("VC_UNITS", True)
             and _unit_hint(task.prompt, ports)):
         started = time.monotonic()
@@ -414,14 +418,10 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
                                         timeout=budget.slice(0.25, 120.0))
         task.record("unit_spec", time.monotonic() - started, bool(spec_unit), note)
         if spec_unit:
-            built = unit_model.module(spec_unit, ports, top)
             bench = unit_model.bench(spec_unit, ports, top)
-            task.record("unit_synth", 0.0, bool(built and bench),
-                        spec_unit.summary())
-            if built and bench:
-                module, unit_bench = built, bench
-            else:
-                unit_bench = ""
+            unit_bench = bench
+            unit_notes = unit_model.notes(spec_unit, ports) if bench else ""
+            task.record("unit_notes", 0.0, bool(unit_notes), spec_unit.summary())
 
     # An expert's module and its bench come from one reading of the problem, so
     # the bench cannot see a port the reading dropped: 085's unit template filled
@@ -465,7 +465,12 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
             # internal register, 115 gave up and delivered `assign q = '0;`.
             # Only the prose goes in: the problem's own words stay untouched.
             written = contract.augment(spec, task.prompt, ports) \
-                if env_flag("VC_CONTRACT_NOTES") else spec
+                if env_flag("VC_CONTRACT_NOTES") and not unit_notes else spec
+            if unit_notes:
+                # A filled unit already says which port is the clock and what
+                # the numbers are; the generic shape note would repeat it.
+                written = (written.rstrip()
+                           + "\n\n[What this problem's unit is]\n" + unit_notes + "\n")
             started = time.monotonic()
             shape = contract.classify(task.prompt, ports)
             task.record("contract", 0.0, shape.operation in contract.GUIDED,

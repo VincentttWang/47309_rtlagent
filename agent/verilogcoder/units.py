@@ -292,6 +292,50 @@ def _sensitivity(unit: Unit, ports) -> str:
     return f"@(posedge {unit.roles['clock']})"
 
 
+_LABEL = {"dff": "a flip-flop", "counter": "a counter",
+          "shift": "a shift register", "edge": "an edge detector"}
+
+_ROLE_WORDS = {
+    "clock": "clock",
+    "reset": "reset",
+    "enable": "enable",
+    "load": "load",
+    "data_in": "input the value comes from",
+    "data": "value the block holds",
+    "flag": "flag, high at the end of the range",
+}
+
+
+def notes(unit: Unit, ports) -> str:
+    """What the fill learned, said in words instead of emitted as Verilog.
+
+    The template used to write the module itself. That is what broke: 031 came
+    out as ``logic q`` beside ``output logic q`` plus ``assign q = q``, and the
+    edge template has no "both" polarity, so 045 had to fill a wrong one. The
+    fill is still worth the call — it is the only place that decides which port
+    is the clock and what the numbers are — so it stays, and the module is
+    written from these sentences like any other prose problem.
+    """
+    lines = [f"This block is {_LABEL[unit.template]}."]
+    for role in ("clock", "reset", "enable", "load", "data_in", "data", "flag"):
+        name = unit.roles.get(role)
+        if not name:
+            continue
+        port = unit.port(role, ports)
+        span = f" ({port.width} bits)" if port and port.width > 1 else ""
+        lines.append(f"  {name} is the {_ROLE_WORDS[role]}{span}.")
+    for slot in SLOTS[unit.template]:
+        value = unit.slot(slot.name)
+        if value is None:
+            continue
+        if slot.kind == "enum" and value == slot.default:
+            continue          # a default the problem never contradicted is noise
+        lines.append(f"  {slot.name}: {value}")
+    if unit.quote:
+        lines.append(f'  The problem says: "{unit.quote}"')
+    return "\n".join(lines)
+
+
 def module(unit: Unit, ports, top: str = "TopModule") -> str:
     """The circuit. No model is involved past the slot fill."""
     clock = unit.roles["clock"]

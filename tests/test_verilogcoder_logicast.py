@@ -323,3 +323,77 @@ def test_a_gate_is_rendered_with_verilog_operators_not_their_prose_names():
         chain = logicast._render_node(spec, "n1", XOR_PORTS)
         assert chain == expected, (op, chain)
         assert " xor " not in chain and " xno " not in chain and " and " not in chain
+
+
+# --- bit assembly: the two shapes whose width grows ----------------------
+VEC_PORTS = (interface.Port("input", "a", 3), interface.Port("input", "b", 3),
+             interface.Port("output", "out_not", 6))
+
+
+def _assembled(nodes, outputs, ports):
+    widths = {port.name: port.width for port in ports}
+    order = tuple(nodes)
+    logicast._annotate_widths(nodes, order, widths)
+    graph = logicast.Logic(nodes=nodes, order=order, outputs=outputs)
+    stimuli, values = logicast.evaluate(graph, ports)
+    return nodes, logicast.expressions(graph, ports, stimuli, values), values, stimuli
+
+
+def test_concat_widens_and_renders_as_a_brace():
+    """044's out_not = {~b, ~a}: 3+3 bits out of two 3-bit inversions."""
+    nodes = {"n1": logicast.Node("n1", "not", ("b",)),
+             "n2": logicast.Node("n2", "not", ("a",)),
+             "n3": logicast.Node("n3", "concat", ("n1", "n2"))}
+    nodes, text, values, stimuli = _assembled(nodes, {"out_not": "n3"}, VEC_PORTS)
+    assert nodes["n3"].width == 6
+    assert text["out_not"] == "{~b, ~a}"
+    for row, stim in zip(values, stimuli):
+        assert row["out_not"] == ((~stim["b"] & 7) << 3) | (~stim["a"] & 7)
+
+
+def test_replicate_repeats_a_value():
+    """042's out = {4{in}}."""
+    ports = (interface.Port("input", "in", 8), interface.Port("output", "out", 32))
+    nodes = {"n1": logicast.Node("n1", "replicate", ("in", "4"))}
+    nodes, text, values, stimuli = _assembled(nodes, {"out": "n1"}, ports)
+    assert nodes["n1"].width == 32
+    assert text["out"] == "{4{in}}"
+    for row, stim in zip(values, stimuli):
+        assert row["out"] == int(format(stim["in"], "08b") * 4, 2)
+
+
+def test_slice_takes_a_bit_range():
+    ports = (interface.Port("input", "in", 8), interface.Port("output", "out", 4))
+    nodes = {"n1": logicast.Node("n1", "slice", ("in", "7", "4"))}
+    nodes, text, values, stimuli = _assembled(nodes, {"out": "n1"}, ports)
+    assert nodes["n1"].width == 4
+    assert text["out"] == "in[7:4]"
+    for row, stim in zip(values, stimuli):
+        assert row["out"] == (stim["in"] >> 4) & 0xF
+
+
+def test_a_count_is_not_read_as_a_signal():
+    """`4` in replicate args is a number, so parse must not call it unknown."""
+    prompt = (" - input  in  (8 bits)\n - output out (32 bits)\n\n"
+              "Replicate the 8-bit input four times.\n")
+    ports = interface.parse(prompt)
+    payload = {"kind": "logic",
+               "nodes": [{"id": "n1", "op": "replicate", "args": ["in", "4"],
+                          "quote": "Replicate the 8-bit input four times."}],
+               "outputs": {"out": "n1"},
+               "sentences": [{"text": "Replicate the 8-bit input four times.",
+                              "used_by": ["n1"]}]}
+    spec, problems = logicast.parse(payload, ports, prompt)
+    assert spec is not None, problems
+    assert spec.nodes["n1"].width == 32
+
+
+def test_logical_or_reads_every_bit():
+    """044: `a || b` is not `a[0] || b[0]`; a=0, b=2 has to come out 1."""
+    ports = (interface.Port("input", "a", 3), interface.Port("input", "b", 3),
+             interface.Port("output", "out", 1))
+    nodes = {"n1": logicast.Node("n1", "lor", ("a", "b"))}
+    nodes, text, values, stimuli = _assembled(nodes, {"out": "n1"}, ports)
+    assert text["out"] == "(a || b)"
+    for row, stim in zip(values, stimuli):
+        assert row["out"] == int(bool(stim["a"]) or bool(stim["b"]))

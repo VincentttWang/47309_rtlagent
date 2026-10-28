@@ -41,9 +41,16 @@ COMPARE = {"eq", "ne", "lt", "le", "gt", "ge"}
 SELECT = {"mux"}
 BUILD = {"sop", "pos"}            # sum of minterms, product of maxterms
 ENCODE = {"prio"}
+# Bit assembly changes the width of its result, which is why it cannot take part
+# in the truth-table pass below: the minimiser asks "for this input combination,
+# is this output bit 1", and a concatenation's output bit is somebody's input
+# bit. These are emitted as themselves, like arithmetic and shifts are. 042 and
+# 044 fell out of this path entirely for the lack of them — both went back to the
+# model, which wrote `{24{in[7]}, in}` and `(a | b)` for a logical OR.
+ASSEMBLY = {"concat", "replicate", "slice"}
 
 OPS = (BITWISE | REDUCE | LOGICAL | ARITH | SHIFT | COMPARE | SELECT
-       | BUILD | ENCODE)
+       | BUILD | ENCODE | ASSEMBLY)
 UNARY = ({"not", "buf", "lnot", "and_reduce", "or_reduce", "xor_reduce",
           "nand_reduce", "nor_reduce", "xnor_reduce", "prio"})
 # Only these keep a truth table small enough to minimise into an expression. A
@@ -81,6 +88,10 @@ operator it turns into; do not invent a name that is not here.
 - how these problems are usually written: sop [sum of minterms: OR of AND terms]
   pos [product of maxterms: AND of OR clauses]
 - locate a bit: prio [index of the highest set bit]
+- join values: concat [{{a, b}}] takes two or more parts, most significant first,
+  and its width is their widths added up; replicate [{{n{{a}}}}] repeats one value
+  n times; slice [a[hi:lo]] takes a bit range out of a value. The count and the
+  two bounds are plain numbers in args, not signals.
 
 [Rules]
 - args are input port names or node ids. A whole port is used as one value; for a
@@ -103,6 +114,7 @@ class Node:
     op: str
     args: tuple[str, ...]
     quote: str = ""
+    width: int = 0            # filled in by _annotate_widths, before evaluation
 
 
 @dataclass
@@ -200,6 +212,18 @@ def parse(payload, ports: tuple[interface.Port, ...], prompt: str
         if op in {"and", "or", "xor", "nand", "nor", "xnor"} and len(names) < 2:
             problems.append(f"node {node_id}: {op} takes at least two arguments")
             continue
+        if op == "concat" and len(names) < 2:
+            problems.append(f"node {node_id}: concat takes at least two parts")
+            continue
+        if op == "replicate" and (len(names) != 2 or not names[1].isdigit()
+                                  or int(names[1]) < 1):
+            problems.append(f"node {node_id}: replicate takes a value and a count")
+            continue
+        if op == "slice" and (len(names) != 3 or not names[1].isdigit()
+                              or not names[2].isdigit()
+                              or int(names[2]) > int(names[1])):
+            problems.append(f"node {node_id}: slice takes a value, then hi and lo")
+            continue
         if not quote or not quote_appears(quote, prompt):
             problems.append(f"node {node_id}: the quote does not appear in the problem")
             continue
@@ -216,6 +240,8 @@ def parse(payload, ports: tuple[interface.Port, ...], prompt: str
             base = arg.split("[", 1)[0]
             if base in nodes:
                 continue
+            if base.isdigit() and node.op in ASSEMBLY:
+                continue          # a replicate count or a slice bound, not a signal
             if base in inputs:
                 if "[" in arg:
                     bit = re.findall(r"\[(\d+)\]", arg)
@@ -227,6 +253,11 @@ def parse(payload, ports: tuple[interface.Port, ...], prompt: str
     order = _topological(nodes)
     if order is None:
         problems.append("the graph has a cycle")
+    else:
+        # Every node gets the width of the value it produces. Concatenation and
+        # replication are the only ways a width grows, and the evaluator has to
+        # know before it can assemble anything.
+        _annotate_widths(nodes, order, {**inputs, **outputs})
 
     raw_out = payload.get("outputs")
     mapping: dict[str, str] = {}
@@ -321,6 +352,50 @@ def _topological(nodes: dict[str, Node]) -> tuple[str, ...] | None:
     return tuple(order)
 
 
+# --- widths -----------------------------------------------------------------
+
+
+_ONE_BIT = {"eq", "ne", "lt", "le", "gt", "ge", "land", "lor", "lnot",
+            "and_reduce", "or_reduce", "xor_reduce",
+            "nand_reduce", "nor_reduce", "xnor_reduce"}
+
+# One-bit results that read their operand as a whole value rather than bit by
+# bit. They are evaluated at the operand's width, not the result's.
+TRUTHY = {"land", "lor", "lnot"}
+
+
+def _arg_width(arg: str, widths: dict[str, int]) -> int:
+    if "[" in arg:
+        return 1                  # a single bit select
+    return widths.get(arg.split("[", 1)[0], 1)
+
+
+def _width_of(node: Node, widths: dict[str, int]) -> int:
+    """The width of the value this node produces, from its operands' widths."""
+    if node.op == "concat":
+        return sum(_arg_width(arg, widths) for arg in node.args if not arg.isdigit())
+    if node.op == "replicate":
+        return int(node.args[1]) * _arg_width(node.args[0], widths)
+    if node.op == "slice":
+        return int(node.args[1]) - int(node.args[2]) + 1
+    if node.op in _ONE_BIT:
+        return 1
+    if node.op == "prio":
+        widest = max((_arg_width(arg, widths) for arg in node.args), default=1)
+        return max(1, (widest - 1).bit_length())
+    if node.op == "mux":
+        return max((_arg_width(arg, widths) for arg in node.args[1:]), default=1)
+    return max((_arg_width(arg, widths) for arg in node.args), default=1)
+
+
+def _annotate_widths(nodes: dict[str, Node], order: tuple[str, ...],
+                     widths: dict[str, int]) -> None:
+    for node_id in order:
+        node = nodes[node_id]
+        node.width = _width_of(node, widths)
+        widths[node_id] = node.width
+
+
 # --- evaluation -------------------------------------------------------------
 
 
@@ -361,6 +436,45 @@ def _operand_width(node: Node, widths: dict[str, int], local: dict[str, int]) ->
         elif base in local:
             width = max(width, local[base])
     return max(1, width)
+
+
+def _assemble(node: Node, values: dict[str, int], stimulus: dict[str, int],
+              widths: dict[str, int], local_width: dict[str, int]) -> int:
+    """Concatenation, replication and slicing: width arithmetic on whole values.
+
+    These are the only nodes whose width is not their widest operand's, so the
+    evaluator reads the annotated width instead of deriving one.
+    """
+
+    def value(arg: str) -> int:
+        return _arg_value(arg, values, stimulus)
+
+    def span(arg: str) -> int:
+        if "[" in arg:
+            return 1
+        base = arg.split("[", 1)[0]
+        return local_width.get(base) or widths.get(base, 1)
+
+    if node.op == "concat":
+        out = 0
+        for arg in node.args:
+            if arg.isdigit():
+                continue
+            piece = span(arg)
+            out = (out << piece) | (value(arg) & _mask(piece))
+        return out
+    if node.op == "replicate":
+        count, source = int(node.args[1]), node.args[0]
+        piece = span(source)
+        value_of = value(source) & _mask(piece)
+        out = 0
+        for _ in range(count):
+            out = (out << piece) | value_of
+        return out
+    if node.op == "slice":
+        hi, lo = int(node.args[1]), int(node.args[2])
+        return (value(node.args[0]) >> lo) & _mask(hi - lo + 1)
+    raise ValueError(node.op)
 
 
 def _apply(op: str, args: list[int], width: int) -> int:
@@ -511,9 +625,20 @@ def evaluate(graph: Logic, ports: tuple[interface.Port, ...]
         local_width: dict[str, int] = {}
         for node_id in graph.order:
             node = graph.nodes[node_id]
+            if node.op in ASSEMBLY:
+                # Its args include plain numbers, so it cannot go through
+                # _arg_value; and its width grows, so _node_width does not
+                # describe it either. Both answers are known from the annotation.
+                local[node_id] = _assemble(node, local, stimulus, widths, local_width)
+                local_width[node_id] = node.width
+                continue
             width = _node_width(node, widths, local)
             args = [_arg_value(arg, local, stimulus) for arg in node.args]
-            if node.op in REDUCE or node.op in ARITH:
+            if node.op in REDUCE or node.op in ARITH or node.op in TRUTHY:
+                # All three must see every bit of their operand even though
+                # their own result is one bit. `lor` masked with the result
+                # width turned `a || b` into `a[0] || b[0]`: 044's truth table
+                # said out_or_logical was 0 for a=0, b=2 and the module said 1.
                 local[node_id] = _apply(node.op, args,
                                         _carry_width(node, node_id, graph, widths, local))
             else:
@@ -604,6 +729,12 @@ def _render_node(graph: Logic, node_id: str, ports: tuple[interface.Port, ...]) 
     if node.op in {"sop", "pos"}:
         sign = " | " if node.op == "sop" else " & "
         return "(" + sign.join(args) + ")"
+    if node.op == "concat":
+        return "{" + ", ".join(args) + "}"
+    if node.op == "replicate":
+        return "{" + node.args[1] + "{" + args[0] + "}}"
+    if node.op == "slice":
+        return f"{args[0]}[{node.args[1]}:{node.args[2]}]"
     if node.op == "not":
         return f"~{args[0]}"
     if node.op == "buf":
