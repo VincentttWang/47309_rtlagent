@@ -3,12 +3,19 @@
   "track": "rtl",
   "model": {
     "name": "qwen3.8-27b",
-    "source": "file:///workspace/model/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q6_K.gguf",
-    "revision": "sha256:539041d2cf400b02f53a53cae54339ea65103d276645a34a68eac1c8d69a9db3",
+    "source": "https://huggingface.co/bartowski/Qwen3.8-27B-GGUF",
+    "revision": "87410e7b9a5c21e6ca70c0c9cc5237de909fe621",
     "quantization": "Q6_K (GGUF)",
     "measured_vram_gb": 26.6,
     "finetuned": false,
-    "finetune_weights_url": null
+    "finetune_weights_url": null,
+    "files": [
+      {
+        "path": "Qwen3.8-27B-Q6_K.gguf",
+        "sha256": "539041d2cf400b02f53a53cae54339ea65103d276645a34a68eac1c8d69a9db3",
+        "bytes": 23860565728
+      }
+    ]
   },
   "context": {
     "max_model_len": 16384,
@@ -85,5 +92,6 @@
     "skills": "workflow_structure_adapted_not_runtime_injected",
     "mcp": "not_integrated",
     "knowledge": "local_project_diagnostics_only"
-  }
+  },
+  "auxiliary_models": []
 }

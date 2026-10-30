@@ -66,7 +66,7 @@ export PERSISTENT_MODEL_DIR="/workspace/models"
 # 4. 赛事评测与投题接口契约 (暴露 127.0.0.1:7860，经 rc-tunnel 对外)
 # ==============================================================================
 # 官方发放的 Token，自测时可设为默认值
-export FPGACHINA_TOKEN="${FPGACHINA_TOKEN:-test_token_2026}"
+export FPGACHINA_TOKEN="${FPGACHINA_TOKEN:-}"   # 令牌由持续盘 /workspace/env.sh 提供，不设默认值
 export TRACK="rtl"
 export FPGA_DEADLINE_S="${FPGA_DEADLINE_S:-900}"
 

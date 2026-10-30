@@ -40,3 +40,21 @@ def compiles(code: str, workdir, timeout: int = 120) -> bool:
         return cp.returncode == 0
     except Exception:
         return False
+
+
+def syntax_ok(code: str, workdir) -> tuple[bool, bool]:
+    """xvlog 语法检查。返回 (通过与否, 是否真的检查过)。
+
+    第二个返回值是给调用方的保险：Vivado 不可用或命令异常时返回 (False, False)，
+    调用方据此保留候选而不是把它换成空壳——否则工具故障会把整批题降成 L1。
+    """
+    if not code.strip():
+        return False, False
+    try:
+        cand = workdir / "_candidate_syntax.sv"
+        cand.write_text(code, encoding="utf-8")
+        cp = subprocess.run(["xvlog", "-sv", str(cand)], capture_output=True,
+                            text=True, timeout=180)
+        return cp.returncode == 0, True
+    except Exception:
+        return False, False

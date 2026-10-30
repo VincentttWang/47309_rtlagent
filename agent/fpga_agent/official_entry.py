@@ -261,7 +261,17 @@ def solve(input_dir: Path, output_dir: Path) -> None:
                             candidate = str(initial)
                     if candidate:
                         rtl = Path(candidate).read_text(encoding="utf-8")
-                        if has_complete_top_module(rtl, "TopModule"):
+                        from fpga_agent import l1_stub as _stub_mod
+                        _ship = has_complete_top_module(rtl, "TopModule")
+                        if _ship:
+                            # 模块齐全但语法可能还是坏的（实测一题少了个花括号 →
+                            # xvlog 失败 → L0）。只在 xvlog 真的跑过且失败时才放弃。
+                            _ok, _checked = _stub_mod.syntax_ok(rtl, output_dir)
+                            if _checked and not _ok:
+                                _ship = False
+                                record("final_syntax_reject", 0.0, True,
+                                       "候选未通过 xvlog，改用接口空壳")
+                        if _ship:
                             solution_file.write_text(rtl, encoding="utf-8")
                         else:
                             # L1 兜底：模型没给出完整模块时，原本交付空文件 = L0。
