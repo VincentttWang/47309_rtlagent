@@ -29,3 +29,9 @@ diagnostics/
 # 数据与权重：另行分发，见 docs/RUNBOOK.md
 datasets/
 model/*.gguf
+
+# EDA / notebook 运行产物
+xsim.dir/
+*.pb
+xilog.pb
+.ipynb_checkpoints/
