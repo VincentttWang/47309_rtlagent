@@ -69,8 +69,11 @@ if ! model_ready; then
 fi
 if [ -n "${FPGACHINA_TOKEN:-}" ]; then
     if ! api_ready; then
-        setsid python3 -m fpga_agent.official_api >"$LOG_DIR/api.log" 2>&1 </dev/null 9>&- &
-        wait_ready "$!" api api_ready
+# 通知要求用 serve/run_api.sh 托管投题服务；那种部署方式下本脚本只起推理服务。
+if [ "${START_API:-1}" = "1" ]; then
+    setsid python3 -m fpga_agent.official_api >"$LOG_DIR/api.log" 2>&1 </dev/null 9>&- &
+    wait_ready "$!" api api_ready
+fi
     fi
 else
     echo "Model ready; FPGACHINA_TOKEN is unset, HTTP endpoint not requested." >&2

@@ -1,13 +1,14 @@
 # FPGA RTL Agent —— 提交镜像
 #
-# BASE_IMAGE 必须是赛方公布的 ROCm + Vivado 2026.1 基础镜像（离线内置工具链）。
+# BASE_IMAGE 默认取赛方 2026-10-29 通知公布的镜像（固定 digest，可复现）；
+# 如需替换，用 --build-arg 覆盖。原注释：必须是赛方公布的 ROCm + Vivado 2026.1 基础镜像（离线内置工具链）。
 # 构建期与运行期均不访问外网：权重、知识库、EDA 全部来自基础镜像或挂载的持久卷。
 #
 #   docker build --build-arg BASE_IMAGE=<赛方基础镜像> -t rtl-agent .
 #   docker run --device=/dev/kfd --device=/dev/dri -p 7860:7860 \
 #              -v /workspace/model:/workspace/model rtl-agent
 #
-ARG BASE_IMAGE
+ARG BASE_IMAGE=fpgachina-rtlhls@sha256:a7cf627e11708e8a6dcd9de689ff934f7b450b79369ebc7bb0217e8b54d81e56
 FROM ${BASE_IMAGE}
 
 # 基础镜像里的 Python 与 ROCm 运行库不在默认搜索路径上，必须显式注入。
