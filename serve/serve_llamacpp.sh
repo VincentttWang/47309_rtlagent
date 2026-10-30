@@ -2,10 +2,13 @@
 # 使用官方镜像自带的预编译 Llamacpp server (ROCm gfx110x 架构优化版)
 set -eo pipefail
 
-MODEL_GGUF="${MODEL_GGUF:-/workspace/models/Qwen2.5-Coder-32B-Instruct-Q4_K_M.gguf}"
-MODEL_NAME="${MODEL_NAME:-qwen-32b-gguf}"
+MODEL_GGUF="${MODEL_GGUF:-/workspace/model/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q6_K.gguf}"
+MODEL_NAME="${MODEL_NAME:-qwen3.8-27b}"
 PORT="${PORT:-8000}"
-CTX_SIZE="${CTX_SIZE:-8192}"
+CTX_SIZE="${CTX_SIZE:-24576}"
+# One slot: the agent and the baseline share this endpoint, so requests queue
+# instead of splitting a fixed-speed card and missing their deadlines.
+SLOTS="${SLOTS:-1}"
 
 export HSA_OVERRIDE_GFX_VERSION=11.0.0
 export HIP_VISIBLE_DEVICES=0
@@ -30,5 +33,6 @@ exec "$LLAMA_SERVER_BIN" \
     --port "$PORT" \
     --alias "$MODEL_NAME" \
     -c "$CTX_SIZE" \
+    -np "$SLOTS" \
     -ngl 99 \
     --threads 8
