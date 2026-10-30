@@ -6,7 +6,7 @@
     "source": "https://huggingface.co/bartowski/Qwen3.8-27B-GGUF",
     "revision": "87410e7b9a5c21e6ca70c0c9cc5237de909fe621",
     "quantization": "Q6_K (GGUF)",
-    "measured_vram_gb": 26.6,
+    "measured_vram_gb": 26.7,
     "finetuned": false,
     "finetune_weights_url": null,
     "files": [
@@ -23,7 +23,7 @@
     "prompt_reserve_tokens": 2048,
     "max_output_tokens": 8192,
     "rope_scaling": null,
-    "vram_gb": 26.2,
+    "vram_gb": 26.7,
     "notes": "llama-server -c 36864 -np 2 => 18432 per slot, enough for the official 16384 output budget plus prompt."
   },
   "serving": {

@@ -63,7 +63,7 @@
 | 权重（Q6_K, 22.22 GiB） | 22.22 GB |
 | KV / SSM state（2 slot × 16384 ctx，flash-attn） | ≈ 1.1 GB |
 | HIP 上下文与计算缓冲 | ≈ 1.0 GB |
-| **合计（实测，服务自报 `vram_gb`）** | **26.2 GB（`-c 36864 / -np 2`，`/v1/health` 实测）（< 32 GB）** |
+| **合计（实测，服务自报 `vram_gb`）** | **26.7 GB（`-c 36864 / -np 2`，`/v1/health` 实测）（< 32 GB）** |
 
 实测方式：
 

@@ -45,7 +45,7 @@ def reasoning_request_policy(model: str, requested: str | None, *, qwen_template
     }
 
 
-CONTEXT_PER_SLOT_DEFAULT = 16384
+CONTEXT_PER_SLOT_DEFAULT = 18432
 OUTPUT_RESERVE_DEFAULT = 512
 MIN_OUTPUT_TOKENS_DEFAULT = 256
 CHAT_TEMPLATE_TOKEN_OVERHEAD = 64

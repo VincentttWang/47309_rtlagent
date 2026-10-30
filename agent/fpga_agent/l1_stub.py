@@ -45,6 +45,8 @@ def compiles(code: str, workdir, timeout: int = 120) -> bool:
         return cp.returncode == 0
     except Exception:
         return False
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def syntax_ok(code: str, workdir) -> tuple[bool, bool]:
