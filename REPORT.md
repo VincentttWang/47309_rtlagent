@@ -61,6 +61,9 @@
 | 许可证 | apache-2.0 |
 | 显存占用 | 26.8–28.0 GB（`/v1/health` 实测上报） |
 | 服务名 | `qwen3.8-27b`（与 `/v1/models` 的 id 一致） |
+| `max_model_len`（每槽上下文） | 16384（`-c 32768 / -np 2`） |
+| 单次输出上限 | 8192 tok（`LLM_MAX_TOKENS`） |
+| RoPE 外推 | 未启用 |
 
 权重下载地址与版本见 `model/MODEL.md`。
 
