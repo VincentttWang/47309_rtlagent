@@ -10,12 +10,28 @@
 | 服务模型名（`/v1/models` 的 `id`） | `qwen3.8-27b` |
 | 权重文件 | `/workspace/model/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q6_K.gguf` |
 | 权重校验 | `sha256:539041d2cf400b02f53a53cae54339ea65103d276645a34a68eac1c8d69a9db3` |
+| 权重仓库 | `https://huggingface.co/bartowski/Qwen3.8-27B-GGUF` |
+| 权重文件名 | `Qwen3.8-27B-Q6_K.gguf`（23860565728 B） |
+| 权重版本（revision） | `87410e7b9a5c21e6ca70c0c9cc5237de909fe621` |
+| 权重下载地址（固定版本） | `https://huggingface.co/bartowski/Qwen3.8-27B-GGUF/resolve/87410e7b9a5c21e6ca70c0c9cc5237de909fe621/Qwen3.8-27B-Q6_K.gguf` |
+| 国内镜像下载地址 | `https://hf-mirror.com/bartowski/Qwen3.8-27B-GGUF/resolve/87410e7b9a5c21e6ca70c0c9cc5237de909fe621/Qwen3.8-27B-Q6_K.gguf` |
 | 文件体积 | 22.22 GiB |
 | 量化 | GGUF Q6_K |
 | 架构（GGUF `general.architecture`） | `qwen35`（混合注意力 + SSM） |
 | 参数规模 | Qwen3.8 27B 级，dense 解码路径 |
 | 许可证（GGUF `general.license`） | `apache-2.0` |
 | 微调 | 否。上游发布权重，未做微调或权重合并 |
+
+
+> **版本说明**：上游仓库只有 `main` 一个分支、无 tag，因此按官方要求使用 **commit 哈希**
+> `87410e7b9a5c21e6ca70c0c9cc5237de909fe621` 作为 revision（2026-10-13 的最后一次提交）。上面的下载地址已把 `main`
+> 替换为该哈希，指向不可变版本；下载后请校验 `sha256` 与第 1 节一致。
+>
+> ```bash
+> curl -L -o Qwen3.8-27B-Q6_K.gguf "https://huggingface.co/bartowski/Qwen3.8-27B-GGUF/resolve/87410e7b9a5c21e6ca70c0c9cc5237de909fe621/Qwen3.8-27B-Q6_K.gguf"
+> sha256sum Qwen3.8-27B-Q6_K.gguf   # 必须等于 539041d2cf400b02f53a53cae54339ea65103d276645a34a68eac1c8d69a9db3
+> ls -l Qwen3.8-27B-Q6_K.gguf       # 必须等于 23860565728 字节
+> \`\`\`
 
 ## 2. 推理后端
 
@@ -72,7 +88,7 @@ ls -l /proc/$(pgrep -f llama-server)/fd | grep -c renderD  # 必须为 1，证�
 | 项 | 值 | 依据 |
 |---|---|---|
 | 单请求上下文 `max_model_len` | 16384 | `-c 32768 / -np 2` |
-| agent 单次输出上限 | 4096 tok | `AGENT_MAX_TOKENS` |
+| agent 单次输出上限 | 8192 tok | `AGENT_MAX_TOKENS`（= `LLM_MAX_TOKENS`） |
 | 基线单次输出上限 | 16384 tok | `baseline.py` 单次直出 |
 | prompt 预留 | 2048 tok | `prompt_reserve_tokens` |
 | 实测 prompt 长度 | p50 1177 / p90 2880 / max 5799 tok | `llama_server.log` 232 次 prompt eval |

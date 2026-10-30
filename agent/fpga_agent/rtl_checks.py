@@ -1377,6 +1377,67 @@ def _check_local_nba_dependencies(source: str, result: StaticCheckResult) -> Non
                 ))
 
 
+SKID_REGISTER = re.compile(r"\bskid_(?:data|valid|full|busy)\b")
+NON_SKID_BACKPRESSURE = re.compile(
+    r"\b(?:m_ready|m_valid|main_valid|main_ready|out_ready|dout_valid)\b")
+
+
+def skid_buffer_ready_issues(source: str, prompt: str) -> list["CheckIssue"]:
+    """A skid buffer must accept input whenever its skid register is free.
+
+    The input-side ready of a skid buffer may only depend on whether the skid
+    register is occupied. Gating it with downstream readiness or main-stage
+    occupancy drops a beat once both stages are full -- the failure mode observed
+    on a verified CVDP task (2 of 21 samples wrong). Only fires when the
+    candidate really implements a skid register, so unrelated designs are untouched.
+    """
+    if not SKID_REGISTER.search(source):
+        return []
+    issues: list[CheckIssue] = []
+    for match in re.finditer(r"\bassign\s+([A-Za-z_]\w*)\s*=\s*([^;]+);", source):
+        name, expression = match.group(1), match.group(2)
+        if not re.search(r"(?:^|_)(?:s_)?ready$", name, re.IGNORECASE):
+            continue
+        if re.search(r"skid_", expression):
+            continue
+        if NON_SKID_BACKPRESSURE.search(expression):
+            issues.append(CheckIssue(
+                "error", "skid_ready_gated_by_downstream",
+                f"{name} is gated by downstream/main-stage signals "
+                f"(`{expression.strip()}`). A skid buffer must accept whenever its "
+                f"skid register is free: use `assign {name} = !skid_valid;` "
+                "(or the skid-full equivalent)."))
+    return issues
+
+
+def port_usage_issues(source: str) -> list["CheckIssue"]:
+    """Only fires on inputs that never appear in the body.
+
+    高精度优先：只查"输入端口名在模块体内一次都没出现"这一种情况。
+    输出悬空、generate 内使用、宏拼接等一律不判，避免误报。
+    """
+    header = re.search(r"module\s+(\w+)\s*(?:#\s*\([^;]*?\)\s*)?\((.*?)\)\s*;", source, re.S)
+    if not header:
+        return []
+    body = source[header.end():]
+    body = re.sub(r"//[^\n]*|/\*.*?\*/", "", body, flags=re.S)
+    if not body.strip():
+        return []
+    issues = []
+    for decl in re.split(r",(?![^\[]*\])", header.group(2)):
+        m = re.search(r"\binput\b\s*(?:wire|logic|reg)?\s*(?:\[[^\]]*\]\s*)?([A-Za-z_]\w*)", decl)
+        if not m:
+            continue
+        name = m.group(1)
+        if not re.search(r"\b%s\b" % re.escape(name), body):
+            issues.append(CheckIssue(
+                "warning", "input_port_unused",
+                f"input `{name}` is declared but never used in the module body; "
+                "either the design ignores it (possible latch/behavior error) or "
+                "the port list is wrong."))
+    return issues
+
+
 def check_candidate(
     source: str,
     prompt: str,
@@ -1442,6 +1503,8 @@ def check_candidate(
             seen[number]=entry[1];next_value=number+1
     result.issues.extend(literal_width_issues(clean_source))
     result.issues.extend(reset_port_issues(clean_source))
+    result.issues.extend(skid_buffer_ready_issues(clean_source, prompt))
+    result.issues.extend(port_usage_issues(clean_source))
     case_widths = result.frontend.get("signal_widths") if result.frontend.get("status") == "parsed" else None
     result.issues.extend(
         case_coverage_issues(clean_source, case_widths or declared_signal_widths(clean_source))

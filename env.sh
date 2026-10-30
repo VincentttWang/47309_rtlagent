@@ -97,7 +97,9 @@ export PLANNING_MAX_TOKENS="${PLANNING_MAX_TOKENS:-${LLM_MAX_TOKENS}}"
 export AGENT_SYNTHESIS="${AGENT_SYNTHESIS:-0}"
 
 # Vivado License 许可文件配置
-export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-/workspace/Xilinx.lic}"
+# Vivado 授权走赛事方 license server；文件授权在部分实例上签不出 Simulator 特性。
+export XILINXD_LICENSE_FILE="${XILINXD_LICENSE_FILE:-2100@vivado-lic.fpgachina.svc.cluster.local}"
+export FLEXLM_TIMEOUT="${FLEXLM_TIMEOUT:-300000000}"
 export FLEXLM_TIMEOUT="${FLEXLM_TIMEOUT:-300000000}"
 
 echo "[*] 环境加载完毕: Vivado=$(which vivado 2>/dev/null || echo '未检测到，请确认镜像路径'), 模型后端=$LLM_BASE_URL, 临时盘=$EDA_TMP"

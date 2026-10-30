@@ -4,6 +4,8 @@ set -eo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # 唯一配置源：env.sh。此前本脚本自行复制了一份 MODEL_NAME 默认值，
 # 导致声明与启动参数长期漂移（gpt-oss-20b vs qwen3.8-27b）。
+# 实例级环境（含 FPGACHINA_TOKEN），持久盘上，不进仓库
+if [ -f /workspace/env.sh ]; then . /workspace/env.sh >/dev/null 2>&1 || true; fi
 if [ -f "$ROOT/env.sh" ]; then
     # shellcheck disable=SC1091
     source "$ROOT/env.sh" >/dev/null 2>&1 || true

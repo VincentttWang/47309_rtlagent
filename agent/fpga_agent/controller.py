@@ -121,8 +121,31 @@ def _failure_signature(failure: dict, static_issues: list[dict]) -> tuple:
     return (str(failure.get("category", "unknown")), error_codes, diagnostics)
 
 
+CONCRETE_EVIDENCE = re.compile(
+    r"(signal|SELFTEST_FAIL|expected|mismatch)\s*[:=]", re.IGNORECASE)
+
+
+def _has_concrete_evidence(failure: dict) -> bool:
+    """失败是否定位到了具体证据（信号 + 期望值/实际值）。
+
+    只说"结果不对"、没有具体信号与取值的失败无法指导修复；把它送进修复轮
+    只会消耗预算并可能把已经接近正确的候选改坏。可复现性由调用方的
+    direct_failure_count（相同失败签名重复出现）另行判断。
+    """
+    for line in failure.get("diagnostics", []):
+        if CONCRETE_EVIDENCE.search(str(line)):
+            return True
+    return False
+
+
 def _is_direct_repair_failure(failure: dict) -> bool:
-    return str(failure.get("category", "unknown")) in DIRECT_REPAIR_CATEGORIES
+    category = str(failure.get("category", "unknown"))
+    if category not in DIRECT_REPAIR_CATEGORIES:
+        return False
+    # 功能失配必须有具体证据才修；结构类失败（编译/elab）本身就是可定位的。
+    if category == "functional_mismatch" and not _has_concrete_evidence(failure):
+        return False
+    return True
 
 
 def _public_behavior_signature(failure: dict) -> tuple[str, ...]:
