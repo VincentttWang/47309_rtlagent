@@ -13,7 +13,7 @@
 # ============================================================================
 set -uo pipefail
 
-G=/workspace/WYH_FPGA_SocChina/gptoss_20261016_164859_a8636bbc
+G="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # 相对脚本定位，clone 到哪都能跑
 # 注意：/workspace 是 25GB 的 NFS 卷，模型自己占 22.2GB，只剩约 2.7GB。
 # 因此产物默认写到根分区（overlay，1.6TB 可用），避免跑到一半 Enospc。
 OUT=${FULL245_OUT:-/root/full245_$(date +%m%d_%H%M)}
@@ -60,7 +60,7 @@ log "PHASE 2 rc=$RC2  用时 $(( $(date +%s) - T1 ))s"
 phase "PHASE 3/4  RTLLM 50（脚本内含真实基线采集）"
 T2=$(date +%s)
 RTLLM_OUTPUT_DIR="$OUT/rtllm_50" \
-    python3 -u /workspace/WYH_FPGA_SocChina/run_rtllm_v3_full_50.py >> "$OUT/phase3_rtllm50.log" 2>&1
+    python3 -u "$G/eval/run_rtllm_v3_full_50.py" >> "$OUT/phase3_rtllm50.log" 2>&1
 RC3=$?
 log "PHASE 3 rc=$RC3  用时 $(( $(date +%s) - T2 ))s"
 
