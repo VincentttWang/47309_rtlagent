@@ -17,7 +17,7 @@ os.environ["MODEL_NAME"] = os.environ.get("MODEL_NAME", "qwen3.8-27b")
 os.environ["LLM_BASE_URL"] = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8000/v1")
 os.environ["XILINXD_LICENSE_FILE"] = os.environ.get("XILINXD_LICENSE_FILE", "/workspace/Xilinx.lic")
 
-ROOT = Path("/workspace/WYH_FPGA_SocChina/gptoss_20261016_164859_a8636bbc")
+ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "agent"))
 
 from fpga_agent.agent import run_agent
@@ -29,8 +29,8 @@ from fpga_agent.generation import GenerationConfig
 from fpga_agent.knowledge import VivadoKnowledgeBase
 from fpga_agent.llm import OpenAICompatibleClient
 
-RTLLM_JSON = "/workspace/WYH_FPGA_SocChina/datasets/RTL-BenchMT-4a773170f80b80a216a6ecb6b5948f53684eee22/datasets/rtllm_v2.1.json"
-PREV_FINAL_JSON = Path("/workspace/WYH_FPGA_SocChina/runs/rtllm_full_50_final_report.json")
+RTLLM_JSON = "/workspace/datasets/rtllm/RTL-BenchMT-4a773170f80b80a216a6ecb6b5948f53684eee22/datasets/rtllm_v2.1.json"
+PREV_FINAL_JSON = Path("/workspace/datasets/runs/rtllm_full_50_final_report.json")
 # 并发数必须等于推理服务槽位数（serve_llamacpp.sh 的 -np），否则请求排队会把单题墙钟拉长数倍
 WORKERS = int(os.environ.get("EVAL_WORKERS", "2"))
 OUTPUT_DIR = Path(os.environ.get("RTLLM_OUTPUT_DIR", "/workspace/WYH_FPGA_SocChina/runs_v3"))

@@ -17,7 +17,7 @@ os.environ["MODEL_NAME"] = os.environ.get("MODEL_NAME", "qwen3.8-27b")
 os.environ["LLM_BASE_URL"] = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8000/v1")
 os.environ["XILINXD_LICENSE_FILE"] = os.environ.get("XILINXD_LICENSE_FILE", "/workspace/Xilinx.lic")
 
-ROOT = Path("/workspace/WYH_FPGA_SocChina/gptoss_20261016_164859_a8636bbc")
+ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "agent"))
 
 from fpga_agent.agent import run_agent
