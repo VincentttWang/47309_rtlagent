@@ -269,8 +269,8 @@ def solve(input_dir: Path, output_dir: Path) -> None:
                             _ok, _checked = _stub_mod.syntax_ok(rtl, output_dir)
                             if _checked and not _ok:
                                 _ship = False
-                                record("final_syntax_reject", 0.0, True,
-                                       "候选未通过 xvlog，改用接口空壳")
+                                record("final_syntax_reject", ok=False, stub=True,
+                                       detail="候选未通过 xvlog，改用接口空壳")
                         if _ship:
                             solution_file.write_text(rtl, encoding="utf-8")
                         else:
@@ -281,7 +281,7 @@ def solve(input_dir: Path, output_dir: Path) -> None:
                             _stub = l1_stub.build(prompt, "TopModule")
                             if _stub and l1_stub.compiles(_stub, output_dir):
                                 solution_file.write_text(_stub, encoding="utf-8")
-                                record("final_l1_stub", 0.0, True, "接口空壳兜底")
+                                record("final_l1_stub", ok=True, stub=True, detail="接口空壳兜底")
                     # 官方契约只要求 solution.v 与 trace.jsonl；诊断导出默认关闭，
                     # 需要留证据时显式设置 EXPORT_DIAGNOSTICS=1。
                     if os.getenv("EXPORT_DIAGNOSTICS", "0") == "1":

@@ -37,10 +37,11 @@ def build(prompt: str, top: str = "TopModule") -> str | None:
 
 def compiles(code: str, workdir, timeout: int = 120) -> bool:
     try:
-        cand = workdir / "_l1_stub.sv"
+        tmp = Path(tempfile.mkdtemp(prefix="l1stub-", dir=os.getenv("EDA_TMP", "/var/tmp")))
+        cand = tmp / "stub.sv"
         cand.write_text(code, encoding="utf-8")
         cp = subprocess.run(["xvlog", "-sv", str(cand)], capture_output=True,
-                            text=True, timeout=timeout)
+                            text=True, timeout=timeout, cwd=str(tmp))
         return cp.returncode == 0
     except Exception:
         return False

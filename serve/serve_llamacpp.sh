@@ -52,6 +52,7 @@ exec "$LLAMA_SERVER_BIN" \
     --port "$PORT" \
     --alias "$MODEL_NAME" \
     -ngl 99 \
+    --jinja \
     -c "$CTX_SIZE" \
     -np "$PARALLEL" \
     -t "$THREADS" \
