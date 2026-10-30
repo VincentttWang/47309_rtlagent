@@ -199,6 +199,32 @@ def exhaustive(table: ComboTable, ports: tuple[interface.Port, ...]) -> bool:
     return len(seen) == (1 << bits)
 
 
+def facts(table: ComboTable, ports: tuple[interface.Port, ...]) -> tuple[str, list[str]]:
+    """Every observed row as ``inputs -> outputs``, for the model to write RTL from.
+
+    The table is the problem's own data, already proved consistent by
+    ``exhaustive``. Handing the rows over and letting the model write the module
+    keeps the arithmetic and moves the RTL back to the model, which is the part
+    the contest asks it to do.
+    """
+    rows = cases(table)
+    if not rows:
+        return "", ["no row with every input and output known"]
+    widths = {name: _width(name, ports) for name in table.inputs + table.outputs}
+
+    def cell(name: str, value: int) -> str:
+        return (f"{name}={value:0{widths[name]}b}" if widths[name] > 1
+                else f"{name}={value}")
+
+    lines = []
+    for stimulus, expected in rows:
+        left = " ".join(cell(name, stimulus[name]) for name in table.inputs)
+        right = " ".join(cell(name, expected[name]) for name in table.outputs
+                         if name in expected)
+        lines.append(f"{left} -> {right}")
+    return "\n".join(lines), []
+
+
 def module(table: ComboTable, ports: tuple[interface.Port, ...],
            top: str = "TopModule") -> str:
     """A case table over the inputs.

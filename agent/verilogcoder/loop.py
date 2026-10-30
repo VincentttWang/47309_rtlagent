@@ -323,21 +323,73 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
     shape_checked = False
     steps: list[dict] = []
     if kmap_spec:
-        module = kmap.module(kmap_spec, ports, top)
-        task.record("kmap_synth", 0.0, bool(module), kmap_spec.summary())
+        if env_flag("VC_KMAP_HANDOFF"):
+            # The map still decides the expression; the model writes the module.
+            # Same arithmetic, different author: who writes the RTL is the part
+            # the contest asks the model to do, and a module assembled here is
+            # the one thing that puts the model out of the loop.
+            expression, problems = kmap.synthesize(kmap_spec, ports)
+            task.record("kmap_equations", 0.0, bool(expression) and not problems,
+                        ", ".join(problems) if problems
+                        else f"{kmap_spec.output} = {expression}")
+            module = ""
+            if expression and not problems:
+                answer = extract.handoff(client, spec, {kmap_spec.output: expression},
+                                         ports, top, notes=kmap_spec.summary(),
+                                         timeout=budget.slice(0.3, 120.0))
+                module = extract_module(answer.text, top) or ""
+                task.record("kmap_handoff", answer.seconds, bool(module), answer.error)
+        else:
+            module = kmap.module(kmap_spec, ports, top)
+            task.record("kmap_synth", 0.0, bool(module), kmap_spec.summary())
         if not module:
             kmap_spec = None          # synthesis refused, fall through to the model
     elif wave_table:
-        module = wavecombo.module(wave_table, ports, top)
         complete = wavecombo.exhaustive(wave_table, ports)
-        task.record("wave_combo_synth", 0.0, bool(module),
-                    wave_table.summary() + ("" if complete
-                                            else "; rows are a sample, not a spec"))
+        detail = wave_table.summary() + ("" if complete
+                                         else "; rows are a sample, not a spec")
+        if env_flag("VC_WAVE_HANDOFF"):
+            # The rows are the problem's data; the case table is RTL.
+            rows, problems = wavecombo.facts(wave_table, ports)
+            task.record("wave_facts", 0.0, bool(rows),
+                        ", ".join(problems) if problems else detail)
+            module = ""
+            if rows:
+                answer = extract.handoff_table(client, spec, rows, ports, top,
+                                               notes=detail,
+                                               timeout=budget.slice(0.3, 120.0))
+                module = extract_module(answer.text, top) or ""
+                task.record("wave_handoff", answer.seconds, bool(module), answer.error)
+        else:
+            module = wavecombo.module(wave_table, ports, top)
+            task.record("wave_combo_synth", 0.0, bool(module), detail)
         if not module:
             wave_table = None     # incomplete or too wide: fall back to the model
+    elif wave_spec and (wave_spec.coverage < 1.0 or wave_spec.missing > 0):
+        # A trace that covers only part of the transition table still yields
+        # expressions, and they look exactly as confident as a complete one's.
+        # 098 was read twice into the same summary (2 states, coverage 75%, 1
+        # assumed) and gave ``next[0] = state[0] & ~a`` once and ``next[0] = ~a``
+        # the other time. A module copied from whichever half the reading caught
+        # is wrong no matter who writes it, so a thin reading is dropped and the
+        # model reads the trace itself.
+        task.record("wave_thin", 0.0, False,
+                    wave_spec.summary() + "; trace left to the model")
+        wave_spec = None
     elif wave_spec:
-        module = waveframes.module(wave_spec, ports, top)
-        task.record("wave_synth", 0.0, bool(module), wave_spec.summary())
+        if env_flag("VC_WAVE_HANDOFF"):
+            # The frames become a handful of expressions, same shape as an FSM.
+            table = waveframes.equations(wave_spec, ports)
+            module = ""
+            if table:
+                answer = extract.handoff(client, spec, table, ports, top,
+                                         notes=wave_spec.summary(),
+                                         timeout=budget.slice(0.3, 120.0))
+                module = extract_module(answer.text, top) or ""
+                task.record("wave_handoff", answer.seconds, bool(module), answer.error)
+        else:
+            module = waveframes.module(wave_spec, ports, top)
+            task.record("wave_synth", 0.0, bool(module), wave_spec.summary())
         if not module:
             wave_spec = None
     elif fsm_spec:
@@ -394,11 +446,21 @@ def _solve(task: TaskState, client: Client, budget: Budget, workdir: Path, *,
         task.record("logic_spec", time.monotonic() - started, bool(graph), note)
         if graph:
             stimuli, values = logicast.evaluate(graph, ports)
-            built = logicast.module(graph, ports, stimuli, values, top)
-            logic_bench = logicast.bench(graph, ports, stimuli, values, top)
-            task.record("logic_synth", 0.0, bool(built and logic_bench), graph.summary())
-            if built and logic_bench:
-                module = built
+            exprs = logicast.expressions(graph, ports, stimuli, values)
+            logic_bench = logicast.bench(graph, ports, stimuli, values, top) if exprs else ""
+            if exprs and logic_bench and env_flag("VC_LOGIC_HANDOFF"):
+                # The network still decides the function; the model writes the
+                # module. Same split as the map path: the arithmetic is computed
+                # here, the RTL is the model's to write.
+                answer = extract.handoff(client, spec, exprs, ports, top,
+                                         notes=graph.summary(),
+                                         timeout=budget.slice(0.3, 120.0))
+                module = extract_module(answer.text, top) or ""
+                task.record("logic_handoff", answer.seconds, bool(module),
+                            answer.error or ", ".join(exprs)[:120])
+            elif exprs and logic_bench:
+                module = logicast.module(graph, ports, stimuli, values, top)
+                task.record("logic_synth", 0.0, bool(module), graph.summary())
             else:
                 logic_bench = ""
 

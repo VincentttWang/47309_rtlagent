@@ -154,6 +154,28 @@ HANDOFF = """Write the SystemVerilog module for the problem below.
 - One code block in a ```systemverilog fence, nothing else.
 """
 
+TABLE_HANDOFF = """Write the SystemVerilog module for the problem below.
+
+[Problem]
+{spec}
+
+[Verified table - every row below was printed in the problem]
+{facts}
+
+[Implementation notes]
+{notes}
+
+[Interface - must match exactly]
+{header}
+
+[Rules]
+- The module must produce exactly these outputs for these inputs; nothing else is specified.
+- Use case, assign or a lookup however you like, but keep the port names and widths.
+- A combination that is not listed has no required behaviour. Pick anything, except x.
+- Do not add, rename or reorder ports. No clock or reset the problem does not declare.
+- One code block in a ```systemverilog fence, nothing else.
+"""
+
 VERIFY = """Two short expressions were derived from the state machine below. Check them
 against the diagram: every transition should be covered, and every state's
 output should match.
@@ -539,6 +561,20 @@ def handoff(client, spec: str, equations: dict[str, str],
     prompt = HANDOFF.format(spec=spec, equations=body, notes=notes or "(none)",
                             header=interface.canonical(ports, top))
     return client.ask(prompt, max_tokens=2048, timeout=timeout, label="expr_handoff")
+
+
+def handoff_table(client, spec: str, facts: str,
+                  ports: tuple[interface.Port, ...], top: str = "TopModule", *,
+                  notes: str = "", timeout: float | None = None):
+    """Give the observed rows to the model and let it write the module.
+
+    A drawn truth table has no expressions to hand over — the shortest exact
+    form is a lookup — so what is passed on is the data, not a formula. Same
+    split as ``handoff``: the reading is settled here, the RTL is the model's.
+    """
+    prompt = TABLE_HANDOFF.format(spec=spec, facts=facts, notes=notes or "(none)",
+                                  header=interface.canonical(ports, top))
+    return client.ask(prompt, max_tokens=2048, timeout=timeout, label="table_handoff")
 
 
 def verify(client, spec: str, equations: dict[str, str], *,
