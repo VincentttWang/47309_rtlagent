@@ -288,7 +288,7 @@ git push origin main
 ### 1. 持久化写入本队令牌 (Token)
 在云端实例终端执行（`/workspace` 为持久卷，重启后配置不丢）：
 ```bash
-echo 'export FPGACHINA_TOKEN=fc26_45f3ecb17e1cf7b65e3d2feafbffdd0e' >> /workspace/env.sh
+echo 'export FPGACHINA_TOKEN=<FPGACHINA_TOKEN>' >> /workspace/env.sh
 source /workspace/env.sh
 ```
 
@@ -309,7 +309,7 @@ source env.sh
 curl -s -o /dev/null -w "%{http_code}\n" --noproxy '*' http://127.0.0.1:7860/v1/health
 
 # ② 携带 Token 测试 (返回 ready: true 且 track: rtl)
-curl -H "Authorization: Bearer fc26_45f3ecb17e1cf7b65e3d2feafbffdd0e" http://127.0.0.1:7860/v1/health
+curl -H "Authorization: Bearer <FPGACHINA_TOKEN>" http://127.0.0.1:7860/v1/health
 ```
 
 ### 4. 安装隧道工具并暴露公网端口 (官方原生命令)
@@ -326,7 +326,7 @@ sleep 15; "$HOME/.local/bin/rc-tunnel" status
 在队伍个人电脑（非云端实例）终端中执行：
 - Windows PowerShell 环境**必须运行 `curl.exe`**（避免被映射为 `Invoke-WebRequest` 报错）：
 ```powershell
-curl.exe -H "Authorization: Bearer fc26_45f3ecb17e1cf7b65e3d2feafbffdd0e" <你们的公网网址>/v1/health
+curl.exe -H "Authorization: Bearer <FPGACHINA_TOKEN>" <你们的公网网址>/v1/health
 ```
 - 返回中包含 `"ready": true` 且 `"track": "rtl"`、`"model": "gpt-oss-20b"` 即代表全链路彻底测通！
 

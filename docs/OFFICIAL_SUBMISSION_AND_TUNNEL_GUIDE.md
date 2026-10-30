@@ -3,7 +3,7 @@
 > **当前状态**：**已通过全链路实测验证** (`ready: true, track: rtl, model: gpt-oss-20b`)  
 > **适用队伍**：47309 队  
 > **赛道分类**：FPGA 赛道 AMD 3.1 RTL Track (`"track": "rtl"`)  
-> **队伍专用令牌 (Token)**：`fc26_45f3ecb17e1cf7b65e3d2feafbffdd0e`  
+> **队伍专用令牌 (Token)**：`<FPGACHINA_TOKEN>`  
 > **官方技术契约**：严格对齐 [API_CONTRACT.md](rtlagent2026_official/docs/API_CONTRACT.md) 第六节与第七节
 
 ---
@@ -40,7 +40,7 @@
 在 **AMD Radeon 云端实例终端** 执行（`/workspace` 是持久盘，实例重启后令牌仍在）：
 
 ```bash
-echo 'export FPGACHINA_TOKEN=fc26_45f3ecb17e1cf7b65e3d2feafbffdd0e' >> /workspace/env.sh
+echo 'export FPGACHINA_TOKEN=<FPGACHINA_TOKEN>' >> /workspace/env.sh
 source /workspace/env.sh
 ```
 
@@ -90,7 +90,7 @@ sleep 15; "$HOME/.local/bin/rc-tunnel" status
 
 #### Windows PowerShell 环境（必须使用 `curl.exe`）：
 ```powershell
-curl.exe -H "Authorization: Bearer fc26_45f3ecb17e1cf7b65e3d2feafbffdd0e" <你们的公网网址>/v1/health
+curl.exe -H "Authorization: Bearer <FPGACHINA_TOKEN>" <你们的公网网址>/v1/health
 ```
 
 *(Linux / macOS 终端直接使用 `curl` 即可)*
@@ -175,7 +175,7 @@ sleep 15; "$HOME/.local/bin/rc-tunnel" status
 - **原因**：Windows PowerShell 默认把 `curl` 映射为 `Invoke-WebRequest`，不支持 Linux 风格的 `-H` 字符串参数。
 - **解法**：在 Windows PowerShell 下必须显式运行 **`curl.exe`**，或使用原生命令：
   ```powershell
-  Invoke-RestMethod -Uri "<你们的公网网址>/v1/health" -Headers @{ Authorization = "Bearer fc26_45f3ecb17e1cf7b65e3d2feafbffdd0e" }
+  Invoke-RestMethod -Uri "<你们的公网网址>/v1/health" -Headers @{ Authorization = "Bearer <FPGACHINA_TOKEN>" }
   ```
 
 ---
@@ -183,7 +183,7 @@ sleep 15; "$HOME/.local/bin/rc-tunnel" status
 ## 四、 官方核心注意事项
 
 1. **令牌保密**：
-   - 令牌 `fc26_45f3ecb17e1cf7b65e3d2feafbffdd0e` 只供本队使用，不要提交进代码仓库，也不要发到群里。
+   - 令牌 `<FPGACHINA_TOKEN>` 只供本队使用，不要提交进代码仓库，也不要发到群里。
    - 疑似泄露的，请 QQ 私信 `864371945` 申请更换。
 2. **报送通知**：
    - 网址的报送方式官方下周另行通知，**现在不用报送**。
