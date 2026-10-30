@@ -1,0 +1,33 @@
+# 构建上下文排除项：只保留镜像真正需要的东西。
+# 关键：model/ 目录要进镜像（MODEL.md、runtime_profiles.json），但权重不进。
+
+.git
+.gitignore
+.dockerignore
+
+# 运行产物
+runs/
+runs_*/
+serve/logs/
+artifacts/
+diagnostics/
+*.log
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 备份与临时
+*.bak
+*.bak_*
+*.orig
+*.rej
+
+# 权重与数据：体积过大，复现时按 MODEL.md 另行下载
+model/*.gguf
+datasets/
+
+# 本地凭据
+.env
+*.pem
