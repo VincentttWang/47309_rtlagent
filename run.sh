@@ -22,13 +22,22 @@ if [ "${VC_ROUTE:-1}" = "1" ] && [ -d "$ROOT/agent/cxd_pipeline" ]; then
     _branch=$(python3 "$ROOT/scripts/route.py" "$1/prompt.txt" 2>/dev/null || echo fpga_agent)
     if [ "$_branch" = "cxd_pipeline" ]; then
         echo "[route] cxd_pipeline" >&2
+        _route_t0=$(date +%s)
         if ! python3 -m cxd_pipeline.entry "$1" "$2" || [ ! -s "$2/solution.v" ]; then
             echo "[route] cxd_pipeline produced nothing usable, falling back" >&2
+            _left=$(( ${FPGA_DEADLINE_S:-876} - ($(date +%s) - ${_route_t0:-$(date +%s)}) - 25 ))
+            [ "$_left" -lt 60 ] && _left=60
+            export FPGA_DEADLINE_S="$_left"
+            export FPGA_TRACE_APPEND=1
             rm -f "$2/solution.v"
             exec python3 -m fpga_agent.official_entry "$1" "$2"
         fi
         if grep -qE '"name"[[:space:]]*:[[:space:]]*"[a-z_]*_synth"' "$2/trace.jsonl" 2>/dev/null; then
             echo "[route] synth path detected, discarding and redoing with fpga_agent" >&2
+            _left=$(( ${FPGA_DEADLINE_S:-876} - ($(date +%s) - ${_route_t0:-$(date +%s)}) - 25 ))
+            [ "$_left" -lt 60 ] && _left=60
+            export FPGA_DEADLINE_S="$_left"
+            export FPGA_TRACE_APPEND=1
             rm -f "$2/solution.v"
             exec python3 -m fpga_agent.official_entry "$1" "$2"
         fi

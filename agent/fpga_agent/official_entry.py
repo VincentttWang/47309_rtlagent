@@ -103,7 +103,11 @@ def solve(input_dir: Path, output_dir: Path) -> None:
     solution_file = output_dir / "solution.v"
     trace_file = output_dir / "trace.jsonl"
     solution_file.write_text("", encoding="utf-8")
-    trace_file.write_text("", encoding="utf-8")
+    if os.getenv("FPGA_TRACE_APPEND") == "1":
+        # 回退场景：保留路由那一次的记录，追加而不是清空
+        trace_file.touch(exist_ok=True)
+    else:
+        trace_file.write_text("", encoding="utf-8")
     started = time.monotonic()
     with trace_to(trace_file):
         try:
