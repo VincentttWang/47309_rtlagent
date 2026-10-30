@@ -9,6 +9,9 @@
 from __future__ import annotations
 
 import subprocess
+import tempfile
+import shutil
+import os
 
 from fpga_agent.rtl_checks import extract_port_contract
 
@@ -50,11 +53,15 @@ def syntax_ok(code: str, workdir) -> tuple[bool, bool]:
     """
     if not code.strip():
         return False, False
+    # 交付目录只允许 solution.v 与 trace，语法检查必须写在临时目录里。
+    tmp = Path(tempfile.mkdtemp(prefix="l1syntax-", dir=os.getenv("EDA_TMP", "/var/tmp")))
     try:
-        cand = workdir / "_candidate_syntax.sv"
+        cand = tmp / "candidate.sv"
         cand.write_text(code, encoding="utf-8")
         cp = subprocess.run(["xvlog", "-sv", str(cand)], capture_output=True,
-                            text=True, timeout=180)
+                            text=True, timeout=180, cwd=str(tmp))
         return cp.returncode == 0, True
     except Exception:
         return False, False
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
