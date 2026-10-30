@@ -20,8 +20,36 @@ from cxd_pipeline.task import Budget, TaskState, env_float, env_int
 
 
 def _write_trace(path: Path, events: list[dict]) -> None:
-    path.write_text("\n".join(json.dumps(event, ensure_ascii=False) for event in events) + "\n",
-                    encoding="utf-8")
+    """Append the stage events, keeping the per-call lines already on disk.
+
+    The previous version rewrote the whole file here, which silently discarded
+    every "llm" line the client had appended during the run -- the trace then
+    carried stage names only. Existing (event, ts) pairs are skipped so the
+    incremental start line is not duplicated.
+    """
+    seen: set[tuple] = set()
+    try:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.strip():
+                continue
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            seen.add((obj.get("event"), obj.get("ts")))
+    except OSError:
+        pass
+    payload = []
+    for event in events:
+        key = (event.get("event"), event.get("ts"))
+        if key in seen:
+            continue
+        seen.add(key)
+        payload.append(json.dumps(event, ensure_ascii=False))
+    if not payload:
+        return
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write("\n".join(payload) + "\n")
 
 
 def solve(input_dir: Path, output_dir: Path) -> int:
@@ -53,7 +81,8 @@ def solve(input_dir: Path, output_dir: Path) -> int:
     task.trace_path = trace_path
     events.append({"event": "start", "model": model, "budget_s": budget.total_seconds,
                    "max_subtasks": env_int("VC_MAX_SUBTASKS", 2)})
-    trace_path.write_text(json.dumps(events[-1], ensure_ascii=False) + "\n", encoding="utf-8")
+    with open(trace_path, "a", encoding="utf-8") as _h:
+        _h.write(json.dumps(events[-1], ensure_ascii=False) + "\n")
 
     # Artifacts are written where they are wanted: copying a scratch directory
     # at the end loses everything when the harness kills the task.
@@ -64,6 +93,7 @@ def solve(input_dir: Path, output_dir: Path) -> int:
     # Every prompt and reply lands in diagnostics/llm/, so a stage that
     # produced nothing can be read back instead of guessed at.
     client.log_dir = workdir / "llm"
+    client.trace_path = trace_path
     try:
         result = loop.solve(task, client, budget, workdir,
                             max_debug=env_int("VC_MAX_DEBUG", 2))

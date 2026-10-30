@@ -1,7 +1,9 @@
 """Thin client: one place that spends the budget and records what was asked."""
 from __future__ import annotations
 
+import json
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,6 +58,8 @@ class Client:
         self.effort = effort
         self.log_dir = log_dir
         self.calls = 0
+        # 逐次调用写进统一 trace.jsonl（契约第五节）
+        self.trace_path: Path | None = None
         self.inner = OpenAICompatibleClient(
             base_url=base_url or os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8000/v1"),
             api_key=api_key or os.environ.get("LOCAL_LLM_API_KEY"),
@@ -112,5 +116,34 @@ class Client:
                 + (answer.text or "")[:40000] + "\n", encoding="utf-8")
         except OSError:
             pass
+        self._emit_trace(label, prompt, answer)
         return answer
+
+    def _emit_trace(self, label: str, prompt: str, answer: "Answer") -> None:
+        """One JSONL line per model call, same shape as the fpga_agent trace.
+
+        The contract asks for every tool and model call; keeping the verbose
+        exchange in diagnostics/ is for humans, not for the organisers, because
+        that directory never leaves the request.
+        """
+        path = getattr(self, "trace_path", None)
+        if path is None:
+            return
+        try:
+            line = json.dumps({
+                "ts": time.time(),
+                "tool": "llm",
+                "label": label,
+                "model": self.model,
+                "seconds": round(getattr(answer, "seconds", 0.0), 3),
+                "tokens_out": getattr(answer, "tokens_out", None),
+                "finish": getattr(answer, "finish", None),
+                "error": getattr(answer, "error", None),
+                "prompt_chars": len(prompt or ""),
+                "output_chars": len(getattr(answer, "text", "") or ""),
+            }, ensure_ascii=False)
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        except Exception:
+            pass
 
