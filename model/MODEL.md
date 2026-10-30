@@ -63,7 +63,7 @@
 | 权重（Q6_K, 22.22 GiB） | 22.22 GB |
 | KV / SSM state（2 slot × 16384 ctx，flash-attn） | ≈ 1.1 GB |
 | HIP 上下文与计算缓冲 | ≈ 1.0 GB |
-| **合计（实测，服务自报 `vram_gb`）** | **29.2 GB（`/v1/health` 实测 28.5–29.2）（< 32 GB）** |
+| **合计（实测，服务自报 `vram_gb`）** | **26.2 GB（`-c 36864 / -np 2`，`/v1/health` 实测）（< 32 GB）** |
 
 实测方式：
 
@@ -87,7 +87,7 @@ ls -l /proc/$(pgrep -f llama-server)/fd | grep -c renderD  # 必须为 1，证�
 
 | 项 | 值 | 依据 |
 |---|---|---|
-| 单请求上下文 `max_model_len` | 16384 | `-c 32768 / -np 2` |
+| 单请求上下文 `max_model_len` | 18432 | `-c 32768 / -np 2` |
 | agent 单次输出上限 | 8192 tok | `AGENT_MAX_TOKENS`（= `LLM_MAX_TOKENS`） |
 | 基线单次输出上限 | 16384 tok | `baseline.py` 单次直出 |
 | prompt 预留 | 2048 tok | `prompt_reserve_tokens` |

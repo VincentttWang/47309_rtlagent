@@ -17,7 +17,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODEL_NAME="${MODEL_NAME:-qwen3.8-27b}"
 MODEL_GGUF="${MODEL_GGUF:-/workspace/model/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q6_K.gguf}"
 PORT="${PORT:-8000}"
-CTX_SIZE="${CTX_SIZE:-32768}"
+CTX_SIZE="${CTX_SIZE:-36864}"
 PARALLEL="${PARALLEL:-2}"
 THREADS="${THREADS:-8}"
 # MTP 自投机解码。该 GGUF 带 qwen35.nextn 头（blk.64.nextn.*，约 30 MB）；

@@ -18,11 +18,13 @@
     ]
   },
   "context": {
-    "max_model_len": 16384,
+    "max_model_len": 18432,
     "baseline_max_output_tokens": 16384,
     "prompt_reserve_tokens": 2048,
     "max_output_tokens": 8192,
-    "rope_scaling": null
+    "rope_scaling": null,
+    "vram_gb": 26.2,
+    "notes": "llama-server -c 36864 -np 2 => 18432 per slot, enough for the official 16384 output budget plus prompt."
   },
   "serving": {
     "backend": "llamacpp",
