@@ -35,3 +35,6 @@ xsim.dir/
 *.pb
 xilog.pb
 .ipynb_checkpoints/
+
+# 本地留档：已从提交物移出的旧实现
+legacy/
