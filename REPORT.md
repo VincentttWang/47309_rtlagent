@@ -70,19 +70,21 @@ pyslang 12.0.0替换支持范围内的RTL端口、类型、位宽、索引及赋
 
 ## 3. 模型与推理栈
 
-当前默认切回GPT-OSS 20B（MXFP4），服务ID为`gpt-oss-20b`，选定revision
-`6cee5e81ee83917806bbde320786a8fb61efebee`；云端部署尚待验证。
-当前服务上下文配置24576；正式入口默认900秒墙钟上限，代码输出4096。
-官方原版baseline输出上限16384，请求超时840秒。所有Agent阶段及baseline
-统一读取manifest中的low思考设置；旧的medium/high阶段覆盖不再发到服务端。
-临时目录默认/var/tmp/eda，流式评分默认3个worker，为Agent内部EDA预留资源。
-两份Harmony词表随镜像离线提供，启动不下载。新配置尚待云端重启和同环境复测。
-AWQ配置及旧输出保留；模型切换效果仍须同环境实测，不能沿用旧成绩作为当前结论。
-历史开发使用过GPT-OSS 20B、Qwen3-8B、DeepSeek蒸馏模型与Ollama，遇到规划
-截断、服务端参数兼容和连接问题；不能仅凭这些现象断定某模型能力不足。
-没有项目内微调步骤。最终 revision、量化核验、服务构建和实测峰值显存
-须与 model/MODEL.md、manifest.json 一致。
-权重加载内存不等于总显存；48GB 开发卡上 0.85 利用率不能证明满足 32GB。
+主模型为 Qwen3.8-27B 的 GGUF 权重 `Qwen3.8-27B-Q6_K.gguf`（Q6_K 量化，
+23,860,565,728 字节，SHA-256 `539041d2cf400b02f53a53cae54339ea65103d276645a34a68eac1c8d69a9db3`），
+由本地 llama.cpp `llama-server`（0.4.0-dev, commit f114f91）以
+`-m … --host 127.0.0.1 --port 8000 --alias qwen3.8-27b -c 24576 -np 1 -ngl 99 --threads 8`
+拉起，服务 ID `qwen3.8-27b`，只监听回环，单槽串行执行。
+权重加载完成后实测单卡稳态显存 23.52 GiB（25,252,196,352 字节，48 GiB 卡），
+低于 32 GB 上限；读数取自 `/sys/class/drm/card8/device/mem_info_vram_used`。
+上下文 24576；Agent 单次输出上限 8192，官方 baseline 输出上限 16384、请求超时 840 秒；
+整题墙钟上限 900 秒。临时目录默认 `/var/tmp/eda`，流式评分默认 3 个 worker。
+Agent 与 baseline 共用同一服务、同一权重、同一 `generation` 段
+（`{"chat_template_kwargs": {"enable_thinking": false}}`），不做逐题或逐请求的思考切换。
+没有辅助模型，没有项目内微调，运行期无外网访问。
+以上数值与 `model/MODEL.md`、`manifest.json` 一致；更换权重、量化档位或上下文
+须同时更新三处并重新实测显存。历史开发阶段用过 GPT-OSS 20B、Qwen3-8B 与 Ollama，
+相关配置和成绩不代表当前方案。
 
 ## 4. 智能体设计
 
@@ -224,12 +226,12 @@ TIKTOKEN_ENCODINGS_BASE；执行 serve/vllm.sh 启动同一推理服务。
 - 本轮核对的官方提交：afd135e7ba5f6ec4c6d77e7c927c894327537801
 - AMD ROSS：https://github.com/Xilinx/ross-ai-assistant
 - ROSS 仿真技能：https://github.com/Xilinx/ross-ai-assistant/tree/main/skills/vivado-simulate-rtl
-- 模型：https://huggingface.co/openai/gpt-oss-20b
+- 模型：Qwen3.8-27B GGUF 权重（Q6_K），本地部署，来源与校验和见 `model/MODEL.md`
 
 借鉴范围：官方赛道提供提交/基线/评分边界；ROSS提供技能的适用条件、前置检查、
 证据与结果组织方式，未移植整套ROSS代码或文档向量库。当前无可核查的论文架构
 复现声明，也未记录`fuxingxin/FPGA-Agent`代码移植；讨论过VerilogCoder等论文不等于
-已复现。上述GPT-OSS链接是历史模型来源，当前AWQ精确来源与revision待核实。
+已复现。当前权重的上游发布地址尚未在本环境核对，以文件 SHA-256 作为定位依据。
 
 ## 12. 附录
 
