@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from verilogcoder import boolmin, interface
+from cxd_pipeline import boolmin, interface
 
 DONT_CARE = {"x", "d", "-", "?", "z"}
 LABEL = re.compile(r"([A-Za-z_]\w*)(?:\[\s*(\d+)\s*\])?$")

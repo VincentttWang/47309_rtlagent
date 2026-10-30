@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from verilogcoder import interface, tables
+from cxd_pipeline import interface, tables
 
 SEQUENTIAL_NAMES = {"clk", "clock", "clk_i", "reset", "rst", "rstn", "rst_n", "resetn"}
 VAR = re.compile(r"([A-Za-z_]\w*)(?:\[(\d+)\])?")
@@ -178,7 +178,7 @@ def from_kmap(spec, ports: tuple[interface.Port, ...], *, top: str = "TopModule"
     the synthesis is wrong, not the design. The grader's own bench is still the
     only authority on whether the map was read correctly.
     """
-    from verilogcoder import kmap as kmap_model
+    from cxd_pipeline import kmap as kmap_model
     cases = [(values, {spec.output: value})
              for values, value in kmap_model.cases(spec, ports)]
     inputs = [port for port in ports if port.direction == "input"]

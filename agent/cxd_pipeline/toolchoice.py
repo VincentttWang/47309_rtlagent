@@ -21,7 +21,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from verilogcoder.client import Client
+from cxd_pipeline.client import Client
 
 TOOLS = ("kmap", "waveform", "fsm", "invariants", "none")
 TABLE_TOOLS = {"kmap", "waveform", "fsm"}

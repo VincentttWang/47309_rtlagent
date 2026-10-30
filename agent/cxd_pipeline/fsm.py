@@ -25,7 +25,7 @@ import random
 import re
 from dataclasses import dataclass, field
 
-from verilogcoder import boolmin, interface
+from cxd_pipeline import boolmin, interface
 
 STATE_NAME = re.compile(r"[^A-Za-z0-9_]")
 
@@ -249,7 +249,7 @@ def _combo_values(inputs: list[interface.Port]) -> list[tuple[int, ...]]:
 
 def parse(payload: dict, ports: tuple[interface.Port, ...],
           prompt: str) -> tuple[Fsm | None, list[str]]:
-    from verilogcoder.kmap import quote_appears
+    from cxd_pipeline.kmap import quote_appears
 
     if not isinstance(payload, dict):
         return None, ["response is not a JSON object"]
@@ -909,7 +909,7 @@ def logic_module(machine: Fsm, ports: tuple[interface.Port, ...],
 
 def logic_bench(machine: Fsm, ports: tuple[interface.Port, ...], *,
                 top: str = "TopModule") -> str:
-    from verilogcoder import tablebench
+    from cxd_pipeline import tablebench
 
     inputs = [port for port in ports if port.direction == "input"]
     outputs = [port for port in ports if port.direction == "output"]

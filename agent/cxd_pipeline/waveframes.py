@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from verilogcoder import boolmin, interface
+from cxd_pipeline import boolmin, interface
 
 CLOCK = {"clk", "clock", "clk_i", "clock_i"}
 UNKNOWN = {-1}
@@ -66,7 +66,7 @@ class WaveMachine:
 
 def parse(payload: dict, ports: tuple[interface.Port, ...],
           prompt: str) -> tuple[Frames | None, list[str]]:
-    from verilogcoder.kmap import quote_appears
+    from cxd_pipeline.kmap import quote_appears
 
     if not isinstance(payload, dict):
         return None, ["response is not a JSON object"]

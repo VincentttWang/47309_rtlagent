@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """题型路由器：只按**结构特征**分类，绝不按题名。
 
-输出：verilogcoder | fpga_agent（默认）。
+输出：cxd_pipeline | fpga_agent（默认）。
 判别依据全部来自题面文本，可解释、可审计：
   * K-map 网格（Karnaugh / 行列 Gray 码）
   * 真值表（表头 + 全 0/1 行）
   * one-hot 状态转移边表（-->）
-命中任一 → verilogcoder，其余 → fpga_agent。
+命中任一 → cxd_pipeline，其余 → fpga_agent。
 """
 import re
 import sys
@@ -20,13 +20,13 @@ EDGE = re.compile(r"^\s*\w+\s*\([^)]*\)\s*--.+?-->\s*\w+\s*$", re.M)
 
 def classify(prompt: str) -> str:
     if KARNAUGH.search(prompt):
-        return "verilogcoder"
+        return "cxd_pipeline"
     if len(KMAP_GRID.findall(prompt)) >= 2:
-        return "verilogcoder"
+        return "cxd_pipeline"
     if TRUTH_HEAD.search(prompt) and len(TRUTH_ROW.findall(prompt)) >= 4:
-        return "verilogcoder"
+        return "cxd_pipeline"
     if len(EDGE.findall(prompt)) >= 3:
-        return "verilogcoder"
+        return "cxd_pipeline"
     return "fpga_agent"
 
 

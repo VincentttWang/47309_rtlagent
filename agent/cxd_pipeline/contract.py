@@ -48,7 +48,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from verilogcoder import interface
+from cxd_pipeline import interface
 
 # Order matters: the first pattern that fires names the operation, and the
 # earliest entries are the most specific. `main`'s ordering is preserved as it

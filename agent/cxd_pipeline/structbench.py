@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import random
 
-from verilogcoder import interface
+from cxd_pipeline import interface
 
 CLOCK = {"clk", "clock", "clk_i", "clock_i"}
 

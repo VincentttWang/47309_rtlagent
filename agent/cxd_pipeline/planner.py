@@ -9,9 +9,9 @@ from __future__ import annotations
 import json
 import re
 
-from verilogcoder import prompts
-from verilogcoder.client import Client
-from verilogcoder.task import extract_fences, extract_module
+from cxd_pipeline import prompts
+from cxd_pipeline.client import Client
+from cxd_pipeline.task import extract_fences, extract_module
 
 _JSON_OBJECT = re.compile(r"\{.*\}", re.S)
 

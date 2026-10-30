@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from verilogcoder import interface
+from cxd_pipeline import interface
 
 KINDS = {"implies", "equals", "range", "after"}
 MAX_BITS = 10

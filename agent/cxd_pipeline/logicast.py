@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from verilogcoder import boolmin, interface
+from cxd_pipeline import boolmin, interface
 
 # The operator table is the contract, and it is written the way the language is
 # written rather than the way one problem happened to be worded. Every entry maps
@@ -804,7 +804,7 @@ def module(graph: Logic, ports: tuple[interface.Port, ...],
 
 def bench(graph: Logic, ports: tuple[interface.Port, ...],
           stimuli: list[dict], values: list[dict], top: str = "TopModule") -> str:
-    from verilogcoder import tablebench
+    from cxd_pipeline import tablebench
 
     inputs = [port for port in ports if port.direction == "input"]
     outputs = [port for port in ports if port.direction == "output"]

@@ -1,4 +1,4 @@
-"""Official task entry: ``python3 -m verilogcoder.entry <input_dir> <output_dir>``.
+"""Official task entry: ``python3 -m cxd_pipeline.entry <input_dir> <output_dir>``.
 
 Same contract as before: read only ``prompt.txt`` (+ optional ``interface.txt``),
 write ``solution.v`` and ``trace.jsonl``. The scratch directory is kept under
@@ -14,9 +14,9 @@ import time
 import traceback
 from pathlib import Path
 
-from verilogcoder import loop
-from verilogcoder.client import Client
-from verilogcoder.task import Budget, TaskState, env_float, env_int
+from cxd_pipeline import loop
+from cxd_pipeline.client import Client
+from cxd_pipeline.task import Budget, TaskState, env_float, env_int
 
 
 def _write_trace(path: Path, events: list[dict]) -> None:

@@ -12,17 +12,17 @@ export MODEL_NAME="${MODEL_NAME:-qwen3.8-27b}"
 export PYTHONPATH="$ROOT/agent${PYTHONPATH:+:$PYTHONPATH}"
 export FPGA_TASK_PROCESS_GROUP=1
 
-# 题型路由：表类题（K-map / 真值表 / one-hot 边表）交给 verilogcoder，
+# 题型路由：表类题（K-map / 真值表 / one-hot 边表）交给 cxd_pipeline，
 # 其余一律走本仓库的 fpga_agent。判据是题面结构特征，不是题名。
 #
-# 合规闸门：verilogcoder 保留着 *_synth 回退路径，那条路径由 Python 直接拼出
+# 合规闸门：cxd_pipeline 保留着 *_synth 回退路径，那条路径由 Python 直接拼出
 # RTL，规则要求设计由模型生成。这里在跑完后检查 trace，只要出现 *_synth 就
 # 丢弃它的产物，用我们自己的智能体重做——宁可慢，不能违规。
-if [ "${VC_ROUTE:-1}" = "1" ] && [ -d "$ROOT/agent/verilogcoder" ]; then
+if [ "${VC_ROUTE:-1}" = "1" ] && [ -d "$ROOT/agent/cxd_pipeline" ]; then
     _branch=$(python3 "$ROOT/scripts/route.py" "$1/prompt.txt" 2>/dev/null || echo fpga_agent)
-    if [ "$_branch" = "verilogcoder" ]; then
-        echo "[route] verilogcoder" >&2
-        python3 -m verilogcoder.entry "$1" "$2" || true
+    if [ "$_branch" = "cxd_pipeline" ]; then
+        echo "[route] cxd_pipeline" >&2
+        python3 -m cxd_pipeline.entry "$1" "$2" || true
         if grep -qE '"name"[[:space:]]*:[[:space:]]*"[a-z_]*_synth"' "$2/trace.jsonl" 2>/dev/null; then
             echo "[route] synth path detected, discarding and redoing with fpga_agent" >&2
             rm -f "$2/solution.v"

@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from verilogcoder import boolmin, interface
+from cxd_pipeline import boolmin, interface
 
 UNKNOWN = {"x", "z", "-", "?"}
 HOLD = "hold"
@@ -69,7 +69,7 @@ def _cell(text, width: int) -> int | None | str:
 
 def parse(payload: dict, ports: tuple[interface.Port, ...],
           prompt: str) -> tuple[ComboTable | None, list[str]]:
-    from verilogcoder.kmap import quote_appears
+    from cxd_pipeline.kmap import quote_appears
 
     if not isinstance(payload, dict):
         return None, ["response is not a JSON object"]
@@ -268,7 +268,7 @@ def module(table: ComboTable, ports: tuple[interface.Port, ...],
 
 def bench(table: ComboTable, ports: tuple[interface.Port, ...],
           top: str = "TopModule") -> str:
-    from verilogcoder import tablebench
+    from cxd_pipeline import tablebench
 
     rows = cases(table)
     if not rows:

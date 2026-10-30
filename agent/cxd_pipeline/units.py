@@ -33,8 +33,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from verilogcoder import interface
-from verilogcoder.invariants import passage_appears
+from cxd_pipeline import interface
+from cxd_pipeline.invariants import passage_appears
 
 # A role is a job a port does. The template says which jobs it needs; the model
 # says which port of this problem does each job. Roles are optional unless the

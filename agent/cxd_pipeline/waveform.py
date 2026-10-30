@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from verilogcoder.graph import Graph, base_name, build, source_excerpt
+from cxd_pipeline.graph import Graph, base_name, build, source_excerpt
 
 _VAR = re.compile(r"\$var\s+\S+\s+(\d+)\s+(\S+)\s+([^$]+?)\s*\$end")
 _SCALAR = re.compile(r"^([01xXzZ])(\S+)$")

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fpga_agent.llm import GenerationTimeoutError, OpenAICompatibleClient
 
-from verilogcoder.task import Budget
+from cxd_pipeline.task import Budget
 
 # Two knobs that only exist because decode speed is a property of the backend.
 # The 300 s cap and the 16384-token output budget were both sized for vLLM on a

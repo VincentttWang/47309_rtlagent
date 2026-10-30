@@ -10,14 +10,14 @@ from __future__ import annotations
 import json
 import re
 
-from verilogcoder import fsm as fsm_model
-from verilogcoder import interface
-from verilogcoder import kmap as kmap_model
-from verilogcoder import invariants as inv_model
-from verilogcoder import logicast
-from verilogcoder import units as unit_model
-from verilogcoder import wavecombo
-from verilogcoder import waveframes
+from cxd_pipeline import fsm as fsm_model
+from cxd_pipeline import interface
+from cxd_pipeline import kmap as kmap_model
+from cxd_pipeline import invariants as inv_model
+from cxd_pipeline import logicast
+from cxd_pipeline import units as unit_model
+from cxd_pipeline import wavecombo
+from cxd_pipeline import waveframes
 
 DIAGRAM = re.compile(r"^\s*\S+\s*(\([^)]*\))?\s*-{2,}[^>]*->", re.M)
 

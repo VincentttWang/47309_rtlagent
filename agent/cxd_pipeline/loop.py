@@ -10,14 +10,14 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from verilogcoder import (contract, extract, fsm, interface, kmap, logicast, planner,
+from cxd_pipeline import (contract, extract, fsm, interface, kmap, logicast, planner,
                           prompts, invariants as inv_model, router, simulate,
                           structbench, structure, system, tablebench, toolchoice,
                           wavecombo, waveframes, waveform)
-from verilogcoder import units as unit_model
-from verilogcoder.icl import ICL_EXAMPLES
-from verilogcoder.client import Client
-from verilogcoder.task import Budget, TaskState, env_flag, env_int, extract_module
+from cxd_pipeline import units as unit_model
+from cxd_pipeline.icl import ICL_EXAMPLES
+from cxd_pipeline.client import Client
+from cxd_pipeline.task import Budget, TaskState, env_flag, env_int, extract_module
 
 _INPUTS = re.compile(r"\binput\b[^,;)\n]*", re.I)
 
