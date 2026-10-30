@@ -22,7 +22,7 @@
 
 ```
                     ┌──────────────────────────────────────────┐
-   题面 prompt ───► │ understand/  读题与契约抽取                │
+   题面 prompt ───► │ fpga_agent  读题与契约抽取                │
    (+interface)     │  · 端口表 / 复位极性 / 时钟沿 / 表结构     │
                     └───────────────┬──────────────────────────┘
                                     ▼
@@ -140,14 +140,16 @@
 
 ### 5.1 技能清单
 
+正式技能包位于 `skill/`，共四个技能，每个含 `SKILL.md` 与 references：
+
 | 技能 | 形态 | 作用 |
 |---|---|---|
-| 题型 guidance | 12 段提示块 | FSM/K-map/计数器/移位/串行协议等的结构约束 |
-| 端口契约检查 | 确定性脚本 | 缺失/多余端口、位宽、符号、索引范围 |
-| 驱动冲突检查 | 确定性脚本 | 多驱动、隐式 net |
-| Vivado 报错库 | 16 KB JSON | 错误码 → 根因 → 修法 |
-| 输入重排 | 确定性脚本 | K-map 网格 → 逐行真值表；边表 → 按目标状态分组的入边 |
-| 失败现场 | 产物目录 | 每题保留四阶段 EDA 完整输出，供归因 |
+| `rtl-module-interface-contract` | SKILL.md + references | 端口表/位宽/方向的契约化与校验规则 |
+| `rtl-semantic-planning` | SKILL.md + references | 语义卡片：题型识别、状态集合、时序约定 |
+| `rtl-public-verification-repair` | SKILL.md + references | 自测台构造与"只修可定位失败"的修复策略 |
+| `vivado-diagnostic-retrieval` | SKILL.md + references | 错误码 → 根因 → 修法（16 KB JSON 为数据源） |
+
+另有两类**确定性实现**（不是技能，是代码里的检查与重排）：端口/位宽/驱动冲突检查、K-map 与边表的输入重排。
 
 ### 5.2 提炼过程
 
@@ -231,7 +233,7 @@ Radeon Cloud W7900 单卡；Vivado 2026.1；判定器件 `xczu3eg-sbva484-1-e`�
 ### 7.1 构建
 
 ```bash
-docker build -t rtlagent .
+docker build --build-arg BASE_IMAGE=<赛方 ROCm+Vivado 基础镜像> -t rtlagent .
 # 权重不随镜像分发，按 model/MODEL.md 的地址与 revision 下载后挂载到 /workspace/model
 ```
 

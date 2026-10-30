@@ -1,6 +1,6 @@
 # Local model serving for the RTL Agent
 
-`vllm.sh` is the selected GPT-OSS 20B serving path. It is a configurable
+`serve_llamacpp.sh` is the selected path: llama.cpp (ROCm) serving Qwen3.8-27B (GGUF Q6_K). `vllm.sh` is kept only as an alternative backend and is not used by `start.sh`. It is a configurable
 launcher, not a validated ROCm deployment. It deliberately requires a local
 model directory and measured context/VRAM settings; it neither downloads model
 weights nor installs packages at startup.
