@@ -94,6 +94,7 @@ def solve(input_dir: Path, output_dir: Path) -> int:
     # produced nothing can be read back instead of guessed at.
     client.log_dir = workdir / "llm"
     client.trace_path = trace_path
+    os.environ["VC_TRACE_PATH"] = str(trace_path)
     try:
         result = loop.solve(task, client, budget, workdir,
                             max_debug=env_int("VC_MAX_DEBUG", 2))

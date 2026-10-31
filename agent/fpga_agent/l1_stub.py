@@ -89,7 +89,19 @@ def elaborate_ok(code: str, workdir, top: str = "TopModule") -> tuple[bool, bool
             return False, True
         elab = subprocess.run(["xelab", "-s", "snap", top], cwd=str(tmp),
                               capture_output=True, text=True, timeout=180)
-        return elab.returncode == 0, True
+        if elab.returncode == 0:
+            return True, True
+        # 非零退出不一定是设计错。授权、库、快照缺失属于基础设施故障，
+        # 这种情况返回"未确认"，让调用方保留候选而不是换成空壳。
+        # 只认真正的授权/工具故障。曾把 "library work" 列在这里，而它出现在
+        # 正常的 "Static elaboration ... in library work failed" 里，导致坏设计
+        # 被判成环境问题而不拒绝。
+        INFRA_HINTS = ("license", "Licensing", "feature", "Cannot checkout",
+                       "Failed to checkout", "command not found")
+        blob = (elab.stdout or "") + (elab.stderr or "")
+        if any(h.lower() in blob.lower() for h in INFRA_HINTS):
+            return False, False
+        return False, True
     except Exception:
         return False, False
     finally:

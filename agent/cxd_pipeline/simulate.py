@@ -1,12 +1,9 @@
-"""Stage 4: run the candidate and its testbench in Vivado xsim.
-
-Everything the repair stage knows comes from here: a pass marker, or a
-``MISMATCH`` line with the signal, the expected value, the actual value and the
-time. No regex on error prose beyond that contract.
-"""
 from __future__ import annotations
 
+import json
 import os
+import time
+
 import re
 import shutil
 import subprocess
@@ -65,6 +62,13 @@ def _tool(name: str) -> str | None:
 
 
 def _run(command: list[str], cwd: Path, timeout: float) -> tuple[int, str]:
+    started = time.monotonic()
+    rc, output = _run_inner(command, cwd, timeout)
+    _emit_tool_trace(command, rc, output, time.monotonic() - started)
+    return rc, output
+
+
+def _run_inner(command: list[str], cwd: Path, timeout: float) -> tuple[int, str]:
     try:
         finished = subprocess.run(command, cwd=str(cwd), timeout=timeout,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -178,3 +182,25 @@ def run(module: str, testbench: str, workdir: Path, *, top: str = "TopModule",
         return SimResult(kind="mismatch", log=log[-4000:], mismatches=mismatches,
                          vcd=vcd_path, log_path=str(log_file))
     return SimResult(kind="sim_error", log=log[-4000:], vcd=vcd_path, log_path=str(log_file))
+
+
+def _emit_tool_trace(command: list[str], rc: int, output: str, seconds: float) -> None:
+    """One JSONL line per external tool call, as the contract asks.
+
+    The trace path comes from the entry point through the environment so this
+    module does not need a new parameter on three return paths.
+    """
+    path = os.getenv("VC_TRACE_PATH")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({
+                "ts": time.time(),
+                "tool": Path(str(command[0])).stem,
+                "rc": rc,
+                "seconds": round(seconds, 3),
+                "excerpt": (output or "")[-600:],
+            }, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
