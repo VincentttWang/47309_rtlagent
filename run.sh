@@ -32,7 +32,9 @@ if [ "${VC_ROUTE:-1}" = "1" ] && [ -d "$ROOT/agent/cxd_pipeline" ]; then
             rm -f "$2/solution.v"
             exec python3 -m fpga_agent.official_entry "$1" "$2"
         fi
-        if grep -qE '"name"[[:space:]]*:[[:space:]]*"[a-z_]*_synth"' "$2/trace.jsonl" 2>/dev/null; then
+        # 事件在两个地方写：task.record 写 "stage"，_write_trace 写 "event"/"name"。
+# 只匹配 "name" 会漏掉实时写入的全部 synth 记录，闸门等于没装。
+if grep -qE '"(name|stage|event|tool)"[[:space:]]*:[[:space:]]*"[a-z_]*_synth"' "$2/trace.jsonl" 2>/dev/null; then
             echo "[route] synth path detected, discarding and redoing with fpga_agent" >&2
             _left=$(( ${FPGA_DEADLINE_S:-876} - ($(date +%s) - ${_route_t0:-$(date +%s)}) - 25 ))
             [ "$_left" -lt 60 ] && _left=60
