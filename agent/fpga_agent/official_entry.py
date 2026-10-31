@@ -275,6 +275,14 @@ def solve(input_dir: Path, output_dir: Path) -> None:
                                 _ship = False
                                 record("final_syntax_reject", ok=False, stub=True,
                                        detail="候选未通过 xvlog，改用接口空壳")
+                            if _ship:
+                                # xvlog 放过、xelab 才失败的写法（越界切片等）以前直接
+                                # 判 L0。同样的 checked 保险：工具不可用时不误伤候选。
+                                _eok, _echecked = _stub_mod.elaborate_ok(rtl, output_dir)
+                                if _echecked and not _eok:
+                                    _ship = False
+                                    record("final_elaborate_reject", ok=False, stub=True,
+                                           detail="候选未通过 xelab，改用接口空壳")
                         if _ship:
                             solution_file.write_text(rtl, encoding="utf-8")
                         else:

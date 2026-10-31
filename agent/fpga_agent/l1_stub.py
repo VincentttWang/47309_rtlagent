@@ -69,3 +69,28 @@ def syntax_ok(code: str, workdir) -> tuple[bool, bool]:
         return False, False
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def elaborate_ok(code: str, workdir, top: str = "TopModule") -> tuple[bool, bool]:
+    """xvlog 通过后再做一次 xelab 精化。返回 (通过与否, 是否真的检查过)。
+
+    xvlog 对越界切片一类的写法连 warning 都不报（实测 float_multi 的
+    Processing[63:32] 对 32 位端口），到 xelab 才失败。第二个返回值和
+    syntax_ok 一样是保险：工具不可用时返回 (False, False)，调用方保留候选。
+    """
+    if not code or not code.strip():
+        return False, False
+    tmp = Path(tempfile.mkdtemp(prefix="l1elab-", dir=os.getenv("EDA_TMP", "/var/tmp")))
+    try:
+        (tmp / "dut.sv").write_text(code, encoding="utf-8")
+        lint = subprocess.run(["xvlog", "-sv", "dut.sv"], cwd=str(tmp),
+                              capture_output=True, text=True, timeout=180)
+        if lint.returncode != 0:
+            return False, True
+        elab = subprocess.run(["xelab", "-s", "snap", top], cwd=str(tmp),
+                              capture_output=True, text=True, timeout=180)
+        return elab.returncode == 0, True
+    except Exception:
+        return False, False
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
