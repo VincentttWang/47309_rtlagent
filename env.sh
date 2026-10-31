@@ -103,3 +103,7 @@ export FLEXLM_TIMEOUT="${FLEXLM_TIMEOUT:-300000000}"
 export FLEXLM_TIMEOUT="${FLEXLM_TIMEOUT:-300000000}"
 
 echo "[*] 环境加载完毕: Vivado=$(which vivado 2>/dev/null || echo '未检测到，请确认镜像路径'), 模型后端=$LLM_BASE_URL, 临时盘=$EDA_TMP"
+
+# 波形表题（VerilogEval 的 circuit*.v）：让模型读表并写模块，而不是脚本合成。
+# 实测 5 道原 L1 的 circuit 题，3 道转为 L3，trace 中无 *_synth。
+export VC_WAVE_HANDOFF=1

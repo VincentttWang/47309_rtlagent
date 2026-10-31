@@ -15,6 +15,8 @@ KARNAUGH = re.compile(r"karnaugh|K-map|卡诺", re.I)
 KMAP_GRID = re.compile(r"^\s*[01]{2}\s+\|\s*[01]\s*\|", re.M)
 TRUTH_HEAD = re.compile(r"^\s*\w+\s*\|(\s*\w+\s*\|)+\s*$", re.M)
 TRUTH_ROW = re.compile(r"^\s*[01]\s*\|(\s*[01]\s*\|)+\s*$", re.M)
+WAVE_HEAD = re.compile(r"^\s*time\s+\w+(\s+\w+)+\s*$", re.M)
+WAVE_ROW = re.compile(r"^\s*\d+ns\s+[01xX]\s", re.M)
 EDGE = re.compile(r"^\s*\w+\s*\([^)]*\)\s*--.+?-->\s*\w+\s*$", re.M)
 
 
@@ -26,6 +28,9 @@ def classify(prompt: str) -> str:
     if TRUTH_HEAD.search(prompt) and len(TRUTH_ROW.findall(prompt)) >= 4:
         return "cxd_pipeline"
     if len(EDGE.findall(prompt)) >= 3:
+        return "cxd_pipeline"
+    # 波形表：表头 time + 若干 "<N>ns 0/1/x ..." 行。HVAC 的 circuit*.v 都是这种题面。
+    if WAVE_HEAD.search(prompt) and len(WAVE_ROW.findall(prompt)) >= 4:
         return "cxd_pipeline"
     return "fpga_agent"
 
