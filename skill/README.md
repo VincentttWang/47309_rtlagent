@@ -9,6 +9,15 @@ This directory documents reusable, task-independent RTL checks that are implemen
 | `vivado-diagnostic-retrieval` | `knowledge.py::VivadoKnowledgeBase.retrieve` | Actual diagnostic signature matches; category alone never selects guidance |
 | `rtl-semantic-planning` | `design_contract.py`, `semantic_contract.py`, `semantic_ir.py`, `generation.py` | Public timing/state obligations and structured plan quality |
 
+### Files per skill
+
+Every skill ships a `SKILL.md`. Only `rtl-public-verification-repair` also carries
+`references/implementation-map.md`, which maps each claim to the Python function that
+implements it. The other three are self-contained: their bodies name the implementing
+module and the activation condition directly, so a separate reference file would
+duplicate code that changes more often than the prose. Absence of a `references/`
+directory is therefore intentional, not an incomplete bundle.
+
 The prose in `SKILL.md` is documentation of an existing deterministic check, not a second prompt injected into the model. This avoids silently changing generation behavior. The Agent's controller calls the implementation directly and its issues can enter the normal repair feedback. No evaluator reference RTL or hidden testbench is used by this skill.
 
 Before submission, add measured evidence and a reproducible enable/disable comparison to `REPORT.md`; do not claim a score improvement from the existence of a skill file alone.
