@@ -43,10 +43,10 @@ controller.total_timeout_seconds = deadline − start
 
 ## 4. 上下文与 token 预算
 
-每槽上下文 = `-c 32768 / -np 2 = 16384`。
+每槽上下文 = `-c 36864 / -np 2 = 18432`。
 
 ```
-实际输出上限 = min(LLM_MAX_TOKENS(8192), 16384 − prompt_tokens − 512)
+实际输出上限 = min(LLM_MAX_TOKENS(8192), 18432 − prompt_tokens − 512)
 ```
 
 `llm.py:estimate_prompt_tokens()` 通过服务端 `/tokenize` 拿真实 prompt 长度（注意端点在服务根路径，不在 `/v1` 下）。

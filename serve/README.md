@@ -7,7 +7,7 @@ weights nor installs packages at startup.
 
 Required variables: `MODEL_DIR` (pre-downloaded Hugging Face-format weights),
 `MAX_MODEL_LEN`, and `GPU_MEMORY_UTILIZATION`. Optional variables:
-`MODEL_NAME` (default `gpt-oss-20b`), `PORT` (default `8000`), and
+`MODEL_NAME` (default `qwen3.8-27b`), `PORT` (default `8000`), and
 `HIP_VISIBLE_DEVICES` (default `0`). The model service listens on
 `127.0.0.1`; do not publish port 8000 directly. Set the Agent's
 `LLM_BASE_URL=http://127.0.0.1:8000/v1` and `MODEL_NAME` to the same name

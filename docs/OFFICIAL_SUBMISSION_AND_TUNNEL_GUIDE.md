@@ -1,6 +1,6 @@
 # 官方投题服务与公网隧道配置测通手册 (队号: 47309)
 
-> **当前状态**：**已通过全链路实测验证** (`ready: true, track: rtl, model: gpt-oss-20b`)  
+> **状态**：**已通过全链路实测验证** (`ready: true, track: rtl, model: qwen3.8-27b`)  
 > **适用队伍**：47309 队  
 > **赛道分类**：FPGA 赛道 AMD 3.1 RTL Track (`"track": "rtl"`)  
 > **队伍专用令牌 (Token)**：`<FPGACHINA_TOKEN>`  
@@ -98,7 +98,7 @@ curl.exe -H "Authorization: Bearer <FPGACHINA_TOKEN>" <你们的公网网址>/v1
 #### 判定标准：
 返回包含 `"ready": true`，并且 `track` 为 `"rtl"`，就说明整条链路已彻底测通：
 ```json
-{"ready": true, "track": "rtl", "model": "gpt-oss-20b", "vram_gb": 40.18}
+{"ready": true, "track": "rtl", "model": "qwen3.8-27b", "vram_gb": 26.7}
 ```
 
 ---
