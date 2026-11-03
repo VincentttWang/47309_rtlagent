@@ -1,4 +1,6 @@
 {
+  "round": 2,
+  "role": "agent",
   "workers": 2,
   "report_schema_version": 2,
   "tasks_total": 145,
@@ -156,16 +158,16 @@
   "empty_solution_count": 0,
   "empty_solution_task_ids": [],
   "level_counts": {
-    "0": 50,
-    "1": 22,
+    "0": 0,
+    "1": 17,
     "2": 0,
-    "3": 73
+    "3": 128
   },
-  "pass_at_1_mean": 0.5338,
-  "capability_score_30": 16.01,
-  "available_records_mean": 0.5338,
+  "pass_at_1_mean": 0.9062,
+  "capability_score_30": 27.19,
+  "available_records_mean": 0.9062,
   "score_complete": true,
-  "coefficient_sum": 77.4,
+  "coefficient_sum": 131.4,
   "scored_task_ids": [
     "Prob001_zero",
     "Prob002_m2014_q4i",
@@ -326,7 +328,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.5,
+      "elapsed_s": 28.3,
       "mismatches": 0,
       "samples": 20
     },
@@ -341,7 +343,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.3,
+      "elapsed_s": 27.9,
       "mismatches": 0,
       "samples": 100
     },
@@ -356,7 +358,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.7,
+      "elapsed_s": 28.1,
       "mismatches": 0,
       "samples": 20
     },
@@ -371,7 +373,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.6,
+      "elapsed_s": 28.1,
       "mismatches": 0,
       "samples": 110
     },
@@ -386,7 +388,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.2,
+      "elapsed_s": 28.7,
       "mismatches": 0,
       "samples": 239
     },
@@ -401,7 +403,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.1,
+      "elapsed_s": 28.3,
       "mismatches": 0,
       "samples": 218
     },
@@ -416,7 +418,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.2,
+      "elapsed_s": 28.1,
       "mismatches": 0,
       "samples": 120
     },
@@ -431,7 +433,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.5,
+      "elapsed_s": 28.6,
       "mismatches": 0,
       "samples": 100
     },
@@ -446,7 +448,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.8,
+      "elapsed_s": 28.5,
       "mismatches": 0,
       "samples": 220
     },
@@ -461,7 +463,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 31.0,
+      "elapsed_s": 28.4,
       "mismatches": 0,
       "samples": 202
     },
@@ -476,7 +478,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 30.4,
+      "elapsed_s": 28.5,
       "mismatches": 0,
       "samples": 219
     },
@@ -491,7 +493,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 30.1,
+      "elapsed_s": 28.2,
       "mismatches": 0,
       "samples": 219
     },
@@ -506,7 +508,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 30.3,
+      "elapsed_s": 27.9,
       "mismatches": 0,
       "samples": 100
     },
@@ -521,7 +523,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 30.7,
+      "elapsed_s": 29.0,
       "mismatches": 0,
       "samples": 219
     },
@@ -536,22 +538,24 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.9,
+      "elapsed_s": 27.9,
       "mismatches": 0,
       "samples": 218
     },
     {
       "task_id": "Prob016_m2014_q4j",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 4.5
+      "elapsed_s": 28.6,
+      "mismatches": 0,
+      "samples": 100
     },
     {
       "task_id": "Prob017_mux2to1v",
@@ -564,7 +568,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 30.2,
+      "elapsed_s": 28.4,
       "mismatches": 0,
       "samples": 114
     },
@@ -579,7 +583,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 30.6,
+      "elapsed_s": 28.7,
       "mismatches": 0,
       "samples": 2000
     },
@@ -594,7 +598,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 30.3,
+      "elapsed_s": 27.9,
       "mismatches": 0,
       "samples": 100
     },
@@ -609,22 +613,24 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.9,
+      "elapsed_s": 28.1,
       "mismatches": 0,
       "samples": 2000
     },
     {
       "task_id": "Prob021_mux256to1v",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 29.5,
+      "mismatches": 0,
+      "samples": 2000
     },
     {
       "task_id": "Prob022_mux2to1",
@@ -637,7 +643,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.4,
+      "elapsed_s": 28.3,
       "mismatches": 0,
       "samples": 122
     },
@@ -652,7 +658,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 30.4,
+      "elapsed_s": 28.3,
       "mismatches": 0,
       "samples": 200
     },
@@ -667,7 +673,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 30.4,
+      "elapsed_s": 28.6,
       "mismatches": 0,
       "samples": 200
     },
@@ -682,22 +688,24 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 30.1,
+      "elapsed_s": 28.4,
       "mismatches": 0,
       "samples": 100
     },
     {
       "task_id": "Prob026_alwaysblock1",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.3
+      "elapsed_s": 28.2,
+      "mismatches": 0,
+      "samples": 219
     },
     {
       "task_id": "Prob027_fadd",
@@ -710,7 +718,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.7,
+      "elapsed_s": 28.9,
       "mismatches": 0,
       "samples": 214
     },
@@ -725,7 +733,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 30.3,
+      "elapsed_s": 28.5,
       "mismatches": 0,
       "samples": 100
     },
@@ -740,7 +748,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.3,
+      "elapsed_s": 28.9,
       "mismatches": 0,
       "samples": 100
     },
@@ -755,7 +763,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 33.3,
+      "elapsed_s": 32.2,
       "mismatches": 0,
       "samples": 215
     },
@@ -770,7 +778,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 35.1,
+      "elapsed_s": 33.8,
       "mismatches": 0,
       "samples": 121
     },
@@ -785,7 +793,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.5,
+      "elapsed_s": 28.1,
       "mismatches": 0,
       "samples": 21
     },
@@ -800,22 +808,24 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.8,
+      "elapsed_s": 29.1,
       "mismatches": 0,
       "samples": 116
     },
     {
       "task_id": "Prob035_count1to10",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 41.7,
+      "mismatches": 0,
+      "samples": 439
     },
     {
       "task_id": "Prob036_ringer",
@@ -828,101 +838,113 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.7,
+      "elapsed_s": 28.4,
       "mismatches": 0,
       "samples": 19
     },
     {
       "task_id": "Prob037_review2015_count1k",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 41.9,
+      "mismatches": 0,
+      "samples": 8027
     },
     {
       "task_id": "Prob038_count15",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 42.3,
+      "mismatches": 0,
+      "samples": 421
     },
     {
       "task_id": "Prob039_always_if",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 28.6,
+      "mismatches": 0,
+      "samples": 114
     },
     {
       "task_id": "Prob040_count10",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 42.1,
+      "mismatches": 0,
+      "samples": 439
     },
     {
       "task_id": "Prob041_dff8r",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 35.1,
+      "mismatches": 0,
+      "samples": 432
     },
     {
       "task_id": "Prob042_vector4",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 30.1,
+      "mismatches": 0,
+      "samples": 100
     },
     {
       "task_id": "Prob043_vector5",
       "top": "TopModule",
-      "level": 1,
-      "coefficient": 0.2,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
         "compile": true,
-        "simulate": false,
-        "synth": false
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 10.0,
-      "mismatches": 99,
+      "elapsed_s": 28.5,
+      "mismatches": 0,
       "samples": 100
     },
     {
@@ -936,61 +958,69 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.7,
+      "elapsed_s": 28.4,
       "mismatches": 0,
       "samples": 261
     },
     {
       "task_id": "Prob045_edgedetect2",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 42.7,
+      "mismatches": 0,
+      "samples": 228
     },
     {
       "task_id": "Prob046_dff8p",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 33.8,
+      "mismatches": 0,
+      "samples": 436
     },
     {
       "task_id": "Prob047_dff8ar",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 34.5,
+      "mismatches": 0,
+      "samples": 436
     },
     {
       "task_id": "Prob048_m2014_q4c",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 34.9,
+      "mismatches": 0,
+      "samples": 100
     },
     {
       "task_id": "Prob049_m2014_q4b",
@@ -1003,7 +1033,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 34.6,
+      "elapsed_s": 34.4,
       "mismatches": 0,
       "samples": 100
     },
@@ -1018,7 +1048,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.3,
+      "elapsed_s": 28.0,
       "mismatches": 0,
       "samples": 219
     },
@@ -1033,7 +1063,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.6,
+      "elapsed_s": 28.9,
       "mismatches": 0,
       "samples": 234
     },
@@ -1048,23 +1078,23 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.0,
+      "elapsed_s": 28.3,
       "mismatches": 0,
       "samples": 433
     },
     {
       "task_id": "Prob054_edgedetect",
       "top": "TopModule",
-      "level": 1,
-      "coefficient": 0.2,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
         "compile": true,
-        "simulate": false,
-        "synth": false
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 9.9,
-      "mismatches": 206,
+      "elapsed_s": 42.2,
+      "mismatches": 0,
       "samples": 227
     },
     {
@@ -1078,7 +1108,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.6,
+      "elapsed_s": 28.7,
       "mismatches": 0,
       "samples": 112
     },
@@ -1093,37 +1123,39 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 43.1,
+      "elapsed_s": 42.3,
       "mismatches": 0,
       "samples": 422
     },
     {
       "task_id": "Prob057_kmap2",
       "top": "TopModule",
-      "level": 1,
-      "coefficient": 0.2,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
         "compile": true,
-        "simulate": false,
-        "synth": false
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 9.9,
-      "mismatches": 98,
+      "elapsed_s": 28.6,
+      "mismatches": 0,
       "samples": 232
     },
     {
       "task_id": "Prob058_alwaysblock2",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 34.6,
+      "mismatches": 0,
+      "samples": 219
     },
     {
       "task_id": "Prob059_wire4",
@@ -1136,7 +1168,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.7,
+      "elapsed_s": 28.1,
       "mismatches": 0,
       "samples": 218
     },
@@ -1151,7 +1183,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 43.1,
+      "elapsed_s": 42.8,
       "mismatches": 0,
       "samples": 299
     },
@@ -1166,7 +1198,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 43.3,
+      "elapsed_s": 42.5,
       "mismatches": 0,
       "samples": 200
     },
@@ -1188,16 +1220,16 @@
     {
       "task_id": "Prob064_vector3",
       "top": "TopModule",
-      "level": 3,
-      "coefficient": 1.0,
+      "level": 1,
+      "coefficient": 0.2,
       "stages": {
         "compile": true,
-        "simulate": true,
-        "synth": true
+        "simulate": false,
+        "synth": false
       },
       "tool_error": null,
-      "elapsed_s": 29.4,
-      "mismatches": 0,
+      "elapsed_s": 10.0,
+      "mismatches": 115,
       "samples": 126
     },
     {
@@ -1211,22 +1243,24 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.4,
+      "elapsed_s": 28.6,
       "mismatches": 0,
       "samples": 239
     },
     {
       "task_id": "Prob066_edgecapture",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 42.1,
+      "mismatches": 0,
+      "samples": 266
     },
     {
       "task_id": "Prob067_countslow",
@@ -1239,22 +1273,24 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 42.3,
+      "elapsed_s": 42.2,
       "mismatches": 0,
       "samples": 499
     },
     {
       "task_id": "Prob068_countbcd",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 41.7,
+      "mismatches": 0,
+      "samples": 39805
     },
     {
       "task_id": "Prob069_truthtable1",
@@ -1267,7 +1303,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.8,
+      "elapsed_s": 28.6,
       "mismatches": 0,
       "samples": 58
     },
@@ -1282,22 +1318,24 @@
         "synth": false
       },
       "tool_error": null,
-      "elapsed_s": 10.0,
-      "mismatches": 35,
+      "elapsed_s": 9.9,
+      "mismatches": 42,
       "samples": 107
     },
     {
       "task_id": "Prob071_always_casez",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.1
+      "elapsed_s": 29.0,
+      "mismatches": 0,
+      "samples": 346
     },
     {
       "task_id": "Prob072_thermostat",
@@ -1310,63 +1348,69 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.5,
+      "elapsed_s": 29.3,
       "mismatches": 0,
       "samples": 248
     },
     {
       "task_id": "Prob073_dff16e",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 41.9,
+      "mismatches": 0,
+      "samples": 443
     },
     {
       "task_id": "Prob074_ece241_2014_q4",
       "top": "TopModule",
-      "level": 1,
-      "coefficient": 0.2,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
         "compile": true,
-        "simulate": false,
-        "synth": false
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 10.0,
-      "mismatches": 45,
+      "elapsed_s": 42.3,
+      "mismatches": 0,
       "samples": 118
     },
     {
       "task_id": "Prob075_counter_2bc",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 42.5,
+      "mismatches": 0,
+      "samples": 1051
     },
     {
       "task_id": "Prob076_always_case",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 28.4,
+      "mismatches": 0,
+      "samples": 118
     },
     {
       "task_id": "Prob077_wire_decl",
@@ -1379,7 +1423,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.7,
+      "elapsed_s": 28.5,
       "mismatches": 0,
       "samples": 122
     },
@@ -1409,7 +1453,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 42.4,
+      "elapsed_s": 42.7,
       "mismatches": 0,
       "samples": 7127
     },
@@ -1424,7 +1468,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.0,
+      "elapsed_s": 28.4,
       "mismatches": 0,
       "samples": 439
     },
@@ -1439,12 +1483,27 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.8,
+      "elapsed_s": 29.4,
       "mismatches": 0,
       "samples": 110
     },
     {
       "task_id": "Prob084_ece241_2013_q12",
+      "top": "TopModule",
+      "level": 1,
+      "coefficient": 0.2,
+      "stages": {
+        "compile": true,
+        "simulate": false,
+        "synth": false
+      },
+      "tool_error": null,
+      "elapsed_s": 9.9,
+      "mismatches": 263,
+      "samples": 530
+    },
+    {
+      "task_id": "Prob085_shift4",
       "top": "TopModule",
       "level": 3,
       "coefficient": 1.0,
@@ -1454,35 +1513,24 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 34.6,
+      "elapsed_s": 41.8,
       "mismatches": 0,
-      "samples": 530
-    },
-    {
-      "task_id": "Prob085_shift4",
-      "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
-      "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
-      },
-      "tool_error": null,
-      "elapsed_s": 2.2
+      "samples": 427
     },
     {
       "task_id": "Prob086_lfsr5",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 42.2,
+      "mismatches": 0,
+      "samples": 4443
     },
     {
       "task_id": "Prob087_gates",
@@ -1495,22 +1543,24 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.9,
+      "elapsed_s": 28.3,
       "mismatches": 0,
       "samples": 210
     },
     {
       "task_id": "Prob088_ece241_2014_q5b",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 42.5,
+      "mismatches": 0,
+      "samples": 436
     },
     {
       "task_id": "Prob089_ece241_2014_q5a",
@@ -1523,8 +1573,8 @@
         "synth": false
       },
       "tool_error": null,
-      "elapsed_s": 9.8,
-      "mismatches": 211,
+      "elapsed_s": 9.9,
+      "mismatches": 210,
       "samples": 436
     },
     {
@@ -1538,7 +1588,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.6,
+      "elapsed_s": 28.5,
       "mismatches": 0,
       "samples": 120
     },
@@ -1553,7 +1603,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.3,
+      "elapsed_s": 28.5,
       "mismatches": 0,
       "samples": 600
     },
@@ -1568,7 +1618,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.2,
+      "elapsed_s": 28.3,
       "mismatches": 0,
       "samples": 201
     },
@@ -1583,81 +1633,42 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.5,
+      "elapsed_s": 29.1,
       "mismatches": 0,
       "samples": 213
     },
     {
       "task_id": "Prob095_review2015_fsmshift",
       "top": "TopModule",
-      "level": 1,
-      "coefficient": 0.2,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
         "compile": true,
-        "simulate": false,
-        "synth": false
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 9.9,
-      "mismatches": 7,
+      "elapsed_s": 42.1,
+      "mismatches": 0,
       "samples": 200
     },
     {
       "task_id": "Prob096_review2015_fsmseq",
       "top": "TopModule",
-      "level": 1,
-      "coefficient": 0.2,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
         "compile": true,
-        "simulate": false,
-        "synth": false
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 10.0,
-      "mismatches": 334,
+      "elapsed_s": 42.3,
+      "mismatches": 0,
       "samples": 643
     },
     {
       "task_id": "Prob097_mux9to1v",
-      "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
-      "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
-      },
-      "tool_error": null,
-      "elapsed_s": 2.2
-    },
-    {
-      "task_id": "Prob098_circuit7",
-      "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
-      "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
-      },
-      "tool_error": null,
-      "elapsed_s": 2.2
-    },
-    {
-      "task_id": "Prob100_fsm3comb",
-      "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
-      "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
-      },
-      "tool_error": null,
-      "elapsed_s": 2.2
-    },
-    {
-      "task_id": "Prob101_circuit4",
       "top": "TopModule",
       "level": 3,
       "coefficient": 1.0,
@@ -1669,10 +1680,40 @@
       "tool_error": null,
       "elapsed_s": 29.0,
       "mismatches": 0,
-      "samples": 121
+      "samples": 220
     },
     {
-      "task_id": "Prob102_circuit3",
+      "task_id": "Prob098_circuit7",
+      "top": "TopModule",
+      "level": 3,
+      "coefficient": 1.0,
+      "stages": {
+        "compile": true,
+        "simulate": true,
+        "synth": true
+      },
+      "tool_error": null,
+      "elapsed_s": 35.0,
+      "mismatches": 0,
+      "samples": 123
+    },
+    {
+      "task_id": "Prob100_fsm3comb",
+      "top": "TopModule",
+      "level": 3,
+      "coefficient": 1.0,
+      "stages": {
+        "compile": true,
+        "simulate": true,
+        "synth": true
+      },
+      "tool_error": null,
+      "elapsed_s": 28.7,
+      "mismatches": 0,
+      "samples": 100
+    },
+    {
+      "task_id": "Prob101_circuit4",
       "top": "TopModule",
       "level": 3,
       "coefficient": 1.0,
@@ -1687,6 +1728,21 @@
       "samples": 121
     },
     {
+      "task_id": "Prob102_circuit3",
+      "top": "TopModule",
+      "level": 3,
+      "coefficient": 1.0,
+      "stages": {
+        "compile": true,
+        "simulate": true,
+        "synth": true
+      },
+      "tool_error": null,
+      "elapsed_s": 28.5,
+      "mismatches": 0,
+      "samples": 121
+    },
+    {
       "task_id": "Prob103_circuit2",
       "top": "TopModule",
       "level": 3,
@@ -1697,76 +1753,84 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.1,
+      "elapsed_s": 28.4,
       "mismatches": 0,
       "samples": 121
     },
     {
       "task_id": "Prob105_rotate100",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 42.7,
+      "mismatches": 0,
+      "samples": 4005
     },
     {
       "task_id": "Prob106_always_nolatches",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 28.5,
+      "mismatches": 0,
+      "samples": 30020
     },
     {
       "task_id": "Prob107_fsm1s",
       "top": "TopModule",
-      "level": 1,
-      "coefficient": 0.2,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
         "compile": true,
-        "simulate": false,
-        "synth": false
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 9.9,
-      "mismatches": 118,
+      "elapsed_s": 42.1,
+      "mismatches": 0,
       "samples": 230
     },
     {
       "task_id": "Prob108_rule90",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 42.9,
+      "mismatches": 0,
+      "samples": 7121
     },
     {
       "task_id": "Prob109_fsm1",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 42.7,
+      "mismatches": 0,
+      "samples": 228
     },
     {
       "task_id": "Prob110_fsm2",
@@ -1779,7 +1843,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 42.5,
+      "elapsed_s": 42.7,
       "mismatches": 0,
       "samples": 241
     },
@@ -1794,66 +1858,57 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 42.5,
+      "elapsed_s": 42.1,
       "mismatches": 0,
       "samples": 241
     },
     {
       "task_id": "Prob112_always_case2",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 28.3,
+      "mismatches": 0,
+      "samples": 94
     },
     {
       "task_id": "Prob113_2012_q1g",
       "top": "TopModule",
-      "level": 1,
-      "coefficient": 0.2,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
         "compile": true,
-        "simulate": false,
-        "synth": false
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 9.9,
-      "mismatches": 28,
+      "elapsed_s": 28.6,
+      "mismatches": 0,
       "samples": 100
     },
     {
       "task_id": "Prob114_bugs_case",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 28.3,
+      "mismatches": 0,
+      "samples": 1041
     },
     {
       "task_id": "Prob115_shift18",
-      "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
-      "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
-      },
-      "tool_error": null,
-      "elapsed_s": 2.2
-    },
-    {
-      "task_id": "Prob116_m2014_q3",
       "top": "TopModule",
       "level": 1,
       "coefficient": 0.2,
@@ -1863,35 +1918,54 @@
         "synth": false
       },
       "tool_error": null,
-      "elapsed_s": 11.9,
-      "mismatches": 29,
+      "elapsed_s": 10.3,
+      "mismatches": 4036,
+      "samples": 4041
+    },
+    {
+      "task_id": "Prob116_m2014_q3",
+      "top": "TopModule",
+      "level": 3,
+      "coefficient": 1.0,
+      "stages": {
+        "compile": true,
+        "simulate": true,
+        "synth": true
+      },
+      "tool_error": null,
+      "elapsed_s": 28.7,
+      "mismatches": 0,
       "samples": 100
     },
     {
       "task_id": "Prob117_circuit9",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 41.8,
+      "mismatches": 0,
+      "samples": 245
     },
     {
       "task_id": "Prob118_history_shift",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 42.3,
+      "mismatches": 0,
+      "samples": 2055
     },
     {
       "task_id": "Prob119_fsm3",
@@ -1904,7 +1978,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 43.4,
+      "elapsed_s": 42.0,
       "mismatches": 0,
       "samples": 230
     },
@@ -1919,35 +1993,39 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 42.5,
+      "elapsed_s": 42.1,
       "mismatches": 0,
       "samples": 230
     },
     {
       "task_id": "Prob121_2014_q3bfsm",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 42.0,
+      "mismatches": 0,
+      "samples": 1006
     },
     {
       "task_id": "Prob122_kmap4",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 0.0
+      "elapsed_s": 28.4,
+      "mismatches": 0,
+      "samples": 232
     },
     {
       "task_id": "Prob123_bugs_addsubz",
@@ -1967,15 +2045,17 @@
     {
       "task_id": "Prob124_rule110",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 43.8,
+      "mismatches": 0,
+      "samples": 6283
     },
     {
       "task_id": "Prob125_kmap3",
@@ -1988,79 +2068,12 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.6,
+      "elapsed_s": 28.5,
       "mismatches": 0,
       "samples": 232
     },
     {
       "task_id": "Prob126_circuit6",
-      "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
-      "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
-      },
-      "tool_error": null,
-      "elapsed_s": 2.2
-    },
-    {
-      "task_id": "Prob127_lemmings1",
-      "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
-      "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
-      },
-      "tool_error": null,
-      "elapsed_s": 2.2
-    },
-    {
-      "task_id": "Prob128_fsm_ps2",
-      "top": "TopModule",
-      "level": 1,
-      "coefficient": 0.2,
-      "stages": {
-        "compile": true,
-        "simulate": false,
-        "synth": false
-      },
-      "tool_error": null,
-      "elapsed_s": 9.9,
-      "mismatches": 68,
-      "samples": 400
-    },
-    {
-      "task_id": "Prob129_ece241_2013_q8",
-      "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
-      "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
-      },
-      "tool_error": null,
-      "elapsed_s": 2.2
-    },
-    {
-      "task_id": "Prob130_circuit5",
-      "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
-      "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
-      },
-      "tool_error": null,
-      "elapsed_s": 2.2
-    },
-    {
-      "task_id": "Prob131_mt2015_q4",
       "top": "TopModule",
       "level": 3,
       "coefficient": 1.0,
@@ -2072,6 +2085,81 @@
       "tool_error": null,
       "elapsed_s": 28.5,
       "mismatches": 0,
+      "samples": 113
+    },
+    {
+      "task_id": "Prob127_lemmings1",
+      "top": "TopModule",
+      "level": 1,
+      "coefficient": 0.2,
+      "stages": {
+        "compile": true,
+        "simulate": false,
+        "synth": false
+      },
+      "tool_error": null,
+      "elapsed_s": 10.1,
+      "mismatches": 9,
+      "samples": 229
+    },
+    {
+      "task_id": "Prob128_fsm_ps2",
+      "top": "TopModule",
+      "level": 3,
+      "coefficient": 1.0,
+      "stages": {
+        "compile": true,
+        "simulate": true,
+        "synth": true
+      },
+      "tool_error": null,
+      "elapsed_s": 43.2,
+      "mismatches": 0,
+      "samples": 400
+    },
+    {
+      "task_id": "Prob129_ece241_2013_q8",
+      "top": "TopModule",
+      "level": 1,
+      "coefficient": 0.2,
+      "stages": {
+        "compile": true,
+        "simulate": false,
+        "synth": false
+      },
+      "tool_error": null,
+      "elapsed_s": 10.0,
+      "mismatches": 147,
+      "samples": 440
+    },
+    {
+      "task_id": "Prob130_circuit5",
+      "top": "TopModule",
+      "level": 3,
+      "coefficient": 1.0,
+      "stages": {
+        "compile": true,
+        "simulate": true,
+        "synth": true
+      },
+      "tool_error": null,
+      "elapsed_s": 28.6,
+      "mismatches": 0,
+      "samples": 141
+    },
+    {
+      "task_id": "Prob131_mt2015_q4",
+      "top": "TopModule",
+      "level": 1,
+      "coefficient": 0.2,
+      "stages": {
+        "compile": true,
+        "simulate": false,
+        "synth": false
+      },
+      "tool_error": null,
+      "elapsed_s": 10.0,
+      "mismatches": 60,
       "samples": 200
     },
     {
@@ -2085,38 +2173,27 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 28.6,
+      "elapsed_s": 28.9,
       "mismatches": 0,
       "samples": 121
     },
     {
       "task_id": "Prob133_2014_q3fsm",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 1,
+      "coefficient": 0.2,
       "stages": {
-        "compile": false,
+        "compile": true,
         "simulate": false,
         "synth": false
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 9.9,
+      "mismatches": 246,
+      "samples": 1414
     },
     {
       "task_id": "Prob134_2014_q3c",
-      "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
-      "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
-      },
-      "tool_error": null,
-      "elapsed_s": 2.2
-    },
-    {
-      "task_id": "Prob135_m2014_q6b",
       "top": "TopModule",
       "level": 1,
       "coefficient": 0.2,
@@ -2127,7 +2204,22 @@
       },
       "tool_error": null,
       "elapsed_s": 9.8,
-      "mismatches": 21,
+      "mismatches": 86,
+      "samples": 200
+    },
+    {
+      "task_id": "Prob135_m2014_q6b",
+      "top": "TopModule",
+      "level": 3,
+      "coefficient": 1.0,
+      "stages": {
+        "compile": true,
+        "simulate": true,
+        "synth": true
+      },
+      "tool_error": null,
+      "elapsed_s": 28.4,
+      "mismatches": 0,
       "samples": 100
     },
     {
@@ -2141,22 +2233,24 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 42.2,
+      "elapsed_s": 43.2,
       "mismatches": 0,
       "samples": 200
     },
     {
       "task_id": "Prob137_fsm_serial",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 1,
+      "coefficient": 0.2,
       "stages": {
-        "compile": false,
+        "compile": true,
         "simulate": false,
         "synth": false
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 10.0,
+      "mismatches": 72,
+      "samples": 905
     },
     {
       "task_id": "Prob138_2012_q2fsm",
@@ -2169,25 +2263,12 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 45.3,
+      "elapsed_s": 42.9,
       "mismatches": 0,
       "samples": 400
     },
     {
       "task_id": "Prob139_2013_q2bfsm",
-      "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
-      "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
-      },
-      "tool_error": null,
-      "elapsed_s": 4.4
-    },
-    {
-      "task_id": "Prob140_fsm_hdlc",
       "top": "TopModule",
       "level": 1,
       "coefficient": 0.2,
@@ -2198,7 +2279,22 @@
       },
       "tool_error": null,
       "elapsed_s": 9.9,
-      "mismatches": 112,
+      "mismatches": 78,
+      "samples": 1002
+    },
+    {
+      "task_id": "Prob140_fsm_hdlc",
+      "top": "TopModule",
+      "level": 3,
+      "coefficient": 1.0,
+      "stages": {
+        "compile": true,
+        "simulate": true,
+        "synth": true
+      },
+      "tool_error": null,
+      "elapsed_s": 42.0,
+      "mismatches": 0,
       "samples": 801
     },
     {
@@ -2212,7 +2308,7 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 42.6,
+      "elapsed_s": 42.3,
       "mismatches": 0,
       "samples": 441
     },
@@ -2227,22 +2323,24 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 29.3,
+      "elapsed_s": 28.9,
       "mismatches": 0,
       "samples": 224
     },
     {
       "task_id": "Prob144_conwaylife",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 50.5,
+      "mismatches": 0,
+      "samples": 5023
     },
     {
       "task_id": "Prob145_circuit8",
@@ -2256,34 +2354,38 @@
       },
       "tool_error": null,
       "elapsed_s": 9.9,
-      "mismatches": 229,
+      "mismatches": 144,
       "samples": 240
     },
     {
       "task_id": "Prob146_fsm_serialdata",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
-        "compile": false,
-        "simulate": false,
-        "synth": false
+        "compile": true,
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 42.2,
+      "mismatches": 0,
+      "samples": 905
     },
     {
       "task_id": "Prob147_circuit10",
       "top": "TopModule",
-      "level": 0,
-      "coefficient": 0.0,
+      "level": 1,
+      "coefficient": 0.2,
       "stages": {
-        "compile": false,
+        "compile": true,
         "simulate": false,
         "synth": false
       },
       "tool_error": null,
-      "elapsed_s": 2.2
+      "elapsed_s": 10.0,
+      "mismatches": 229,
+      "samples": 232
     },
     {
       "task_id": "Prob148_2013_q2afsm",
@@ -2296,38 +2398,38 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 43.8,
+      "elapsed_s": 42.1,
       "mismatches": 0,
       "samples": 1054
     },
     {
       "task_id": "Prob150_review2015_fsmonehot",
       "top": "TopModule",
-      "level": 1,
-      "coefficient": 0.2,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
         "compile": true,
-        "simulate": false,
-        "synth": false
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 10.0,
-      "mismatches": 10,
+      "elapsed_s": 28.9,
+      "mismatches": 0,
       "samples": 300
     },
     {
       "task_id": "Prob151_review2015_fsm",
       "top": "TopModule",
-      "level": 1,
-      "coefficient": 0.2,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
         "compile": true,
-        "simulate": false,
-        "synth": false
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 9.9,
-      "mismatches": 550,
+      "elapsed_s": 41.9,
+      "mismatches": 0,
       "samples": 5069
     },
     {
@@ -2341,38 +2443,38 @@
         "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 42.3,
+      "elapsed_s": 42.4,
       "mismatches": 0,
       "samples": 443
     },
     {
       "task_id": "Prob153_gshare",
       "top": "TopModule",
-      "level": 1,
-      "coefficient": 0.2,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
         "compile": true,
-        "simulate": false,
-        "synth": false
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 10.0,
-      "mismatches": 425,
+      "elapsed_s": 46.6,
+      "mismatches": 0,
       "samples": 1083
     },
     {
       "task_id": "Prob154_fsm_ps2data",
       "top": "TopModule",
-      "level": 1,
-      "coefficient": 0.2,
+      "level": 3,
+      "coefficient": 1.0,
       "stages": {
         "compile": true,
-        "simulate": false,
-        "synth": false
+        "simulate": true,
+        "synth": true
       },
       "tool_error": null,
-      "elapsed_s": 9.9,
-      "mismatches": 490,
+      "elapsed_s": 44.7,
+      "mismatches": 0,
       "samples": 1619
     },
     {
@@ -2387,7 +2489,7 @@
       },
       "tool_error": null,
       "elapsed_s": 10.0,
-      "mismatches": 126,
+      "mismatches": 202,
       "samples": 1003
     }
   ],

@@ -1,5 +1,16 @@
 # 改动记录
 
+## 2026-11-03
+
+- 145 补齐 pass@5：在封存代码上再跑三轮 low（第 3–5 轮），连同第 1、2 轮共五轮。逐轮 0.9007 / 0.9062 / 0.9007 / 0.9117 / 0.9062，均值 0.9051，极差 0.011；基线五轮逐题相同（0.5338）。pass@5（五轮取每题最高系数）= 0.9338，二值口径（至少一次 L3）= 133/145。
+- `grading/` 的判级文件统一按轮次编号，不再用「主表 / 复跑 / r4~r6」：`veval_145_low_round1~5_agent.json` 与 `..._round1~5_baseline.json`，每份 JSON 增加 `round`、`role` 字段。旧名对应关系：`veval_145_low_agent` → `round1_agent`，`..._rerun_agent` → `round2_agent`，`..._r4` → `round3`，`..._r5` → `round4`，`..._r6` → `round5`。
+- `REPORT.md` §6.3 换成五轮 pass@5，§6.5 补稳定性，§6.1 / §6.2 / §10.1 / §13.2 同步；§6.6 去掉批次时间列，改用轮次标注。`results/rtl_agent_results.xlsx` 总表补三轮，145 五行改按第 1–5 轮标注。
+
+## 2026-11-02
+
+- 145 题成绩口径改为实例上的三轮实测：主表取 11-01 低思考轮（0.5338 / 0.9007 / g 0.787，127 L3 / 18 L1），同配置复跑 10-31 09:32 那轮（0.9062，128/17）作为重复性证据，两轮逐题只差 `Prob086_lfsr5`；thinking=off 为 0.5697 / 0.8676 / g 0.692。
+- 逐题判级 JSON 同步：`grading/veval_145_low_agent.json` 改为主表那轮，新增 `grading/veval_145_low_rerun_agent.json`（这两份在 11-03 改名为 `round1_agent` / `round2_agent`）；`results/rtl_agent_results.xlsx` 总表加一行复跑，对照页同步。
+
 ## 2026-11-01
 
 ### 报告与数据
