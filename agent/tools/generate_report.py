@@ -75,7 +75,7 @@ def generate_comparative_report():
     # 提取 Agent 成功逆转/拯救的题目清单 (Baseline 失败但 Agent 成功)
     rescued_keys = [k for k in valid_keys if agent_map[k].get("stage") == "pass" and base_map[k].get("stage") != "pass"]
     
-    report_content = f"""# FPGA_SocChina_2026 实验评估与消融对比报告
+    report_content = rf"""# FPGA_SocChina_2026 实验评估与消融对比报告
 
 **评测环境**：
 - **目标器件**：AMD Xilinx Zynq UltraScale+ `xczu3eg-sbva484-1-e`
