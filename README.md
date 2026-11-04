@@ -91,7 +91,7 @@ run.sh
 | `knowledge/vivado_errors.json` | Vivado 错误码 → 根因 → 修法 |
 | `model/MODEL.md` | 模型声明：来源、revision、量化、显存与上下文 |
 | `eval/` | RTLLM / CVDP / 245 三套评测入口与题集压缩包 |
-| `grading/`、`results/` | 五轮自测逐题结果与汇总表 |
+| `results/` | 三套基准的汇总表；逐题判级 JSON 随提交系统的代码包提供 |
 | `submission/` | **提交系统的六份材料** |
 | `docs/` | 文档，索引见 [docs/README.md](docs/README.md) |
 
