@@ -1,0 +1,16 @@
+# 47309_rtlagent - 核心运行与自测依赖 (Python 3.10+)
+
+# 大模型交互与协议客户端 (OpenAI 兼容协议)
+openai>=1.40.0
+tenacity>=8.3.0
+python-dotenv>=1.0.0
+
+# 官方在线投题接口服务 (API_CONTRACT, 监听 7860 端口)
+fastapi>=0.110.0
+uvicorn>=0.28.0
+
+# 契约校验与测试驱动
+jsonschema>=4.20.0
+pytest>=8.0.0
+
+# 注：RTL 前端 AST 依赖 pyslang==12.0.0 已内置于官方提交镜像中 (见 serve/install_frontend.sh)

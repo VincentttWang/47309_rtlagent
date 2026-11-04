@@ -1,109 +1,143 @@
-# 部署与运行手册
+# 部署与运维手册 (Runbook)
 
-## 0. 前置条件
+面向 AMD Radeon PRO W7900（单卡 32 GB）离线环境的完整部署、服务拉起、单题测试、批量跑批与故障恢复指南。
 
-| 项 | 要求 | 检查命令 |
+---
+
+## 0. 环境前置条件
+
+| 组件 | 规范要求 | 状态核查命令 |
 |---|---|---|
-| GPU | AMD Radeon PRO W7900 / R9700，32 GB | `cat /sys/class/drm/renderD135/device/mem_info_vram_used` |
-| 推理栈 | `/opt/llamacpp/llama-server`（ROCm gfx110x，commit f114f91） | `/opt/llamacpp/llama-server --version` |
-| EDA | Vivado 2026.1，`/tools/Xilinx/2026.1/Vivado/bin` | `which vivado` |
-| 模型 | `/workspace/model/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q6_K.gguf`（22.22 GiB） | `sha256sum` 对比 `model/MODEL.md` |
-| 盘 | `/workspace` 25 GB（模型占 23 G），跑批产物写 `/root`（overlay 1.8 T） | `df -h /workspace /root` |
+| **GPU 设备** | AMD Radeon PRO W7900（单卡 32 GB 显存） | `rocm-smi` 或 `cat /sys/class/drm/renderD*/device/mem_info_vram_used` |
+| **推理后端** | `/opt/llamacpp/llama-server`（ROCm gfx110x 预编译版） | `/opt/llamacpp/llama-server --version` |
+| **EDA 工具** | AMD Vivado 2026.1（`/tools/Xilinx/2026.1/Vivado/bin`） | `which vivado` |
+| **浮动许可** | `2100@vivado-lic.fpgachina.svc.cluster.local` | 确保 `xsim` 仿真授权可正常签出 |
+| **模型文件** | `Qwen3.8-27B-Q6_K.gguf`（23,860,565,728 字节，22.22 GiB） | `sha256sum /workspace/model/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q6_K.gguf`（匹配 `539041d2...`） |
+| **持久存储** | `/workspace` 挂载卷（存放模型与持久环境变量）；跑批产物写本地 `/root` 或 `/var/tmp` | `df -h /workspace /root` |
 
-## 1. 启动
+---
+
+## 1. 快速启动与服务托管
 
 ```bash
-cd /workspace/WYH_FPGA_SocChina/gptoss_20261016_164859_a8636bbc
-source env.sh
-bash serve/start.sh          # llama-server:8000 + official_api:7860，setsid 常驻
+# 进入代码主目录并加载全局环境
+cd /workspace/rtlagent && source env.sh
+
+# 1.1 启动底层推理服务 (llama-server, 端口 8000)
+START_API=0 bash serve/start.sh
+
+# 1.2 启动线上投题 API 托管服务 (端口 7860，自带 supervisor 自动拉起)
+rm -f /tmp/fpga-agent-serve/api.*.pid
+bash serve/run_api.sh start
 ```
 
-健康检查：
+### 服务健康检查
 
 ```bash
+# 检查底层 llama-server 是否就绪 (端口 8000)
 curl -s http://127.0.0.1:8000/v1/models | head -c 200
-python3 -m fpga_agent.service_health model   # rc=0 表示模型与上下文匹配
+
+# 验证模型名与上下文容量契约
+python3 -m fpga_agent.service_health model
+
+# 检查 7860 投题接口 (未携带 Token 应严格返回 401 Unauthorized)
+curl -s -o /dev/null -w "%{http_code}\n" --noproxy '*' http://127.0.0.1:7860/v1/health
 ```
 
-`serve/start.sh` 会检测"端口已开但模型/上下文不匹配"的情况并给出提示，不会盲目重启。
+---
 
-## 2. 单题
+## 2. 官方公网隧道配置 (`rc-tunnel`)
+
+赛事方远程投题依赖平台的 `rc-tunnel` 反向穿透暴露 `127.0.0.1:7860`：
 
 ```bash
-mkdir -p /tmp/in /tmp/out && cp 题面.txt /tmp/in/prompt.txt
-./run.sh /tmp/in /tmp/out
-cat /tmp/out/solution.v ; tail -5 /tmp/out/trace.jsonl
+# 实例重建或重启后需重新安装客户端
+/var/run/secrets/frp-self-service/install
+
+# 暴露 7860 投题端口到公网
+env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+  "$HOME/.local/bin/rc-tunnel" expose --port 7860
+
+# 查看隧道状态并获取公网 URL
+sleep 10 && "$HOME/.local/bin/rc-tunnel" status
 ```
 
-## 3. 三套基准
+**外部健康探针（请在本地开发机执行）**：
+```bash
+curl -H "Authorization: Bearer <FPGACHINA_TOKEN>" https://<rc-tunnel-url>/v1/health
+# 预期返回: {"ready": true, "track": "rtl", "model": "qwen3.8-27b", "vram_gb": 26.7}
+```
+
+---
+
+## 3. 单题测试流程
 
 ```bash
-G=/workspace/WYH_FPGA_SocChina/gptoss_20261016_164859_a8636bbc
-cd $G && source env.sh
+# 准备测试目录与输入题面
+mkdir -p /tmp/task_in /tmp/task_out
+cp /path/to/prompt.txt /tmp/task_in/prompt.txt
 
-# 3.1 VerilogEval 145（agent，自动判级）
-python3 -u scripts/bench.py --mode agent --all --grade --workers 3 \
-        --output-dir /root/run_x/agent_145
+# 执行官方单题设计入口
+./run.sh /tmp/task_in /tmp/task_out
 
-# 3.2 RTLLM 50（脚本内含真实基线）
-RTLLM_OUTPUT_DIR=/root/run_x/rtllm_50 \
-  python3 -u /workspace/WYH_FPGA_SocChina/run_rtllm_v3_full_50.py
-
-# 3.3 CVDP 50（脚本内含真实基线）
-CVDP_OUTPUT_DIR=/root/run_x/cvdp_50 \
-  EVAL_WORKERS=2 python3 -u /workspace/FPGA_SocChina_2026/run_cvdp_50_benchmark.py
+# 查看生成 RTL 与详细追溯记录
+head -n 30 /tmp/task_out/solution.v
+tail -n 10 /tmp/task_out/trace.jsonl
 ```
 
-四阶段串行（145 baseline → 145 agent → RTLLM → CVDP → 汇总）用 `run_full_245.sh`，产物默认写 `/root/full245_<时间>`。
+若需对比同环境官方单发基线：
+```bash
+./run_baseline.sh /tmp/task_in /tmp/task_out_base
+```
 
-## 4. 失败现场（2026-10-27 起）
+---
 
-L3 以下的题会保留：
+## 4. 三套基准跑批与自动判级
 
+```bash
+cd /workspace/rtlagent && source env.sh
+
+# 4.1 VerilogEval 145 题（自测主集，并发度 2 与 -np 2 槽位对齐）
+python3 -u scripts/bench.py --mode agent --all --grade --workers 2 \
+        --tasks-dir tasks_veval --output-dir /root/runs/agent_145
+
+# 4.2 RTLLM v2.1 50 题（脚本内置同源基线与智能体跑批）
+RTLLM_OUTPUT_DIR=/root/runs/rtllm_50 \
+  python3 -u eval/run_rtllm_v3_full_50.py
+
+# 4.3 CVDP 50 题（自建题集，内置同源基线跑批）
+CVDP_OUTPUT_DIR=/root/runs/cvdp_50 \
+  EVAL_WORKERS=2 python3 -u eval/run_cvdp_50_benchmark.py
+
+# 4.4 四阶段串行流水线 (145 baseline → 145 agent → RTLLM → CVDP → 自动汇总)
+FULL245_OUT=/root/full245_$(date +%m%d_%H%M) bash eval/run_full_245.sh
+```
+
+---
+
+## 5. 失败现场与诊断证据机制
+
+当题目未达到满级 L3 时，系统会自动保留现场以供归因分析：
 ```
 <OUTPUT_DIR>/artifacts/<task>/
-  agent_run/       每轮候选与 trace
-  eda_agent/       dut.sv + 1_xvlog / 2_xelab / 3_xsim / 4_synth 的完整 stdout+stderr
-  eda_baseline/    基线异常时保留
+  ├── agent_run/       各轮候选代码 (candidate.sv) 与请求 trace
+  ├── eda_agent/       dut.sv + 1_xvlog / 2_xelab / 3_xsim / 4_synth 完整输出
+  └── eda_baseline/    基线跑批异常时保留
 ```
 
-开关：`KEEP_FAILED_DIRS=0` 关闭；`KEEP_ALL_DIRS=1` 连通过的题也留。
+- `KEEP_FAILED_DIRS=0`：关闭现场保留。
+- `KEEP_ALL_DIRS=1`：对所有题目（含 L3）保留完整现场。
+- `EXPORT_DIAGNOSTICS=1`：单题执行时导出完整诊断日志到输出目录（官方评测默认关闭）。
 
-> 注意区分两套现场机制：
-> - `artifacts/<task>/` 是 **RTLLM / CVDP 自测脚本**保留的，始终在跑批输出目录下。
-> - `official_entry` 另有一套 `diagnostics/`（拷到 `output_dir`），**默认关闭**；
->   需要时 `EXPORT_DIAGNOSTICS=1 ./run.sh ...`。官方评测请保持关闭。
+---
 
-## 5. 常见故障
+## 6. 常见故障排查 SOP
 
-| 现象 | 原因 | 处理 |
+| 现象 | 根因定位 | 处理步骤 |
 |---|---|---|
-| `curl /v1/models` 超时 | llama-server 未起或崩 | 看 `serve/logs/model.log`，重新 `bash serve/start.sh` |
-| 显存不足 / 服务反复重启 | 另一个进程占卡，或 `-ngl` 过大 | `rocm-smi` 查占用，确认 26.6 GB 预算 |
-| Vivado 报 license | `XILINXD_LICENSE_FILE` 未设 | `source env.sh` 后再跑；检查 `/workspace/Xilinx.lic` |
-| 单题耗时接近 900 s | 该题触发多轮修复 | 看 trace 里 `finish_reason` 与各阶段 elapsed |
-| 输出被截断 | `finish_reason=length` | 看 prompt_tokens；必要时提高 `LLM_MAX_TOKENS` 或降 prompt |
-| 跑批中途 `No space left` | 产物写到了 `/workspace`（25 G） | 用 `--output-dir /root/...` |
-| 换机器后找不到文件 | 代码里有 47 处 `/workspace/...` 绝对路径 | 见下节 |
-
-## 6. 换机器要改的绝对路径
-
-```bash
-grep -rn "/workspace/\|/root/" agent/ scripts/ serve/ *.py *.sh | grep -v "^Binary"
-```
-
-集中在三类：
-
-1. `serve/serve_llamacpp.sh`、`env.sh`：模型与 Vivado 路径（已用 `${VAR:-默认}` 形式，可用环境变量覆盖）。
-2. `scripts/*.py` 里的开发脚本（`inspect_*`、`launch_*`）：只影响调试，不影响主链路。
-3. 根目录 `run_rtllm_*.py` 与 `run_full_245.sh`：工作树与数据集路径，换机器需改常量。
-
-## 7. 固化仓库前的清理清单
-
-```bash
-find . -name __pycache__ -prune -exec rm -rf {} +
-find . -name "*.bak_*" -o -name "*.bak" -delete
-rm -rf runs/ runs_*/ serve/logs/
-```
-
-`runs/`（约 7.5 M）与 `serve/logs/` 属于运行产物，已在 `.gitignore` 中排除。
+| `curl 127.0.0.1:8000` 连接拒绝 | `llama-server` 未启动或因 OOM 退出 | 查看 `serve/logs/model.log`；检查是否被多余进程占卡；执行 `START_API=0 bash serve/start.sh` 重启 |
+| 显存不足（超出 32 GB） | 并发槽位或上下文超标，或残留进程 | `fuser -v /dev/kfd` 查杀僵尸进程；确认启动参数为 `-c 36864 -np 2`（单卡 26.7 GB） |
+| Vivado 报 License 错误 | 默认文件授权未涵盖 Simulator 特性 | 检查 `env.sh` 中 `XILINXD_LICENSE_FILE` 是否指向 `2100@vivado-lic.fpgachina.svc.cluster.local` |
+| 单题耗时过长或接近 900 s | 复杂状态机触发多轮修复 | 检查 `trace.jsonl` 中各阶段 `elapsed_s`；系统 45s 死线看门狗会自动保护交付，无需人工干预 |
+| 生成代码被截断 (`finish_reason=length`) | 输出触碰 token 申报上限 | 确认 `manifest.json` 与 `env.sh` 中 `AGENT_MAX_TOKENS=8192`，每槽容量设为 18432 |
+| 跑批提示 `No space left on device` | 产物直接写入容量有限的 `/workspace` (25G) | 将跑批输出目录 `--output-dir` 切换至 `/root` 或 `/var/tmp` 本地卷 |

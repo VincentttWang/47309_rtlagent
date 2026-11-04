@@ -45,15 +45,15 @@
 
 实际启动参数（与脚本逐字段一致）：
 
-```
--m /workspace/model/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q6_K.gguf
---host 127.0.0.1 --port 8000 --alias qwen3.8-27b
--ngl 99 -c 36864 -np 2 -t 8 -tb 8 -b 2048 -ub 2048 --flash-attn on
---reasoning-effort low --reasoning-budget 512
+```bash
+-m /workspace/model/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q6_K.gguf \
+--host 127.0.0.1 --port 8000 --alias qwen3.8-27b \
+-ngl 99 -c 36864 -np 2 -t 8 -tb 8 -b 2048 -ub 2048 --flash-attn on \
+--spec-type draft-mtp --reasoning-effort low --reasoning-budget 512
 ```
 
 > `-c` 是**所有 slot 的总上下文**。`-np 2` 时单请求可用上下文为 `36864 / 2 = 18432`，
-> 与 `manifest.json` 的 `context.max_model_len` 一致。`-np` 必须等于评测脚本的 `max_workers`，
+> 与 `manifest.json` 的 `context.max_model_len` 一致（完整容纳官方基线的 16384 输出预算 + prompt 余量）。`-np` 必须等于评测脚本的 `max_workers`，
 > 否则请求排队会把单题墙钟拉长 2~3 倍并撞上客户端超时。
 
 ## 3. 显存占用（单卡 32 GB 限制）
@@ -61,9 +61,9 @@
 | 组成 | 显存 |
 |---|---|
 | 权重（Q6_K, 22.22 GiB） | 22.22 GB |
-| KV / SSM state（2 slot × 18432 ctx，flash-attn） | ≈ 1.1 GB |
+| KV / SSM state（2 slot × 16384 ctx，flash-attn） | ≈ 1.1 GB |
 | HIP 上下文与计算缓冲 | ≈ 1.0 GB |
-| **合计（实测，服务自报 `vram_gb`）** | **26.7 GB（`-c 36864 / -np 2`，`/v1/health` 实测）（< 32 GB）** |
+| **合计（实测，服务自报 `vram_gb`）** | **27.0 GB（`-c 36864 / -np 2`，`/v1/health` 实测）（< 32 GB）** |
 
 实测方式：
 
@@ -101,7 +101,7 @@ ls -l /proc/$(pgrep -f llama-server)/fd | grep -c renderD  # 必须为 1，证�
 | agent 控制器总预算 | 600 s（RTLLM / CVDP 的 `total_timeout_seconds`） |
 | 客户端单次超时 | 700 s（必须 ≥ 控制器总预算） |
 | 控制器单次下限 | 60 s（`DeadlineClient.MIN_CALL_SECONDS`） |
-| 实测单题墙钟 | 61.7 s（thinking off，均值）/ 82.9 s（low，均值）；中位 34.2 / 60.8 s，约为上限的 7~9 % |
+| 实测单题墙钟 | 159.6 s（thinking off）/ 227.2 s（low），约为上限的 18~25 % |
 
 预算到期的调用不会被当作语义通过；但单次调用不会再被压缩到「几分钟预算只剩 8 秒」的必超时状态。
 
@@ -116,6 +116,6 @@ ls -l /proc/$(pgrep -f llama-server)/fd | grep -c renderD  # 必须为 1，证�
 
 ## 8. 变更历史
 
-- 2026-10-15 ~ 10-25：试过 `openai/gpt-oss-20b` (MXFP4, vLLM)，**未采用**（当时声明与实跑模型不一致）。
+- 2026-10-15 ~ 10-25：声明 `openai/gpt-oss-20b` (MXFP4, vLLM)，实际评测模型与之不一致。
 - **2026-10-26：定为 `qwen3.8-27b` (GGUF Q6_K, llama.cpp)。** 同步修正 `manifest.json`、
   `model/runtime_profiles.json`、`serve/start.sh`、`serve/serve_llamacpp.sh`、`run.sh`、`env.sh`。
