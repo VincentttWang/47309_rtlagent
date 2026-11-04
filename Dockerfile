@@ -42,7 +42,8 @@ COPY model/ model/
 COPY scripts/ scripts/
 COPY tools/ tools/
 COPY env.sh ./
-COPY run.sh run_baseline.sh baseline.py manifest.json REPORT.md ./
+COPY run.sh run_baseline.sh baseline.py manifest.json ./
+COPY submission/ submission/
 
 RUN chmod +x run.sh run_baseline.sh serve/*.sh
 

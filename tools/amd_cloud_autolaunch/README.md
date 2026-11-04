@@ -80,4 +80,4 @@
 2. **提示音权限**：现代浏览器要求用户在网页上有过至少一次点击交互后才允许播放声音。首次打开页面后，请在页面任意空白处点一下或在悬浮窗上点击启动，以确保抢占成功时提示音正常响铃。
 3. **抢占成功后的下一步**：
    - 实例状态变更为 `Ready` 后，页面将显示外网映射 IP 和 SSH 端口（例如 `36.150.116.206:33167`）。
-   - 打开终端通过 SSH 登录云端，并参照项目根目录 [`README.md`](../../README.md) 或 [`docs/04_SERVER_END_TO_END_MIGRATION_AND_VERIFICATION.md`](../../docs/04_SERVER_END_TO_END_MIGRATION_AND_VERIFICATION.md) 启动全栈流水线。
+   - 打开终端通过 SSH 登录云端，并参照项目根目录 [`README.md`](../../README.md) 或 [`docs/RUNBOOK.md`](../../docs/RUNBOOK.md) 启动全栈流水线。

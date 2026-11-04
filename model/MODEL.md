@@ -45,15 +45,15 @@
 
 实际启动参数（与脚本逐字段一致）：
 
-```
--m /workspace/model/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q6_K.gguf
---host 127.0.0.1 --port 8000 --alias qwen3.8-27b
--ngl 99 -c 32768 -np 2 -t 8 -tb 8 -b 2048 -ub 2048 --flash-attn on
---reasoning-effort low --reasoning-budget 512
+```bash
+-m /workspace/model/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q6_K.gguf \
+--host 127.0.0.1 --port 8000 --alias qwen3.8-27b \
+-ngl 99 -c 36864 -np 2 -t 8 -tb 8 -b 2048 -ub 2048 --flash-attn on \
+--spec-type draft-mtp --reasoning-effort low --reasoning-budget 512
 ```
 
-> `-c` 是**所有 slot 的总上下文**。`-np 2` 时单请求可用上下文为 `32768 / 2 = 16384`，
-> 与 `manifest.json` 的 `context.max_model_len` 一致。`-np` 必须等于评测脚本的 `max_workers`，
+> `-c` 是**所有 slot 的总上下文**。`-np 2` 时单请求可用上下文为 `36864 / 2 = 18432`，
+> 与 `manifest.json` 的 `context.max_model_len` 一致（完整容纳官方基线的 16384 输出预算 + prompt 余量）。`-np` 必须等于评测脚本的 `max_workers`，
 > 否则请求排队会把单题墙钟拉长 2~3 倍并撞上客户端超时。
 
 ## 3. 显存占用（单卡 32 GB 限制）
@@ -87,7 +87,7 @@ ls -l /proc/$(pgrep -f llama-server)/fd | grep -c renderD  # 必须为 1，证�
 
 | 项 | 值 | 依据 |
 |---|---|---|
-| 单请求上下文 `max_model_len` | 18432 | `-c 32768 / -np 2` |
+| 单请求上下文 `max_model_len` | 18432 | `-c 36864 / -np 2` |
 | agent 单次输出上限 | 8192 tok | `AGENT_MAX_TOKENS`（= `LLM_MAX_TOKENS`） |
 | 基线单次输出上限 | 16384 tok | `baseline.py` 单次直出 |
 | prompt 预留 | 2048 tok | `prompt_reserve_tokens` |
