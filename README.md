@@ -209,6 +209,7 @@ python3 -u scripts/bench.py --mode baseline --all --grade --workers 2 \
 ├── knowledge/              # Vivado 错误码知识库 (vivado_errors.json)
 ├── model/                  # 模型规格声明 (MODEL.md) 与运行时配置
 ├── results/                # 实验工作簿 (rtl_agent_results.xlsx)
+├── grading/                # 逐题判级 JSON（145 题五轮、off 对照、RTLLM / CVDP）
 ├── scripts/                # 路由 (route.py)、自测跑批 (bench.py) 与诊断脚本
 ├── serve/                  # llama-server 与投题 API 启动脚本
 ├── eval/                   # RTLLM、CVDP 与四阶段全量评测脚本
