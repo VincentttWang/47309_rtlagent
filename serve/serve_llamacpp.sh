@@ -3,7 +3,7 @@
 #
 # 关键约束（改动前请先读）：
 #   1. -c 是「所有 slot 的总上下文」，单请求可用上下文 = -c / -np；
-#      因此 -c 36864 -np 2 → 每请求 18432，与 manifest.context.max_model_len 一致。
+#      因此 -c 32768 -np 2 → 每请求 16384，与 manifest.context.max_model_len 一致。
 #   2. --alias 必须等于 MODEL_NAME，否则 /v1/models 返回的是权重路径，
 #      fpga_agent.service_health 会判定服务不健康并触发重启。
 #   3. 显存预算：权重 22.22 GB + KV/MTP 草稿状态约 3.3 GB + 运行时约 1 GB ≈ 26.6 GB（实测）< 32 GB。

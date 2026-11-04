@@ -80,10 +80,10 @@ export AGENT_MAX_ROUNDS="4"
 #   所以"6144"从未生效过）。实测生成 token 分布 p50=851 / p90=2535 / p99=6804，
 # 4096 会截掉约 1~2% 的长输出。
 # 取 8192：覆盖 p99(6804) 并留 1388 token 余量。
-# 注意这是"申报上限"，llm.py 会再按 headroom = 每槽(18432) − prompt − 512 裁剪，
+# 注意这是"申报上限"，llm.py 会再按 headroom = 每槽(16384) − prompt − 512 裁剪，
 # 实际取 min(申报值, headroom)。所以抬高申报值对长 prompt 无害（仍被 headroom 截到同一值），
-# 只对小 prompt 生效：prompt ≤ 9728 时才能真拿到 8192。
-# 服务当前为 -c 36864 -np 2（18432/槽），145 题跑批中 finish_reason=length 出现 0 次。
+# 只对小 prompt 生效：prompt ≤ 7680 时才能真拿到 8192。
+# 若后续把服务改为 -c 36864 -np 2（18432/槽），可直接提到 16384 与官方基线完全对齐。
 export LLM_MAX_TOKENS="${LLM_MAX_TOKENS:-8192}"
 export AGENT_MAX_TOKENS="${AGENT_MAX_TOKENS:-${LLM_MAX_TOKENS}}"
 # 读题/规划此前固定 4096，实测有 2 次 finish_reason=length（Prob144 planning、Prob154 reading）。

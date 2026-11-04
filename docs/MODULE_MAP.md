@@ -91,7 +91,7 @@
 | `fpga_agent.semantic_contract` | 活 |  |
 | `fpga_agent.semantic_ir` | 活 |  |
 | `fpga_agent.semantic_review` | 活 |  |
-| `fpga_agent.serve_model` | 活 | 离线模型服务与本地资产校验（历史后端，正式推理走 `serve/`） |
+| `fpga_agent.serve_model` | 活 | Offline GPT-OSS/default or retained AWQ service, with local asset chec |
 | `fpga_agent.service_health` | 活 | Bounded startup probes. Credentials never appear in command arguments/ |
 | `fpga_agent.spec_conflicts` | 活 | Public-evidence specification conflicts; never an inferred replacement |
 | `fpga_agent.spec_interface` | 活 | Resolve the interface that a task specification actually declares. |

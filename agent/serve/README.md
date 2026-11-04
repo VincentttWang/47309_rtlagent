@@ -1,8 +1,8 @@
-# 早期推理服务脚本（已归档）
+# 推理服务配置与启动脚本（占位）
 
-这里的 ollama / vLLM 启动脚本来自云端 API 阶段，最终提交不使用。
-正式推理栈在仓库根的 `serve/`：`serve_llamacpp.sh` 起 llama.cpp，`start.sh` 起服务，`run_api.sh` 托管投题接口。
-两者都是 OpenAI 兼容协议，切换只改 `LLM_BASE_URL`。
+当前阶段使用**云端大模型 API**，本目录尚未启用。
+后续切换到可本地部署的开源模型时在此落地推理栈，届时只需把 `.env` 里的
+`LLM_BASE_URL` 指向本地服务端点，`agent/agent/llm.py` 无需改动（均走 OpenAI 兼容协议）。
 
 ```
 serve/
